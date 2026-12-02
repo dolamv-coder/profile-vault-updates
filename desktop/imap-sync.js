@@ -22,6 +22,12 @@ function friendlyError(e) {
   if (e && e.authenticationFailed || /AUTHENTICATIONFAILED|Invalid credentials|authentication failed|LOGIN failed/i.test(m))
     return "Sign-in failed. Use an app password, not your normal password, and check the email address.";
   if (/ENOTFOUND|EAI_AGAIN/i.test(m)) return "Couldn't find that mail server. Check the provider or server name.";
+  // A connection that dropped once it was open: the server stopped answering (imapflow's "Socket timeout"), or it closed
+  // under a command ("Connection not available"). Pages read "network" as this computer's or the server's trouble, never the
+  // inbox's (mailError's "net"), so its light stays as it was. No promise of a retry: Test, Delete canceled's Trash and
+  // Find in Spam's Move show these words as they are and don't retry (email sync does, in the page's own words).
+  if (e && (e.code === "NoConnection" || e.code === "ETIMEOUT") || /^(Connection not available|Socket timeout)$/.test(m))
+    return "The mail server stopped answering partway through (a network hiccup or a busy server). Try again in a moment.";
   if (/ECONNREFUSED|ETIMEDOUT|timed? ?out/i.test(m)) return "Couldn't connect to the mail server. Check your internet connection and the port.";
   if (/certificate|self.signed|TLS/i.test(m)) return CERT_ERROR;
   return m.slice(0, 160) || "Something went wrong talking to the mail server.";
@@ -77,15 +83,27 @@ async function explain(e, cfg) {
   } catch { return msg; }
 }
 
+// How long a connection may wait: a mail server that answers nothing for `socket` ms mid-command is given up on. Tests
+// shorten them (_timeouts).
+const TIMEOUTS = { socket: 60000, greeting: 20000, connection: 20000 };
 function client(cfg) {
-  return new ImapFlow({
+  const c = new ImapFlow({
     host: cfg.host, port: Number(cfg.port) || 993,
     secure: cfg.secure !== false,
     auth: { user: cfg.email, pass: cfg.password },
     logger: false, emitLogs: false,
-    socketTimeout: 60000, greetingTimeout: 20000, connectionTimeout: 20000,
+    socketTimeout: TIMEOUTS.socket, greetingTimeout: TIMEOUTS.greeting, connectionTimeout: TIMEOUTS.connection,
     tls: cfg.insecureTls ? { rejectUnauthorized: false } : trust.tlsOptions()
   });
+  // Once connected, imapflow reports a connection that fails (a server that stops answering mid-command for
+  // TIMEOUTS.socket, a reset) as an 'error' event and closes it, and the command waiting on it fails with
+  // "Connection not available", which every caller here catches. With no listener, Node throws the event as an uncaught
+  // exception, and Electron put up "A JavaScript error occurred in the main process … Error: Socket timeout" (the
+  // owner's screenshot, 2026-12-02: "im getting more and more of this error"; more inboxes, Find in Spam every 10
+  // minutes and forwarding mean more connections). So every connection listens; the command's own error says what
+  // happened.
+  c.on("error", () => {});
+  return c;
 }
 // Every connection waits until Windows' trusted certificates have been read (once, at startup).
 async function open(cfg) { await trust.ready; return client(cfg); }
@@ -210,6 +228,7 @@ async function sync(cfg, onProgress) {
 
 module.exports = { test, sync, friendlyError, CONFIRM, SKIP, CERT_ERROR };
 module.exports._cert = { certProblem, certDetail, explain };
+module.exports._timeouts = TIMEOUTS;
 
 // ================= Clean emails =================
 // Finds promotional mail (newsletters, sales) so the user can move it to Trash.
@@ -818,13 +837,17 @@ function smtpServers(host) {
   const server = /^imap\./.test(h) ? h.replace(/^imap\./, "smtp.") : h;
   return [{ host: server, port: 465 }, { host: server, port: 587 }];
 }
-function smtpTransport(cfg, s) {
-  const nodemailer = require("nodemailer");
-  // One connection and one sign-in for the whole call (pool), not one a message.
-  return nodemailer.createTransport({ host: s.host, port: s.port, secure: s.port === 465, requireTLS: s.port !== 465, pool: true, maxConnections: 1, maxMessages: 100,
+// One connection and one sign-in for the whole call (pool), not one a message. maxRequeues: a pooled transport puts a message
+// back in its queue whenever its connection closes without an error, with no limit unless this is set, and a server that
+// closes before its greeting (antivirus mail scanning, a provider's connection limit) does that every time: forwardMail then
+// never returned, holding its inbox's lock and reconnecting several times a second (the review of desktop 1.9.161). One
+// requeue, then the message fails and the call says so.
+function smtpOptions(cfg, s) {
+  return { host: s.host, port: s.port, secure: s.port === 465, requireTLS: s.port !== 465, pool: true, maxConnections: 1, maxMessages: 100, maxRequeues: 1,
     auth: { user: cfg.email, pass: cfg.password }, connectionTimeout: 20000, greetingTimeout: 20000, socketTimeout: 60000,
-    tls: cfg.insecureTls ? { rejectUnauthorized: false } : Object.assign({ servername: s.host }, trust.tlsOptions()) });
+    tls: cfg.insecureTls ? { rejectUnauthorized: false } : Object.assign({ servername: s.host }, trust.tlsOptions()) };
 }
+function smtpTransport(cfg, s) { return require("nodemailer").createTransport(smtpOptions(cfg, s)); }
 const smtpAuthFailed = (e) => !!e && (e.code === "EAUTH" || /\b535\b|authentication|Username and Password not accepted/i.test(String(e.response || e.message || "")));
 // Sending limits and throttling (Gmail's daily quota, 421 and 45x answers, "too many"), as opposed to one email the server
 // won't take: the rest would be refused the same way, and trying each one only keeps the mailbox throttled longer.
@@ -905,6 +928,9 @@ async function forwardMail(cfg, items, to, opts) {
   let tx = null, lastErr = null;
   for (const s of opts && opts.transport ? [null] : smtpServers(cfg.host)) {
     const t = s ? smtpTransport(cfg, s) : require("nodemailer").createTransport(opts.transport);
+    // As for the mail reader's connections (client): a transport error with no listener would be thrown in the main process.
+    // Each send's own callback says what went wrong.
+    t.on("error", () => {});
     try { if (s) await t.verify(); tx = t; break; }
     catch (e) { lastErr = e; try { t.close(); } catch {} if (smtpAuthFailed(e)) break; }
   }
@@ -925,5 +951,5 @@ async function forwardMail(cfg, items, to, opts) {
 }
 module.exports.findOrderMail = findOrderMail;
 module.exports.forwardMail = forwardMail;
-module.exports._forward = { findOrderMailOn, forwardMailOn, forwardOf, mailKey, smtpServers, smtpError, smtpStops, smtpLimited, notStoreMail, fwdAddr, FWD_MARK, FWD_NOTE, FWD_SEND_MAX };
+module.exports._forward = { smtpOptions, findOrderMailOn, forwardMailOn, forwardOf, mailKey, smtpServers, smtpError, smtpStops, smtpLimited, notStoreMail, fwdAddr, FWD_MARK, FWD_NOTE, FWD_SEND_MAX };
 

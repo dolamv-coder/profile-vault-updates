@@ -1,4 +1,4 @@
-const { app, BrowserWindow, shell, Menu, ipcMain } = require("electron");
+const { app, BrowserWindow, shell, Menu, ipcMain, dialog } = require("electron");
 const path = require("path");
 const fs = require("fs");
 const imap = require("./imap-sync");
@@ -10,6 +10,19 @@ const { ensureShortcuts } = require("./shortcuts");
 app.setPath("userData", path.join(app.getPath("appData"), "Profile Vault"));
 
 if (!app.requestSingleInstanceLock()) app.quit();
+
+// A connection that fails in the background (a mail server that stops answering, a reset, a network that goes away) must
+// never put up Electron's "A JavaScript error occurred in the main process" box (the owner's screenshot, 2026-12-02: "Error:
+// Socket timeout"): every email call fails on its own and the page says why. imap-sync.js listens for its connections'
+// errors; this catches one that slips past, by its code. Anything else still gets the box Electron would show, and the app
+// carries on as it did with Electron's own.
+const NET_CODES = /^(ETIMEOUT|ETIMEDOUT|ESOCKET|ECONNECTION|ECONNRESET|ECONNREFUSED|ECONNABORTED|EPIPE|ENOTFOUND|EAI_AGAIN|ENETUNREACH|ENETDOWN|ENETRESET|EHOSTUNREACH|EHOSTDOWN|EADDRNOTAVAIL|EPROTO|ETLS|EDNS|EPROTOCOL|NoConnection|EConnectionClosed|ClosedAfterConnect(TLS|Text)|ERR_STREAM_PREMATURE_CLOSE|ERR_SOCKET_CLOSED|ERR_SSL_[A-Z0-9_]+|ERR_TLS_[A-Z0-9_]+)$/;
+const netError = (e) => !!e && (NET_CODES.test(String(e.code || "")) || /^(Socket timeout|Connection not available)$/.test(String(e.message || "")));
+process.on("uncaughtException", (e) => {
+  console.error("Uncaught exception in the main process:", e);
+  if (netError(e)) return;
+  try { dialog.showErrorBox("A JavaScript error occurred in the main process", "Uncaught Exception:\n" + String((e && e.stack) || e)); } catch {}
+});
 
 // Windows shows a notification's app name and icon from the app's ID, which it looks up
 // on a Start menu shortcut. Set the ID and keep a Start menu shortcut pointing at this copy
