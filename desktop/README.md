@@ -37,7 +37,9 @@ license, inboxes and page updates over, and `shortcuts.js` moves the older copie
   `scanPromos` returning each offered email's own sender and subject (`env`), so Clean emails leaves what a saved search matches; 15 is the v1.9.139 download,
   with `findOrderMail` and `forwardMail` (Send to buyer: the store's emails about orders sent to a buyer, found by order
   number in the mailbox they came to and forwarded from it by SMTP with the same app password; `nodemailer`, which the mail
-  reader already brought in, is now a dependency of its own).
+  reader already brought in, is now a dependency of its own). The v1.9.161 download is still 15: it fixes the main process's
+  "Uncaught Exception: Error: Socket timeout" box (every imapflow client listens for `error`, a dropped connection says so in
+  words pages read as a network problem, and `main.js` only logs an uncaught error with a network code; `test/stall.test.cjs`).
 
 ## Test, build, release
 

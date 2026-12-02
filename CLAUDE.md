@@ -960,7 +960,16 @@ writes FAFO into its version information), 13 from the v1.9.105 download
 (`trashOrderMail`, for Orders → Delete canceled), 14 from the v1.9.136 download (`listSpam` and `spamToInbox`,
 for Clean emails → Find in Spam; the owner asked for it, a new download, on 2026-11-05), and 15 from the v1.9.139 download
 (`findOrderMail` and `forwardMail`, for Send to buyer's forwarded emails; the owner chose a forward to the buyer's own inbox,
-a new download, on 2026-11-07). It keeps Profile Vault's data folder
+a new download, on 2026-11-07). The v1.9.161 download (still 15: nothing new for pages) fixes Electron's "A JavaScript error
+occurred in the main process … Uncaught Exception: Error: Socket timeout" box (the owner, 2026-12-02, with a screenshot: "im
+getting more and more of this error"): imapflow reports a connection that stops answering mid-command (`socketTimeout`, 60
+seconds) as an `error` event, which nothing listened for, so Node threw it in the main process. Every client now listens
+(`client` in `imap-sync.js`, the only `new ImapFlow`; forwarding's nodemailer transport too), the call that was waiting fails
+as before, and `friendlyError` words it "The mail server stopped answering partway through (a network hiccup or a busy
+server)…", which pages read as a network problem (`mailError`'s net), never an inbox's. `main.js` adds a process
+`uncaughtException` handler that only logs an error with a network code (`netError`, `NET_CODES`) and shows Electron's box for
+anything else. `desktop/test/stall.test.cjs` (a pretend server that stops answering) shows the bug with a client that doesn't
+listen and none with FAFO's. It keeps Profile Vault's data folder
 and Windows app ID, and on its first start `shortcuts.js` replaces the Orbit
 Start menu shortcut with FAFO and points desktop and pinned shortcuts to an
 older `Orbit.exe` or `Profile Vault.exe` at it.
