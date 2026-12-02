@@ -966,7 +966,10 @@ getting more and more of this error"): imapflow reports a connection that stops 
 seconds) as an `error` event, which nothing listened for, so Node threw it in the main process. Every client now listens
 (`client` in `imap-sync.js`, the only `new ImapFlow`; forwarding's nodemailer transport too), the call that was waiting fails
 as before, and `friendlyError` words it "The mail server stopped answering partway through (a network hiccup or a busy
-server)…", which pages read as a network problem (`mailError`'s net), never an inbox's. `main.js` adds a process
+server). Try again in a moment.", which pages read as a network problem (`mailError`'s net), never an inbox's (no promise of
+a retry: Test, Delete canceled's Trash and Find in Spam's Move show it as it is). Forwarding's pooled SMTP transport gets
+`maxRequeues: 1` (`smtpOptions`): with none, a server that closes before its greeting made `forwardMail` requeue forever,
+holding its inbox's lock (the review's find, older than this download). `main.js` adds a process
 `uncaughtException` handler that only logs an error with a network code (`netError`, `NET_CODES`) and shows Electron's box for
 anything else. `desktop/test/stall.test.cjs` (a pretend server that stops answering) shows the bug with a client that doesn't
 listen and none with FAFO's. It keeps Profile Vault's data folder

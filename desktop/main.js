@@ -16,7 +16,7 @@ if (!app.requestSingleInstanceLock()) app.quit();
 // Socket timeout"): every email call fails on its own and the page says why. imap-sync.js listens for its connections'
 // errors; this catches one that slips past, by its code. Anything else still gets the box Electron would show, and the app
 // carries on as it did with Electron's own.
-const NET_CODES = /^(ETIMEOUT|ETIMEDOUT|ESOCKET|ECONNECTION|ECONNRESET|ECONNREFUSED|ECONNABORTED|EPIPE|ENOTFOUND|EAI_AGAIN|ENETUNREACH|ENETDOWN|EHOSTUNREACH|EPROTO|NoConnection|ERR_SSL_[A-Z_]+|ERR_TLS_[A-Z_]+)$/;
+const NET_CODES = /^(ETIMEOUT|ETIMEDOUT|ESOCKET|ECONNECTION|ECONNRESET|ECONNREFUSED|ECONNABORTED|EPIPE|ENOTFOUND|EAI_AGAIN|ENETUNREACH|ENETDOWN|ENETRESET|EHOSTUNREACH|EHOSTDOWN|EADDRNOTAVAIL|EPROTO|ETLS|EDNS|EPROTOCOL|NoConnection|EConnectionClosed|ClosedAfterConnect(TLS|Text)|ERR_STREAM_PREMATURE_CLOSE|ERR_SOCKET_CLOSED|ERR_SSL_[A-Z0-9_]+|ERR_TLS_[A-Z0-9_]+)$/;
 const netError = (e) => !!e && (NET_CODES.test(String(e.code || "")) || /^(Socket timeout|Connection not available)$/.test(String(e.message || "")));
 process.on("uncaughtException", (e) => {
   console.error("Uncaught exception in the main process:", e);

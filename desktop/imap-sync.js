@@ -24,9 +24,10 @@ function friendlyError(e) {
   if (/ENOTFOUND|EAI_AGAIN/i.test(m)) return "Couldn't find that mail server. Check the provider or server name.";
   // A connection that dropped once it was open: the server stopped answering (imapflow's "Socket timeout"), or it closed
   // under a command ("Connection not available"). Pages read "network" as this computer's or the server's trouble, never the
-  // inbox's (mailError's "net"), so its light stays as it was.
+  // inbox's (mailError's "net"), so its light stays as it was. No promise of a retry: Test, Delete canceled's Trash and
+  // Find in Spam's Move show these words as they are and don't retry (email sync does, in the page's own words).
   if (e && (e.code === "NoConnection" || e.code === "ETIMEOUT") || /^(Connection not available|Socket timeout)$/.test(m))
-    return "The mail server stopped answering partway through (a network hiccup or a busy server). FAFO tries again on its next sync.";
+    return "The mail server stopped answering partway through (a network hiccup or a busy server). Try again in a moment.";
   if (/ECONNREFUSED|ETIMEDOUT|timed? ?out/i.test(m)) return "Couldn't connect to the mail server. Check your internet connection and the port.";
   if (/certificate|self.signed|TLS/i.test(m)) return CERT_ERROR;
   return m.slice(0, 160) || "Something went wrong talking to the mail server.";
@@ -836,13 +837,17 @@ function smtpServers(host) {
   const server = /^imap\./.test(h) ? h.replace(/^imap\./, "smtp.") : h;
   return [{ host: server, port: 465 }, { host: server, port: 587 }];
 }
-function smtpTransport(cfg, s) {
-  const nodemailer = require("nodemailer");
-  // One connection and one sign-in for the whole call (pool), not one a message.
-  return nodemailer.createTransport({ host: s.host, port: s.port, secure: s.port === 465, requireTLS: s.port !== 465, pool: true, maxConnections: 1, maxMessages: 100,
+// One connection and one sign-in for the whole call (pool), not one a message. maxRequeues: a pooled transport puts a message
+// back in its queue whenever its connection closes without an error, with no limit unless this is set, and a server that
+// closes before its greeting (antivirus mail scanning, a provider's connection limit) does that every time: forwardMail then
+// never returned, holding its inbox's lock and reconnecting several times a second (the review of desktop 1.9.161). One
+// requeue, then the message fails and the call says so.
+function smtpOptions(cfg, s) {
+  return { host: s.host, port: s.port, secure: s.port === 465, requireTLS: s.port !== 465, pool: true, maxConnections: 1, maxMessages: 100, maxRequeues: 1,
     auth: { user: cfg.email, pass: cfg.password }, connectionTimeout: 20000, greetingTimeout: 20000, socketTimeout: 60000,
-    tls: cfg.insecureTls ? { rejectUnauthorized: false } : Object.assign({ servername: s.host }, trust.tlsOptions()) });
+    tls: cfg.insecureTls ? { rejectUnauthorized: false } : Object.assign({ servername: s.host }, trust.tlsOptions()) };
 }
+function smtpTransport(cfg, s) { return require("nodemailer").createTransport(smtpOptions(cfg, s)); }
 const smtpAuthFailed = (e) => !!e && (e.code === "EAUTH" || /\b535\b|authentication|Username and Password not accepted/i.test(String(e.response || e.message || "")));
 // Sending limits and throttling (Gmail's daily quota, 421 and 45x answers, "too many"), as opposed to one email the server
 // won't take: the rest would be refused the same way, and trying each one only keeps the mailbox throttled longer.
@@ -946,5 +951,5 @@ async function forwardMail(cfg, items, to, opts) {
 }
 module.exports.findOrderMail = findOrderMail;
 module.exports.forwardMail = forwardMail;
-module.exports._forward = { findOrderMailOn, forwardMailOn, forwardOf, mailKey, smtpServers, smtpError, smtpStops, smtpLimited, notStoreMail, fwdAddr, FWD_MARK, FWD_NOTE, FWD_SEND_MAX };
+module.exports._forward = { smtpOptions, findOrderMailOn, forwardMailOn, forwardOf, mailKey, smtpServers, smtpError, smtpStops, smtpLimited, notStoreMail, fwdAddr, FWD_MARK, FWD_NOTE, FWD_SEND_MAX };
 

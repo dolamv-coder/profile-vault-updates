@@ -104,6 +104,36 @@ const STALLED = /^The mail server stopped answering partway through \(a network 
   ok(/network/.test(imap.friendlyError({ code: "NoConnection", message: "Connection not available" })), "they say network, which pages read as this computer's or the server's trouble (mailError's net)");
   ok(/^Couldn't connect to the mail server\./.test(imap.friendlyError(new Error("connect ETIMEDOUT 1.2.3.4:993"))), "a connection that never opened keeps its words");
   ok(/^Sign-in failed/.test(imap.friendlyError({ authenticationFailed: true, message: "x" })), "a refused sign-in keeps its words");
+  ok(/Try again in a moment\.$/.test(imap.friendlyError({ code: "NoConnection", message: "Connection not available" })) && !/next sync/.test(imap.friendlyError({ code: "ETIMEOUT", message: "Socket timeout" })),
+    "no promise of a retry: Test, Delete canceled's Trash and Find in Spam's Move show these words as they are");
+
+  // Forwarding (the review of 1.9.161): a pooled transport requeued a message without limit when its connection closed before the
+  // server's greeting, so forwardMail never returned. FAFO's own options (smtpOptions) give up after one requeue.
+  {
+    const nodemailer = require("nodemailer");
+    let conns = 0;
+    const smtp = net.createServer((sock) => { conns++; sock.on("error", () => {}); sock.end(); });   // closes before its 220
+    await new Promise((r) => smtp.listen(0, "127.0.0.1", r));
+    const port = smtp.address().port;
+    const opts = imap._forward.smtpOptions({ email: "me@example.com", password: "app-password" }, { host: "127.0.0.1", port });
+    ok(opts.pool === true && opts.maxRequeues === 1, "FAFO's SMTP options: pooled, one requeue at most", { pool: opts.pool, maxRequeues: opts.maxRequeues });
+    const mail = { from: "me@example.com", to: "buyer@example.com", subject: "x", text: "x" };
+    const settle = (p, ms) => Promise.race([p.then(() => "sent", (e) => "failed: " + (e && e.message)), new Promise((r) => setTimeout(() => r("still waiting"), ms))]);
+    // As it was, with no limit: still waiting after 3 seconds, reconnecting all the while.
+    const old = nodemailer.createTransport(Object.assign({}, opts, { maxRequeues: undefined }));
+    old.on("error", () => {});
+    const before = await settle(old.sendMail(mail), 3000);
+    const oldConns = conns; old.close();
+    ok(before === "still waiting" && oldConns > 3, "without a limit the message is requeued forever (the hang)", { before, oldConns });
+    // FAFO's: it fails within seconds, after a couple of connections.
+    conns = 0;
+    const t = nodemailer.createTransport(opts);
+    t.on("error", () => {});
+    const t0 = Date.now(), after = await settle(t.sendMail(mail), 10000);
+    t.close();
+    ok(/^failed/.test(after) && Date.now() - t0 < 5000 && conns <= 3, "with FAFO's options it fails within seconds", { after, ms: Date.now() - t0, conns });
+    smtp.close();
+  }
 
   // main.js's safety net (it needs Electron, so its two lines are read from the file): a network error that something other
   // than imap-sync.js's connections throws is only logged; anything else still gets Electron's box.
@@ -113,7 +143,9 @@ const STALLED = /^The mail server stopped answering partway through \(a network 
     const netError = eval(src.match(/const netError = (\(e\) => .*);/)[1]);
     const E = (code, message = "x") => Object.assign(new Error(message), code ? { code } : {});
     for (const e of [E("ETIMEOUT", "Socket timeout"), E(null, "Socket timeout"), E("NoConnection", "Connection not available"), E("ECONNRESET"), E("ETIMEDOUT"),
-      E("EPIPE"), E("ESOCKET"), E("ECONNECTION"), E("ENOTFOUND"), E("ERR_SSL_WRONG_VERSION_NUMBER"), E("ERR_TLS_CERT_ALTNAME_INVALID")])
+      E("EPIPE"), E("ESOCKET"), E("ECONNECTION"), E("ENOTFOUND"), E("ERR_SSL_WRONG_VERSION_NUMBER"), E("ERR_TLS_CERT_ALTNAME_INVALID"),
+      E("ERR_SSL_SSLV3_ALERT_HANDSHAKE_FAILURE"), E("ERR_SSL_TLSV1_ALERT_PROTOCOL_VERSION"), E("ETLS"), E("EDNS"), E("EPROTOCOL"), E("ENETRESET"), E("EHOSTDOWN"),
+      E("EADDRNOTAVAIL"), E("ERR_STREAM_PREMATURE_CLOSE"), E("ERR_SOCKET_CLOSED"), E("EConnectionClosed"), E("ClosedAfterConnectTLS"), E("ClosedAfterConnectText")])
       ok(netError(e), `safety net: ${e.code || e.message} is only logged`);
     for (const e of [new TypeError("Cannot read properties of undefined"), E("ENOENT"), E("EACCES"), E(null, "Socket timeout, then something else"), null, "Socket timeout"])
       ok(!netError(e), `safety net: ${e && (e.code || e.message) || String(e)} still gets Electron's box`);
