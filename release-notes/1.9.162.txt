@@ -1,0 +1,1 @@
+For sellers using Send to buyer: each buyer's forwarded store emails now go only to an address of their own. FAFO won't save an address that already gets another buyer's emails, and the window shows when a change affects every order sent to that buyer. Each order's emails start 10 minutes after you send it, so a wrong buyer can still be changed before anything is forwarded.

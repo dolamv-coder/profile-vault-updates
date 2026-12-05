@@ -29,7 +29,7 @@ const code = [
   block("const CARRIERS = {", "function detectCarrier"), fn("function mergeTracking(o, list){"),
   block("const JIG_DIRS = ", "function jigAssign(rows"),   // Jig's tables, jigOrdinal, JIG_UNIT_AT_END and jigChoices
   block("const pkcNum = ", "// One key per building"), fn("function pkcForms(b){"),   // Jig for Pokémon Center's ways of writing an address
-  line(/^const orderNoPlain = .*$/m), line(/^const ORDER_NO_MAIL = .*$/m), fn("function mailboxKey(email){"), line(/^const cleanBoxKey = .*$/m), fn("function syncHash(str){"),
+  line(/^const plural = .*$/m), line(/^const orderNoPlain = .*$/m), line(/^const ORDER_NO_MAIL = .*$/m), fn("function mailboxKey(email){"), line(/^const cleanBoxKey = .*$/m), fn("function syncHash(str){"),
   ...(html.includes("function orderSubBeforeTax(o){") ? [line(/^const moneyCents = [^\n]*\n[^\n]*\n[^\n]*\n\};$/m), fn("function orderSubBeforeTax(o){")] : []),
   block("/* SHARE-START", "/* SHARE-END */"),
   block("const SHARE = {busy", "// Send to buyer, on the Orders selection bar"), fn("function dropBuyerAddrs(m, gone){"),
@@ -53,6 +53,8 @@ const api = new Function(prelude + code + `
   return {shareKeepCancels:typeof shareKeepCancels === "function" ? shareKeepCancels : null, shareCxDue:typeof shareCxDue === "function" ? shareCxDue : null,
     setS:(s) => { S = s; }, getS:() => S, setOwner:(v) => { OWNER = v; }, setServer:(f) => { SERVER = f; }, calls, SHARE, W, OALERT, SELLER_DET_FROM,
     shareAddrKey, shareTargetOf, sharePlan, shareMark, sellerDetailsApply, sellerSentPass, dropBuyerAddrs,
+    fwdHolders:typeof fwdHolders === "function" ? fwdHolders : null, fwdTakenBy:typeof fwdTakenBy === "function" ? fwdTakenBy : null,
+    fwdAfterRun:typeof fwdAfterRun === "function" ? fwdAfterRun : null, FWD_NEW_MS:typeof FWD_NEW_MS === "number" ? FWD_NEW_MS : 0,
     forwardPlan, forwardFresh, forwardMark, forwardScope, forwardHad, fwdDest, forwardSharedMail, forwardSynced, FWD, PV, SYNCING, ORDER_MAIL, CAN_FORWARD, FWD_NOTE_RE, reportSharedOrders, sharedOrdersSynced, applySellerAlerts, pollSellerAlerts, jigChoices, pkcForms, shareDetOf};`)();
 
 let passed = 0;
@@ -931,9 +933,78 @@ if (html.includes("function forwardPlan(")) {
     assert.strictEqual(api.applySellerAlerts([alert({ stage: "update", createdAt: T0 + 6, account: "acct.two@example.com" })]).changed, undefined);
     assert.match(html, /placed with <span class="o-acct">\$\{esc\(o\.placedWith\)\}<\/span>/);
   });
+  if (api.fwdHolders) {
+    console.log("\nOne address, one buyer, and 10 minutes before an order's emails go (1.9.162)");
+    const NOW2 = Date.now(), DAYSTR = new Date(NOW2).toISOString().slice(0, 10);
+    const toB = (id, extra) => ({ shareTo: { id, name: "@" + id, by: "hand", ...extra }, shareTold: { id, steps: { placed: 1 }, det: "" } });
+    let n2 = 0;
+    const sent2 = (id, b, o) => order({ id, orderNo: "90200384070" + String(++n2).padStart(4, "0"), inbox: "sellerbox@gmail.com", at: DAYSTR, ...toB(b), ...o });
+    await test("an address saved for two buyers is the first one's: its case, a +tag and Gmail's dots are one mailbox", () => {
+      const em = { b1: { email: "Pat.Friend@gmail.com", at: 100 }, b2: { email: "patfriend+x@gmail.com", at: 200 }, b3: { email: "sam@example.com", at: 50 }, b4: { email: "pat.friend@googlemail.com", at: 100 } };
+      const h = api.fwdHolders(em);
+      assert.deepStrictEqual(["b1", "b2", "b3", "b4", "b9"].map((id) => api.fwdTakenBy(em, id, h)), ["", "b1", "", "b1", ""], "the one who had it longest; the same time: by id");
+      assert.strictEqual(api.fwdTakenBy({ b1: { email: "x@example.com" }, b2: { email: "x@example.com", at: 5 } }, "b2"), "b1", "an entry with no time had it first");
+      assert.strictEqual(api.fwdTakenBy({ b1: { email: "x@example.com", at: 1 }, b2: { email: "not an email", at: 0 } }, "b2"), "");
+    });
+    await test("forwardPlan leaves out a buyer whose address is another buyer's, and counts their orders", () => {
+      const em = { b1: { email: "pat@example.com", at: 100 }, b2: { email: "PAT@example.com ", at: 200 } };
+      const orders = [sent2("t1", "b1"), sent2("t2", "b2"), sent2("t3", "b2")];
+      const p = api.forwardPlan(orders, em, IB, NOW2);
+      assert.deepStrictEqual(p.groups.map((g) => [g.to, g.orders.map((o) => o.id)]), [["b1", ["t1"]]]);
+      assert.strictEqual(p.taken, 2);
+      assert.strictEqual(api.forwardPlan(orders, em, IB, NOW2, new Set(["t2"])).groups.length, 0, "Send's run too");
+      assert.deepStrictEqual(api.forwardPlan(orders, { b2: em.b2 }, IB, NOW2).groups.map((g) => g.to), ["b2"], "taken off the first buyer: the second gets it");
+    });
+    await test("an order's emails wait 10 minutes after it was sent to its buyer, Send's own run's too; a clock far ahead doesn't hold one", () => {
+      const em = { b1: { email: "pat@example.com", at: 100 } };
+      const a = sent2("w1", "b1", toB("b1", { at: NOW2 - 4 * 60000 })), b = sent2("w2", "b1", toB("b1", { at: NOW2 - 11 * 60000 }));
+      const c = sent2("w3", "b1", toB("b1", { at: NOW2 + 60 * 60000 })), d = sent2("w4", "b1");
+      assert.strictEqual(api.FWD_NEW_MS, 10 * 60000);
+      const p = api.forwardPlan([a, b, c, d], em, IB, NOW2);
+      assert.deepStrictEqual(p.groups[0].orders.map((o) => o.id).sort(), ["w2", "w3", "w4"]);
+      assert.deepStrictEqual([p.held, p.heldUntil], [1, NOW2 - 4 * 60000 + api.FWD_NEW_MS]);
+      assert.strictEqual(api.forwardPlan([a], em, IB, NOW2, new Set(["w1"])).groups.length, 0);
+      assert.strictEqual(api.forwardPlan([a], em, IB, NOW2 + 6 * 60000 + 1, new Set(["w1"])).groups.length, 1, "its 10 minutes are up");
+    });
+    await test("a run with an order waiting sets a run for when it may go; Send's picks go then whatever their age, an order moved meanwhile doesn't", async () => {
+      clearTimeout(api.FWD.after); api.FWD.after = null; api.FWD.afterAt = 0; api.FWD.picked.clear();
+      const o = sent2("x1", "b1", { ...toB("b1", { at: Date.now() - 2 * 60000 }), orderNo: "902003840648514", at: "2026-01-02" });   // placed long ago
+      const m = sent2("x2", "b1", { ...toB("b1", { at: Date.now() - 2 * 60000 }), orderNo: "902003840648515" });
+      reset([o, m]); api.getS().settings = { buyerEmails: { b1: { email: "pat@example.com", at: 1 } } }; api.getS().inboxes = IB;
+      const w = { claims: [], dones: [], done: new Set(), busy: new Set() };
+      api.setServer(claims(w)); api.PV.calls.length = 0;
+      api.PV.find = async (cfg, list) => ({ ok: true, found: list.map((x, i) => fw({ id: String(i).repeat(24), no: [x.no], uid: i + 1 })) });
+      api.PV.forward = async (cfg, items) => ({ ok: true, sent: items.map((x) => x.id), failed: [], gone: [] });
+      await api.forwardSharedMail(new Set(["x1", "x2"]));
+      assert.strictEqual(api.PV.calls.length, 0, "Send's own run: nothing yet");
+      assert.ok(api.FWD.after && api.FWD.afterAt === o.shareTo.at + api.FWD_NEW_MS, "a run when the first may go");
+      clearTimeout(api.FWD.after); api.FWD.after = null;
+      api.FWD.picked.set("x1", { until: Date.now() - 1, to: "b1", email: "pat@example.com" }); api.FWD.picked.set("x2", { until: Date.now() - 1, to: "b1", email: "pat@example.com" });
+      // The time is up; the second was moved to another buyer meanwhile.
+      o.shareTo.at = m.shareTo.at = Date.now() - 11 * 60000;
+      m.shareTo = { id: "b2", name: "@b2", by: "hand", at: Date.now() - 11 * 60000 };
+      await api.fwdAfterRun(); await api.FWD.running;
+      const finds = api.PV.calls.filter((c) => c[0] === "find");
+      assert.deepStrictEqual(finds[0][2].map((x) => x.no), ["902003840648514"], "Send's pick, placed long ago, goes; the moved one doesn't");
+      assert.deepStrictEqual(api.PV.calls.filter((c) => c[0] === "forward").map((c) => c[3]), ["pat@example.com"]);
+      assert.strictEqual(api.FWD.picked.size, 0);
+      clearTimeout(api.FWD.after); api.FWD.after = null; api.FWD.afterAt = 0; clearTimeout(api.FWD.soon); api.FWD.soon = null;
+    });
+    await test("an address that becomes another buyer's while a run reads the mailbox: nothing claimed or sent", async () => {
+      const o = sent2("y1", "b2", { orderNo: "902003840648516" });
+      reset([o]); api.getS().settings = { buyerEmails: { b2: { email: "pat@example.com", at: 200 } } }; api.getS().inboxes = IB;
+      const w = { claims: [], dones: [], done: new Set(), busy: new Set() };
+      api.setServer(claims(w)); api.PV.calls.length = 0;
+      api.PV.find = async () => { api.getS().settings.buyerEmails = { ...api.getS().settings.buyerEmails, b1: { email: "Pat@example.com", at: 100 } }; return { ok: true, found: [fw({ id: "c".repeat(24), no: ["902003840648516"] })] }; };
+      api.PV.forward = async (cfg, items) => ({ ok: true, sent: items.map((x) => x.id), failed: [], gone: [] });
+      await api.forwardSharedMail();
+      assert.deepStrictEqual([w.claims.length, api.PV.calls.filter((c) => c[0] === "forward").length], [0, 0]);
+    });
+  }
   await test("the page wires forwarding in: the window's field, Settings, the timers, lock and the merge of buyers' emails", () => {
     assert.match(html, /<input id="sb-fwd" type="email"/);
-    assert.match(html, /if \(to && \(hadTo !== to \|\| em\[b\.id\]\.name !== name\)\) em\[b\.id\] = \{email:to, name, at:now\};/);
+    // 1.9.162 keeps the address's time when only the buyer's name changes (the buyer who had an address first keeps it).
+    assert.match(html, /if \(to && \(hadTo !== to \|\| em\[b\.id\]\.name !== name\)\) em\[b\.id\] = \{email:to, name, at:(?:now|sameTo \? \+em\[b\.id\]\.at : now)\};/);
     assert.match(html, /if \(DESK && CAN_FORWARD\)\{ fwdSoon\(60000\); FWD\.timer = setInterval\(\(\) => \{ if \(S && Date\.now\(\) - FWD\.lastAt > 12 \* 60000\) forwardSharedMail\(\); \}, 15 \* 60000\); \}/);
     assert.match(html, /if \(CAN_FORWARD\) fwdSoon\(30000\);/);
     assert.match(fn("async function syncExclusive(fn){"), /forwardSynced\(\)/);
