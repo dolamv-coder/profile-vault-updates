@@ -5,10 +5,9 @@
 // other people, was forwarded to the first; and an order sent to the wrong buyer had its confirmation forwarded within
 // seconds, before it was moved. The real page runs in Chromium (Playwright) against a pretend license worker: as the web
 // version (the window, Settings and the Dashboard's notes), then as the desktop app with window.pvDesktop stubbed (the 10
-// minutes before an order's emails go, and an address two buyers have going only to the first). Sample names, addresses and
-// keys only.
+// minutes before an order's emails go, and an address two buyers have going to neither). Sample names, addresses and keys only.
 //   node .github/scripts/fwd-buyer.test.mjs [path/to/index-X.Y.Z.html]
-// The newest page must have it (fwdHolders); a page named on the command line that doesn't is skipped.
+// The newest page must have it (fwdSharers); a page named on the command line that doesn't is skipped.
 import { readFileSync, readdirSync } from "node:fs";
 import { join, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -20,8 +19,8 @@ const cmp = (a, b) => { const x = a.split(".").map(Number), y = b.split(".").map
 const newest = readdirSync(root).map((f) => /^index-(\d+\.\d+\.\d+)\.html$/.exec(f)).filter(Boolean).map((m) => m[1]).sort(cmp).pop();
 const file = process.argv[2] || join(root, `index-${newest}.html`);
 const HTML = readFileSync(file, "utf8");
-if (!HTML.includes("function fwdHolders(")) {
-  if (!process.argv[2]) { console.error(`${file} has no one-address-one-buyer rule (fwdHolders): update this test if that's on purpose`); process.exit(1); }
+if (!HTML.includes("function fwdSharers(")) {
+  if (!process.argv[2]) { console.error(`${file} has no one-address-one-buyer rule (fwdSharers): update this test if that's on purpose`); process.exit(1); }
   console.log(`${file}: no one-address-one-buyer rule, skipped`); process.exit(0);
 }
 const END = "\ntry { if (window.pvDesktop && window.pvDesktop.appReady) window.pvDesktop.appReady(); } catch(e){}\n})();";
@@ -101,7 +100,7 @@ const open = async (ids) => { await ev((ids) => window.__t.openSendToBuyer(new S
 const pickBuyer = (id) => page.click(`${P} #sb-list input[value="${id}"]`);
 const field = () => page.$eval(`${P} #sb-fwd`, (e) => ({ value: e.value, disabled: e.disabled, placeholder: e.placeholder }));
 const err = () => page.$eval(`${P} #sb-fwd-err`, (e) => e.textContent.replace(/\s+/g, " ").trim());
-const now = () => page.$eval(`${P} #sb-fwd-now`, (e) => (e.hidden ? "" : e.textContent.replace(/\s+/g, " ").trim()));
+const now = () => page.$eval(`${P} #sb-fwd-now`, (e) => (e.hidden ? "" : e.innerText.replace(/\s+/g, " ").trim()));
 const closeAll = async () => { await ev(() => window.__t.closeAllLayers()); await page.waitForTimeout(350); };
 // Orders and the buyers' forward addresses, as in the owner's vault: Laptop was saved with Pat's address, after Pat.
 const seed = (inbox) => ev(({ SAM, PAT, LAP, GONE, inbox }) => {
@@ -144,7 +143,8 @@ try {
     await page.fill(`${P} #sb-fwd`, "someone.new@example.com");
     await pickBuyer(PAT);
     assert.equal((await field()).value, "pat.example@example.com", "Pat's own, not what was typed for Sam");
-    assert.equal(await err(), "", "Pat had it first: it's Pat's, though Laptop was saved with it later");
+    assert.equal(await err(), "", "Pat's own address: not refused");
+    assert.equal(await now(), "Laptop · License …BSP5 has this address too, so FAFO forwards neither buyer's emails there. Take it off the one it isn't for in Settings → Orders sent to buyers, or type @pat.example · Pat Example's own address.");
     await pickBuyer(SAM);
     assert.equal((await field()).value, "sam.sample@example.com", "Sam's saved one: what was typed went with the switch");
     assert.equal(await err(), "");
@@ -172,15 +172,22 @@ try {
     await closeAll();
   });
 
-  await test("a buyer saved with another buyer's address hears it's that one's when picked, and can't send it again", async () => {
+  await test("a buyer saved with an address another buyer has too hears that neither is forwarded there, and isn't stopped sending", async () => {
     await open(["o3"]);
     await pickBuyer(LAP);
     assert.equal((await field()).value, "Pat.Example@example.com");
-    assert.equal(await err(), "This address was saved for @pat.example · Pat Example too, so only @pat.example · Pat Example's emails go there. Type Laptop · License …BSP5's own address, or leave it empty.");
-    const before = await emails();
-    await page.click(`${P} #sb-send`);
-    await page.waitForTimeout(300);
-    assert.deepEqual(await emails(), before);
+    assert.equal(await err(), "");
+    assert.equal(await now(), "@pat.example · Pat Example has this address too, so FAFO forwards neither buyer's emails there. Take it off the one it isn't for in Settings → Orders sent to buyers, or type Laptop · License …BSP5's own address.");
+    assert.equal(await page.$eval(`${P} #sb-send`, (e) => e.disabled), false);
+    await closeAll();
+  });
+
+  await test("orders picked for more than one person: the window says so before Send", async () => {
+    await open(["o1", "o2", "o3"]);
+    assert.equal(await text(`${P} #sb-note`), "These 3 orders ship to 3 people: Pat Example (1), Robin Sample (1) and Casey Sample (1). Send each buyer only the ones that are theirs.");
+    await closeAll();
+    await open(["o3"]);
+    assert.equal(await page.$eval(`${P} #sb-note`, (e) => e.hidden), true, "one person: nothing");
     await closeAll();
   });
 
@@ -189,11 +196,12 @@ try {
     await pickBuyer(LAP);
     await page.fill(`${P} #sb-fwd`, "robin.sample@example.com");
     assert.equal(await err(), "");
-    assert.equal(await now(), "Laptop · License …BSP5's emails go to Pat.Example@example.com now. Sending changes that for all 2 orders sent to them, which ship to Robin Sample and Casey Sample, and the emails already forwarded go to the new address too.");
+    const shared = "@pat.example · Pat Example has Pat.Example@example.com too. Sending takes it off them as well, so it gets no one's emails, unless it's theirs: It's @pat.example · Pat Example's: their orders' emails go there";
+    assert.equal(await now(), "Laptop · License …BSP5's emails go to Pat.Example@example.com now. Sending changes that for all 2 orders sent to them, which ship to Robin Sample and Casey Sample, and the emails already forwarded go to the new address too. " + shared);
     await page.fill(`${P} #sb-fwd`, "");
-    assert.equal(await now(), "Sending stops forwarding Laptop · License …BSP5's emails to Pat.Example@example.com, for all 2 orders sent to them.");
+    assert.equal(await now(), "Sending stops forwarding Laptop · License …BSP5's emails to Pat.Example@example.com, for all 2 orders sent to them. " + shared);
     await page.fill(`${P} #sb-fwd`, "pat.example@EXAMPLE.com");
-    assert.equal(await now(), "", "still another buyer's: the refusal, no change line");
+    assert.match(await now(), /^@pat\.example · Pat Example has this address too, so FAFO forwards neither/, "the same mailbox, respelled: still shared");
     await closeAll();
     // A buyer with no address yet, whose earlier orders ship to someone else.
     await ev((SAM) => { const S = window.__t.S; S.settings.buyerEmails = Object.fromEntries(Object.entries(S.settings.buyerEmails).filter(([k]) => k !== SAM)); }, SAM);
@@ -234,11 +242,31 @@ try {
     await ev((SAM) => { window.__t.S.settings.buyerEmails[SAM].email = "sam.sample@example.com"; window.__t.persist(); }, SAM);
   });
 
+  await test("giving a buyer saved with a shared address one of their own takes the shared one off the other buyer too, unless it's ticked as theirs", async () => {
+    const keep = await emails();
+    for (const tick of [false, true]) {
+      await ev((m) => { window.__t.S.settings.buyerEmails = m; window.__t.persist(); }, keep);
+      await open(["o3"]);
+      await pickBuyer(LAP);
+      await page.fill(`${P} #sb-fwd`, "robin.sample@example.com");
+      if (tick) { await page.check(`${P} #sb-fwd-keep`); await page.fill(`${P} #sb-fwd`, "robin.sample2@example.com"); assert.equal(await page.$eval(`${P} #sb-fwd-keep`, (e) => e.checked), true, "kept while typing"); }
+      const before = Date.now();
+      await page.click(`${P} #sb-send`);
+      await until(async () => (await emails())[LAP] && /robin/.test((await emails())[LAP].email), "Laptop's new address");
+      const e = await emails();
+      assert.equal(!!e[PAT], tick, tick ? "ticked: Pat keeps it" : "not ticked: it's taken off Pat too");
+      assert.ok(e[LAP].at >= before, "a new address starts now (its orders wait 10 minutes)");
+      await closeAll();
+    }
+    await ev((m) => { window.__t.S.settings.buyerEmails = m; const o = window.__t.S.orders.find((x) => x.id === "o3"); delete o.shareTo; delete o.shareTold; window.__t.persist(); }, keep);
+  });
+
   await test("Settings says how many orders each address gets and for how many people, and marks one that's another buyer's", async () => {
     const sec = await ev(() => { const d = document.createElement("div"); d.innerHTML = window.__t.sentBuyersSectionHTML().replace(/<br>/g, " "); return [...d.querySelectorAll(".sb-addrs")].pop().textContent.replace(/\s+/g, " ").trim(); });
-    assert.match(sec, /@pat\.example · Pat Example pat\.example@example\.com · 1 order/);
-    assert.match(sec, /Laptop · License …BSP5 Pat\.Example@example\.com · 1 order Not forwarded: it's @pat\.example · Pat Example's address too, and only their emails go there\. Take it off here, or type this buyer's own in Send to buyer\./);
-    assert.doesNotMatch(sec.split("Laptop")[0], /Not forwarded/, "Pat's own is forwarded");
+    assert.match(sec, /@pat\.example · Pat Example pat\.example@example\.com · 1 order Not forwarded: Laptop · License …BSP5 has this address too, and FAFO forwards no one's emails to an address two buyers have\. Press × on the buyer it isn't for: the other keeps it\./);
+    assert.match(sec, /Laptop · License …BSP5 Pat\.Example@example\.com · 1 order Not forwarded: @pat\.example · Pat Example has this address too/);
+    assert.doesNotMatch(sec, /sam\.sample@example\.com[^@]*Not forwarded/, "Sam's own is forwarded");
+    assert.equal(await ev((LAP) => { const d = document.createElement("div"); d.innerHTML = window.__t.sentBuyersSectionHTML(); return d.querySelector(`[data-act="share-fwd-forget"][data-id="${LAP}"]`).getAttribute("aria-label"); }, LAP), "Take Pat.Example@example.com off Laptop · License …BSP5");
     const lead = await ev(() => { const d = document.createElement("div"); d.innerHTML = window.__t.sentBuyersSectionHTML(); return d.textContent.replace(/\s+/g, " "); });
     assert.match(lead, /Each buyer's address gets the emails of every order sent to that buyer, and an address is one buyer's only:/);
     // Several people: the number shows.
@@ -250,9 +278,9 @@ try {
   await test("the Dashboard's note on an order of a buyer whose address is another buyer's says its emails aren't forwarded, and why", async () => {
     await ev(() => window.__t.render());
     const tip = await page.$eval('#main .order[data-oid="o2"] .pill-seller', (e) => e.title);
-    assert.match(tip, /Its emails aren't forwarded: Pat\.Example@example\.com is @pat\.example · Pat Example's address too, and only their emails go there\. Give this buyer their own in Send to buyer\./);
+    assert.match(tip, /Its emails aren't forwarded: @pat\.example · Pat Example has Pat\.Example@example\.com too, and FAFO forwards no one's emails to an address two buyers have\. Take it off the buyer it isn't for in Settings → Orders sent to buyers\./);
     const pat = await page.$eval('#main .order[data-oid="o1"] .pill-seller', (e) => e.title);
-    assert.doesNotMatch(pat, /address too/, "Pat's own (this vault has no inbox, so its note says that)");
+    assert.match(pat, /Its emails aren't forwarded: Laptop · License …BSP5 has pat\.example@example\.com too/);
   });
   await page.context().close();
 
@@ -264,7 +292,7 @@ try {
       setUpdateSource: none, restartToUpdate: none, appReady: noop, focusApp: noop, attention: noop, scanPromos: none,
       trashPromos: none, rescueSpam: none, listSpam: none, spamToInbox: none, trashOrderMail: none, testInbox: none,
       syncInbox: async () => ({ ok: true, emails: [], scanned: 0 }),
-      findOrderMail: async (cfg, list, others, opts) => { window.__desk.find.push({ list: list.map((x) => x.no), others }); return { ok: true, found: list.map((x, i) => ({ id: x.no.slice(-12).padStart(24, String(i)), no: [x.no], folder: "INBOX", uid: i + 1, uidValidity: "7", date: "" })) }; },
+      findOrderMail: async (cfg, list, others, opts) => { window.__desk.find.push({ list: list.map((x) => x.no), others }); return { ok: true, found: list.map((x, i) => ({ id: x.no.slice(-12).padStart(24, "0"), no: [x.no], folder: "INBOX", uid: i + 1, uidValidity: "7", date: "" })) }; },
       forwardMail: async (cfg, items, to) => { window.__desk.forward.push({ ids: items.map((x) => x.id), to }); return { ok: true, sent: items.map((x) => x.id), failed: [], gone: [] }; } };
   });
   await page.addInitScript((k) => { try { if (!sessionStorage.getItem("fb-seeded")) { localStorage.setItem("pv-license", JSON.stringify({ key: k, list: null, src: "gh", checkedAt: 0 })); sessionStorage.setItem("fb-seeded", "1"); } } catch (e) {} }, LIC);
@@ -282,19 +310,23 @@ try {
   await seed("orders.sample@example.com");
   const desk = () => ev(() => JSON.parse(JSON.stringify(window.__desk)));
 
-  await test("desktop: an address two buyers have is forwarded for the first one only", async () => {
+  await test("desktop: an address two buyers have is forwarded for neither; × on the one it isn't for, and the other's go there", async () => {
     await ev(() => window.__t.forwardSharedMail());
     const d = await desk();
     const searched = d.find.flatMap((x) => x.list);
-    assert.ok(searched.includes("902000000000101") && searched.includes("902000000000105"), "Pat's and Sam's orders: " + searched);
-    assert.ok(!searched.includes("902000000000102"), "Laptop's order isn't even searched for");
-    assert.deepEqual(d.forward.map((x) => x.to).sort(), ["gone.buyer@example.com", "pat.example@example.com", "sam.sample@example.com"]);
-    // Taken off Pat: Laptop's goes there now (the owner's choice, in Settings).
-    await ev((PAT) => { const S = window.__t.S; delete S.settings.buyerEmails[PAT]; }, PAT);
+    assert.ok(searched.includes("902000000000105"), "Sam's: " + searched);
+    assert.ok(!searched.includes("902000000000101") && !searched.includes("902000000000102"), "neither Pat's nor Laptop's order is even searched for: " + searched);
+    assert.ok(!d.forward.some((x) => /pat\.example@example\.com/i.test(x.to)));
+    // × on Laptop's row in Settings: the toast says Pat keeps it, and Pat's orders' emails go there.
     await ev(() => { window.__desk.find.length = 0; window.__desk.forward.length = 0; });
+    const t = (await toasts()).length;
+    await page.click('[data-act="settings"]');
+    await page.click(`#s-sentbuyers [data-act="share-fwd-forget"][data-id="${LAP}"]`);
+    await until(async () => (await toasts()).length > t, "the toast");
+    assert.equal((await toasts()).slice(t)[0], "Laptop · License …BSP5's emails aren't forwarded any more. @pat.example · Pat Example keeps Pat.Example@example.com: their orders' emails go there now.");
     await ev(() => window.__t.forwardSharedMail());
-    assert.deepEqual((await desk()).forward.map((x) => x.to), ["Pat.Example@example.com"]);
-    await ev((PAT) => { const S = window.__t.S; S.settings.buyerEmails[PAT] = { email: "pat.example@example.com", name: "@pat.example · Pat Example", at: Date.now() - 5 * 3600000 }; }, PAT);
+    assert.deepEqual((await desk()).forward.filter((x) => /pat\.example/i.test(x.to)).map((x) => x.to), ["pat.example@example.com"]);
+    await page.click('#side [data-id="orders"]');
   });
 
   await test("desktop: Send forwards nothing for 10 minutes and says so; then the order's emails go, and a toast says what went", async () => {

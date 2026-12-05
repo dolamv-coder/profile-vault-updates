@@ -12332,15 +12332,15 @@ function orderRowHTML(o){
     const fe = (S.settings.buyerEmails || {})[o.shareTo.id], fwdN = fe && o.fwd && o.fwd.to === o.shareTo.id && o.fwd.dest === fwdDest(fe.email) ? (o.fwd.ids || []).length : 0;
     // Whether its emails go, by forwardPlan's own rules.
     const fp = fe && fwdEmailOk(fe.email) && done ? forwardPlan([o], S.settings.buyerEmails, S.inboxes, Date.now()) : null;
-    const takenBy = fp && fp.taken ? fwdTakenBy(S.settings.buyerEmails, o.shareTo.id) : "";
+    const also = fp && fp.taken ? fwdAlsoBy(S.settings.buyerEmails, o.shareTo.id).map(id => ((S.settings.buyerEmails || {})[id] || {}).name || "another buyer") : [];
     const fwdWhy = !(fe && fwdEmailOk(fe.email)) ? "" : !done ? ` Its emails go to ${fe.email} once it's sent.`
-      : takenBy ? ` Its emails aren't forwarded: ${fe.email} is ${((S.settings.buyerEmails || {})[takenBy] || {}).name || "another buyer"}'s address too, and only their emails go there. Give this buyer their own in Send to buyer.`
+      : also.length ? ` Its emails aren't forwarded: ${also.join(", ")} ${also.length === 1 ? "has" : "have"} ${fe.email} too, and FAFO forwards no one's emails to an address two buyers have. Take it off the buyer it isn't for in Settings → Orders sent to buyers.`
       : !ORDER_NO_MAIL.test(orderNoPlain(o.orderNo)) ? " Its emails aren't forwarded: it has no order number to find them by."
       : fp.groups.length
         ? (CAN_FORWARD ? ` Its emails are forwarded to ${fe.email}${fwdN ? ` (${plural(fwdN, "email")} so far)` : ""}.${FWD.err[o.shareTo.id] ? " Couldn't forward: " + FWD.err[o.shareTo.id].why : ""}`
           : ` Your desktop FAFO forwards its emails to ${fe.email} (with the newest FAFO download).`)
-      : fp.held ? (CAN_FORWARD ? ` Its emails go to ${fe.email} from ${new Date(fp.heldUntil).toLocaleTimeString([], {hour:"numeric", minute:"2-digit"})}, 10 minutes after it was sent to this buyer.`
-          : ` Your desktop FAFO forwards its emails to ${fe.email} (with the newest FAFO download), 10 minutes after it was sent to this buyer.`)
+      : fp.held ? (CAN_FORWARD ? ` Its emails go to ${fe.email} from ${new Date(fp.heldUntil).toLocaleTimeString([], {hour:"numeric", minute:"2-digit"})}, 10 minutes after it was sent to this buyer or their address was set.`
+          : ` Your desktop FAFO forwards its emails to ${fe.email} (with the newest FAFO download), 10 minutes after it was sent to this buyer or their address was set.`)
       : fp.noInbox ? " Its emails aren't forwarded: it didn't come to an inbox FAFO reads with its password."
       : ` Its emails aren't forwarded any more${fwdN ? ` (${plural(fwdN, "email")} went to ${fe.email})` : ""}: FAFO stops a week after an order is delivered or canceled.`;
     const tip = (err ? "Couldn't send: " + err.why + " FAFO tries again by itself." : !done ? "FAFO sends it within a few minutes." : (o.shareTo.by === "addr" ? "It ships to an address you sent this buyer, so it went to their FAFO." : "It's on this buyer's Dashboard.") + " Its updates go there too.")
@@ -12919,34 +12919,39 @@ const fwdDest = (email) => syncHash("fwd|" + String(email || "").trim().toLowerC
 // One address, one buyer (1.9.162; the owner, 2026-12-05: "find a way to stop forwarding emails to other buyers"). An address
 // typed for one buyer had become another buyer's too, so the second buyer's orders, shipping to other people, were forwarded
 // to the first buyer's inbox. An address saved for more than one buyer (the same mailbox: mailboxKey's case, +tag and Gmail
-// dots, as cleanBoxKey reads it) forwards only for the buyer who has had it longest (its entry's at, then its id); the others
-// get nothing there until they have an address of their own. Send to buyer refuses another buyer's address.
+// dots, as cleanBoxKey reads it) is forwarded for none of them until it's taken off all but one: which buyer it belongs to is
+// the owner's to say (an entry's at can't tell: pages before 1.9.162 reset it on every change of the buyer's name). Send to
+// buyer refuses another buyer's address.
 const fwdBoxKey = (email) => cleanBoxKey(String(email || "").trim());
-function fwdHolders(emails){
-  const best = new Map();
+// The buyers saved with each mailbox: {mailbox: [buyer ids]}.
+function fwdSharers(emails){
+  const m = new Map();
   for (const [id, e] of Object.entries(emails || {})){
     if (!e || !fwdEmailOk(e.email)) continue;
-    const k = fwdBoxKey(e.email), at = +e.at || 0, cur = best.get(k);
-    if (!cur || at < cur.at || (at === cur.at && id < cur.id)) best.set(k, {id, at});
+    const k = fwdBoxKey(e.email);
+    if (!m.has(k)) m.set(k, []);
+    m.get(k).push(id);
   }
-  return best;
+  return m;
 }
-// The buyer who has this buyer's address (""; none, or it's this buyer's own). holders: fwdHolders(emails), when known.
-function fwdTakenBy(emails, id, holders){
-  const e = (emails || {})[id]; if (!e || !fwdEmailOk(e.email)) return "";
-  const h = (holders || fwdHolders(emails)).get(fwdBoxKey(e.email));
-  return h && h.id !== id ? h.id : "";
+// The other buyers saved with this buyer's address ([]: none). sharers: fwdSharers(emails), when known.
+function fwdAlsoBy(emails, id, sharers){
+  const e = (emails || {})[id]; if (!e || !fwdEmailOk(e.email)) return [];
+  return ((sharers || fwdSharers(emails)).get(fwdBoxKey(e.email)) || []).filter(x => x !== id);
 }
-// An order's emails go 10 minutes after it was sent to its buyer (shareTo.at), so a wrong pick put right at once forwards
-// nothing to the wrong buyer (the owner sent one to a buyer by mistake and moved it five minutes later, after its confirmation
-// had been forwarded). A time more than 10 minutes ahead (another device's clock) doesn't hold it.
+// An order's emails go 10 minutes after it was sent to its buyer (shareTo.at), and after its buyer's address was set (their
+// entry's at), so a wrong pick or a wrong address put right at once forwards nothing (the owner sent one to a buyer by mistake
+// and moved it five minutes later, after its confirmation had been forwarded). A time more than 10 minutes ahead (another
+// device's clock) doesn't hold it.
 const FWD_NEW_MS = 10 * 60000;
-const fwdHeldUntil = (to, now) => { const at = +(to && to.at) || 0, age = now - at; return at && age < FWD_NEW_MS && age > -FWD_NEW_MS ? at + FWD_NEW_MS : 0; };
+const fwdHeldUntil = (x, now) => { const at = +(x && x.at) || 0, age = now - at; return at && age < FWD_NEW_MS && age > -FWD_NEW_MS ? at + FWD_NEW_MS : 0; };
+// Sent to its buyer by hand in the last week: forwarded whatever its age (as Send's own run did until 1.9.162, which waits).
+const fwdByHand = (to, now) => { const at = to && to.by === "hand" ? +to.at || 0 : 0, age = now - at; return !!at && age < FWD_LATE_MS && age > -FWD_NEW_MS; };
 // Groups of [{to, email, ib, orders}], one per buyer and mailbox, how many had no mailbox to read, how many have an address
-// another buyer has (taken), and how many wait for their 10 minutes (held, until heldUntil, the soonest). only: those order ids,
-// whatever their age.
+// another buyer has too (taken), and how many wait for their 10 minutes (held, until heldUntil, the soonest). only: those order
+// ids, whatever their age.
 function forwardPlan(orders, emails, inboxes, now, only){
-  const groups = new Map(), holders = fwdHolders(emails);
+  const groups = new Map(), sharers = fwdSharers(emails);
   let noInbox = 0, taken = 0, held = 0, heldUntil = 0;
   for (const o of orders || []){
     if (only && !only.has(o.id)) continue;
@@ -12954,9 +12959,9 @@ function forwardPlan(orders, emails, inboxes, now, only){
     if (!to || !to.id || to.off || !(o.shareTold && o.shareTold.id === to.id) || o.fromSeller) continue;   // sent to them first
     const e = (emails || {})[to.id];
     if (!e || !fwdEmailOk(e.email)) continue;
-    if (fwdTakenBy(emails, to.id, holders)){ taken++; continue; }
+    if (fwdAlsoBy(emails, to.id, sharers).length){ taken++; continue; }
     if (!ORDER_NO_MAIL.test(orderNoPlain(o.orderNo))) continue;
-    if (!only){
+    if (!only && !fwdByHand(to, now)){
       const ended = o.stage === "delivered" || o.stage === "canceled", endAt = ended ? Date.parse((o.dates && o.dates[o.stage]) || o.statusAt || "") : NaN;
       if (ended && !isNaN(endAt) && now - endAt > FWD_LATE_MS) continue;
       const at = Date.parse(o.at || "");
@@ -12964,7 +12969,7 @@ function forwardPlan(orders, emails, inboxes, now, only){
     }
     const ib = o.inbox ? (inboxes || []).find(i => i.password && i.host && cleanBoxKey(i.email) === cleanBoxKey(o.inbox)) : null;
     if (!ib){ noInbox++; continue; }
-    const until = fwdHeldUntil(to, now);
+    const until = Math.max(fwdHeldUntil(to, now), fwdHeldUntil(e, now));
     if (until){ held++; heldUntil = heldUntil ? Math.min(heldUntil, until) : until; continue; }
     const k = to.id + "|" + ib.id;
     if (!groups.has(k)) groups.set(k, {to:to.id, email:String(e.email).trim(), dest:fwdDest(e.email), ib, orders:[]});
@@ -13181,7 +13186,7 @@ const CAN_FORWARD = !!(window.pvDesktop && window.pvDesktop.findOrderMail && win
 // checked: by buyer and mailbox, the emails a search read and left (a longer number, another order's too, a bounce), kept until
 // FAFO restarts or locks, so the next search doesn't download them again. lastAt: when one last read the mailboxes.
 // after, afterAt, picked (1.9.162): the run when the first order waiting for its 10 minutes (fwdHeldUntil) may go, and the
-// orders Send to buyer sent ({id: {until, to, email}}), which that run takes whatever their age, as Send's own did.
+// orders Send to buyer sent ({id: {until, to, email}}), for the toast saying what went.
 const FWD = {running:null, timer:null, soon:null, err:{}, hold:{}, want:false, checked:{}, lastAt:0, after:null, afterAt:0, picked:new Map()};
 const FWD_HOLD_MS = 60 * 60000;   // a mailbox the mail server is limiting is left an hour
 const FWD_CHUNK = 10;   // claimed and sent at a time, so FAFO closing mid-send sends few twice
@@ -13196,26 +13201,27 @@ function fwdAfter(until){
   FWD.afterAt = until;
   FWD.after = setTimeout(fwdAfterRun, Math.max(1000, until - Date.now() + 2000));
 }
+// A plain run (it waits for email sync and Clean emails, and for a copy that has caught up with the online one, so a buyer
+// changed or a Stop sending on another device in the 10 minutes counts), then a toast for each buyer Send sent orders to whose
+// emails went. A run that waited keeps the picks for a minute later; an hour after their time they're dropped.
 async function fwdAfterRun(){
   FWD.after = null; FWD.afterAt = 0;
   if (!S) return;
   const vault = S, now = Date.now(), due = [...FWD.picked].filter(([, p]) => p.until <= now + 1000);
-  due.forEach(([id]) => FWD.picked.delete(id));
-  if (due.length){
-    const r = await forwardSharedMail(new Set(due.map(([id]) => id))).catch(() => null);
-    if (r && S === vault){
-      const told = new Set();
-      for (const [, p] of due){
-        const m = r.byBuyer[p.to]; if (!m || told.has(p.to)) continue;
-        told.add(p.to);
-        if (m.why) toast(`Couldn't forward ${m.sent ? "all of " : ""}the store's emails to ${p.email}: ${m.why}`, "err");
-        else if (m.sent) toast(`Forwarded ${plural(m.sent, "email")} to ${p.email}.`);
-      }
+  const r = await forwardSharedMail().catch(() => null);
+  if (S !== vault) return;
+  if (due.length && r && r.waited) due.forEach(([id, p]) => { if (Date.now() - p.until > 3600000) FWD.picked.delete(id); });
+  else if (due.length){
+    due.forEach(([id]) => FWD.picked.delete(id));
+    const told = new Set();
+    for (const [, p] of due){
+      const m = r && r.byBuyer[p.to]; if (!m || told.has(p.to)) continue;
+      told.add(p.to);
+      if (m.why) toast(`Couldn't forward ${m.sent ? "all of " : ""}the store's emails to ${p.email}: ${m.why}`, "err");
+      else if (m.sent) toast(`Forwarded ${plural(m.sent, "email")} to ${p.email}.`);
     }
   }
-  if (S !== vault) return;
-  forwardSharedMail();   // orders an address gave, and those sent on another device
-  const next = Math.min(...[...FWD.picked.values()].map(p => p.until));
+  const next = Math.min(...[...FWD.picked.values()].map(p => p.until > Date.now() ? p.until : Date.now() + 60000));
   if (isFinite(next)) fwdAfter(next);
 }
 // As shareWait: only from a copy that has caught up with the online one, which knows of a Stop sending, an order sent to
@@ -13243,12 +13249,12 @@ async function fwdRun(only){
   const res = {sent:0, failed:[], byBuyer:{}};
   if (!DESK || !CAN_FORWARD || !canShare()) return res;
   // Email syncs and Clean emails read the same mailboxes: after them (a Send goes now).
-  if (!only && (SYNCING.size || CLEAN.busy || autoCleanRunning)){ fwdSoon(60000); return res; }
+  if (!only && (SYNCING.size || CLEAN.busy || autoCleanRunning)){ fwdSoon(60000); res.waited = true; return res; }
   const vault = S, now = Date.now();
   const plan = forwardPlan(S.orders, S.settings.buyerEmails, S.inboxes, now, only);
   if (plan.held) fwdAfter(plan.heldUntil);
   if (!plan.groups.length) return res;
-  if (!only){ const wait = fwdWait(); if (wait){ fwdSoon(wait); return res; } }
+  if (!only){ const wait = fwdWait(); if (wait){ fwdSoon(wait); res.waited = true; return res; } }
   ORDER_MAIL.busy++;   // an update restart waits for it
   let marked = false, again = false;
   try {
@@ -13266,10 +13272,11 @@ async function fwdRun(only){
       g.orders = scope.orders;
       if (!g.orders.length) continue;
       // Still this buyer's, at this address: a Stop sending, another buyer or the address taken off meanwhile stops it, and
-      // so do the address becoming another buyer's (1.9.162) and an order sent again in the last 10 minutes.
+      // (1.9.162) so do another buyer saved with the address too, the address set again and an order sent again in the last
+      // 10 minutes.
       const still = (x) => {
         const e = S === vault && (S.settings.buyerEmails || {})[g.to];
-        return !!e && String(e.email || "").trim() === g.email && !fwdTakenBy(S.settings.buyerEmails, g.to)
+        return !!e && String(e.email || "").trim() === g.email && !fwdAlsoBy(S.settings.buyerEmails, g.to).length && !fwdHeldUntil(e, Date.now())
           && x.orders.every(o => { const c = orderById(o.id); return c && c.shareTo && c.shareTo.id === g.to && !c.shareTo.off && c.shareTold && c.shareTold.id === g.to && !fwdHeldUntil(c.shareTo, Date.now()); });
       };
       let f;
@@ -13333,9 +13340,12 @@ async function fwdRun(only){
 }
 function forgetBuyerEmail(id){
   const m = Object.assign({}, S.settings.buyerEmails); if (!m[id]) return;
-  const e = m[id]; delete m[id]; S.settings.buyerEmails = m; persist();
+  const e = m[id], also = fwdAlsoBy(m, id); delete m[id]; S.settings.buyerEmails = m; persist();
   const sec = $("#s-sentbuyers"); if (sec) sec.innerHTML = sentBuyersSectionHTML();
-  toast(`${e.name || "That buyer"}'s emails aren't forwarded any more.`);
+  // 1.9.162: who still has the address, by name, so a buyer it falls to never gets it unsaid.
+  const left = also.map(x => (m[x] || {}).name || "another buyer");
+  toast(`${e.name || "That buyer"}'s emails aren't forwarded any more.` + (left.length === 1 ? ` ${left[0]} keeps ${e.email}: their orders' emails go there now.`
+    : left.length ? ` ${left.join(", ")} still have ${e.email}, so it gets no one's emails until it's taken off all but one.` : ""));
 }
 // Send to buyer, on the Orders selection bar: the orders picked go to the buyer chosen, with their updates, and (ticked to start
 // with) their addresses are remembered for that buyer's future orders.
@@ -13378,7 +13388,7 @@ function openSendToBuyer(ids){
       // What's typed is for the buyer picked when it was typed: picking another shows that one's own (or none). Nothing can be
       // typed before a buyer is picked (1.9.162: an address typed then was kept for whichever buyer was picked next, over
       // that buyer's own, which the field never showed).
-      let fwdTyped = false, fwdFor = "";
+      let fwdTyped = false, fwdFor = "", fwdKeep = false;   // fwdKeep (1.9.162): the address being left is the other buyer's
       const fwdFill = () => {
         if (!fwdTyped) fwd.value = pick && (S.settings.buyerEmails || {})[pick] ? S.settings.buyerEmails[pick].email || "" : "";
         fwd.disabled = !pick; fwd.placeholder = pick ? "Their email address (optional)" : "Pick a buyer first";
@@ -13387,13 +13397,12 @@ function openSendToBuyer(ids){
       const getNew = $('[data-act="upd-get"]', panel);   // the page's own click handler leaves windows alone
       if (getNew) getNew.addEventListener("click", () => updAction("upd-get"));
       const nameOf = (id) => { const b = (buyers || []).find(x => x.id === id); return b ? shareBuyerName(b) : ((ok.find(o => o.shareTo && o.shareTo.id === id) || {}).shareTo || {}).name || "another buyer"; };
-      // The other buyer whose emails go to the address typed ("": none). One address, one buyer (1.9.162, fwdHolders): the
-      // one who has had it longest first, so a picked buyer saved with that buyer's address hears it's that one's.
-      const fwdOther = (t) => {
-        if (!pick || !fwdEmailOk(t)) return "";
-        const h = fwdHolders(S.settings.buyerEmails).get(fwdBoxKey(t));
-        return h && h.id !== pick ? h.id : "";   // the picked buyer's own, though another was saved with it later: theirs
-      };
+      // One address, one buyer (1.9.162): the address the picked buyer has saved (""), the other buyers saved with a mailbox,
+      // and the other buyer whose address is typed (refused; the picked buyer's own, shared with others, isn't refused: it's
+      // forwarded for none of them, and the window says so).
+      const savedFor = (id) => { const e = id && (S.settings.buyerEmails || {})[id]; return e && fwdEmailOk(e.email) ? String(e.email).trim() : ""; };
+      const othersAt = (t) => !pick || !fwdEmailOk(t) ? [] : (fwdSharers(S.settings.buyerEmails).get(fwdBoxKey(t)) || []).filter(x => x !== pick);
+      const fwdOther = (t) => { const had = savedFor(pick); return had && fwdEmailOk(t) && fwdBoxKey(had) === fwdBoxKey(t) ? "" : othersAt(t)[0] || ""; };
       const emailName = (id) => { const e = (S.settings.buyerEmails || {})[id]; return (buyers || []).some(x => x.id === id) ? nameOf(id) : (e && e.name) || nameOf(id); };
       // Every order sent to the picked buyer once these go, and the people they ship to: the address is the buyer's, for all of them.
       const pickOrders = () => {
@@ -13404,26 +13413,31 @@ function openSendToBuyer(ids){
         const names = [...new Map(list.map(o => String(o.shipTo || "").trim()).filter(Boolean).map(x => [x.toLowerCase(), x])).values()];
         return names.length < 2 ? "" : `, which ship to ${esc(names[0])}${names.length === 2 ? ` and ${esc(names[1])}` : `, ${esc(names[1])} and ${plural(names.length - 2, "other")}`}`;
       };
+      const andList = (xs) => xs.length < 2 ? xs.join("") : xs.slice(0, -1).join(", ") + " and " + xs[xs.length - 1];
       function fwdCheck(){
-        const t = fwd.value.trim(), lines = [];
-        const other = fwdOther(t), had = pick && (S.settings.buyerEmails || {})[pick] ? String(S.settings.buyerEmails[pick].email || "").trim() : "";
-        if (other){
-          fwdErr.textContent = had && fwdBoxKey(had) === fwdBoxKey(t)
-            ? `This address was saved for ${emailName(other)} too, so only ${emailName(other)}'s emails go there. Type ${nameOf(pick)}'s own address, or leave it empty.`
-            : `That address already gets ${emailName(other)}'s emails. Each buyer needs an address of their own: type ${nameOf(pick)}'s, or leave it empty.`;
-        } else if (fwdErr.dataset.ours) fwdErr.textContent = "";
+        const t = fwd.value.trim(), lines = [], had = savedFor(pick), other = fwdOther(t);
+        if (other) fwdErr.textContent = `That address already gets ${emailName(other)}'s emails. Each buyer needs an address of their own: type ${nameOf(pick)}'s, or leave it empty.`;
+        else if (fwdErr.dataset.ours) fwdErr.textContent = "";
         fwdErr.dataset.ours = other ? "1" : "";
         if (pick && !other){
           const all = pickOrders(), who = esc(nameOf(pick));
-          if (had && t && had.toLowerCase() !== t.toLowerCase() && fwdEmailOk(t))
+          const sharing = had ? othersAt(had) : [], them = esc(andList(sharing.map(emailName)));
+          const stays = !!had && fwdEmailOk(t) && fwdBoxKey(had) === fwdBoxKey(t);
+          if (sharing.length && stays) lines.push(`<strong>${them} ${sharing.length === 1 ? "has" : "have"} this address too</strong>, so FAFO forwards ${sharing.length === 1 ? "neither buyer's" : "none of their"} emails there. Take it off the ${sharing.length === 1 ? "one" : "ones"} it isn't for in Settings → Orders sent to buyers, or type ${who}'s own address.`);
+          else if (had && t && had.toLowerCase() !== t.toLowerCase() && fwdEmailOk(t))
             lines.push(`<strong>${who}'s emails go to ${esc(had)} now.</strong> Sending changes that for all ${plural(all.length, "order")} sent to them${shipsTo(all)}, and the emails already forwarded go to the new address too.`);
           else if (had && !t) lines.push(`<strong>Sending stops forwarding ${who}'s emails</strong> to ${esc(had)}, for all ${plural(all.length, "order")} sent to them.`);
           else if (!had && t && fwdEmailOk(t) && all.length > n) lines.push(`Every order sent to ${who} is forwarded there, ${all.length - n === 1 ? "the one" : `the ${all.length - n}`} sent before too${shipsTo(all)}.`);
           else if (t && fwdEmailOk(t) && shipsTo(all)) lines.push(`All ${plural(all.length, "order")} sent to ${who} are forwarded there${shipsTo(all)}.`);
+          // Leaving an address others were saved with: it's taken off them too, so it never goes to one of them by itself, unless
+          // the owner ticks that it's theirs (one other buyer only).
+          if (sharing.length && !stays && (!t || fwdEmailOk(t))) lines.push(`${them} ${sharing.length === 1 ? "has" : "have"} ${esc(had)} too. Sending takes it off ${sharing.length === 1 ? "them" : "each of them"} as well, so it gets no one's emails${sharing.length === 1 ? ", unless it's theirs:" : "."}`
+            + (sharing.length === 1 ? `<label class="check sb-fwd-keep"><input type="checkbox" id="sb-fwd-keep"${fwdKeep ? " checked" : ""}><span>It's ${them}'s: their orders' emails go there</span></label>` : ""));
         }
         fwdNow.innerHTML = lines.join("<br>"); fwdNow.hidden = !lines.length;
       }
       fwd.addEventListener("input", () => { fwdTyped = true; fwdFor = pick; if (!fwdErr.dataset.ours) fwdErr.textContent = ""; fwdCheck(); });
+      fwdNow.addEventListener("change", (e) => { if (e.target && e.target.id === "sb-fwd-keep") fwdKeep = e.target.checked; });
       fwdFill();
       const words = (x) => String(x || "").toLowerCase().normalize("NFD").replace(/[̀-ͯ]/g, "");
       // Whose invoice, by the name they send slots under, else their Discord name.
@@ -13432,6 +13446,14 @@ function openSendToBuyer(ids){
         const who = billWho();
         billHint.textContent = `Each order goes on ${who ? who + "'s" : "their"} invoice as one checkout, priced like their others: $5 for Friends and Family, otherwise by the order's amount before tax. A store cancel takes it off. An order already on their invoice isn't added twice.`;
         const lines = [];
+        // 1.9.162: orders picked for more than one person (the owner sent four orders, two people's, to one buyer, whose
+        // inbox then got the other person's confirmation): say so before Send.
+        const people = new Map();
+        ok.forEach(o => { const nm = String(o.shipTo || "").trim(); if (!nm) return; const k = nm.toLowerCase(); people.set(k, {nm, c:((people.get(k) || {}).c || 0) + 1}); });
+        if (people.size > 1){
+          const ps = [...people.values()].sort((a, b) => b.c - a.c), shown = ps.slice(0, 3).map(p => `${esc(p.nm)} (${p.c})`);
+          lines.push(`<strong>These ${n} orders ship to ${people.size} people:</strong> ${ps.length > 3 ? shown.join(", ") + ` and ${plural(ps.length - 3, "other")}` : shown.slice(0, -1).join(", ") + " and " + shown[shown.length - 1]}. Send each buyer only the ones that are theirs.`);
+        }
         if (pick){
           const moved = ok.filter(o => o.shareTo && o.shareTo.id && o.shareTo.id !== pick);
           if (moved.length) lines.push(`${plural(moved.length, "of these was", "of these were")} sent to ${esc(nameOf(moved[0].shareTo.id))}${new Set(moved.map(o => o.shareTo.id)).size > 1 ? " and others" : ""}: their next updates go to ${esc(nameOf(pick))} instead, and the FAFO that had them keeps what it got.`);
@@ -13454,7 +13476,7 @@ function openSendToBuyer(ids){
         if (e.target.name !== "sb-buyer") return;
         pick = e.target.value;
         if (fwdTyped && fwdFor !== pick) fwdTyped = false;
-        fwdErr.textContent = ""; fwdFill(); explain();
+        fwdKeep = false; fwdErr.textContent = ""; fwdFill(); explain();
       });
       q.addEventListener("input", draw);
       if (keep) keep.addEventListener("change", explain);
@@ -13478,10 +13500,13 @@ function openSendToBuyer(ids){
         const name = shareBuyerName(b), now = Date.now(), to = fwd.value.trim();
         if (to && !fwdEmailOk(to)){ fwdErr.textContent = "That isn't an email address FAFO can forward to."; fwd.focus(); return; }
         if (to && fwdOther(to)){ fwdCheck(); fwd.focus(); return; }   // another buyer's address (1.9.162)
-        // Their email address: kept for this buyer (empty: none forwarded from now on). Its at is when the address was set,
-        // kept when only the buyer's name changes: the buyer who has had an address longest keeps it (fwdHolders).
+        // Their email address: kept for this buyer (empty: none forwarded from now on). Its at is when the address was set
+        // (kept when only the buyer's name changes): their orders' emails wait 10 minutes after it (fwdHeldUntil). Leaving an
+        // address other buyers were saved with too takes it off them as well (1.9.162: it never falls to one of them).
         const em = Object.assign({}, S.settings.buyerEmails), hadTo = em[b.id] && em[b.id].email;
         const sameTo = !!hadTo && String(hadTo).trim().toLowerCase() === to.toLowerCase() && +em[b.id].at > 0;
+        const shared = savedFor(b.id) ? othersAt(savedFor(b.id)) : [];
+        if (shared.length && !(to && fwdBoxKey(to) === fwdBoxKey(hadTo)) && !(shared.length === 1 && fwdKeep)) shared.forEach(x => delete em[x]);
         if (to && (hadTo !== to || em[b.id].name !== name)) em[b.id] = {email:to, name, at:sameTo ? +em[b.id].at : now};
         else if (!to && hadTo) delete em[b.id];
         S.settings.buyerEmails = em;
@@ -13555,14 +13580,14 @@ function fwdSectionHTML(){
   const ents = Object.entries(S.settings.buyerEmails || {}).filter(([, e]) => e && fwdEmailOk(e.email)).sort((a, b) => String(a[1].name || "").localeCompare(String(b[1].name || "")));
   if (!ents.length) return `<p class="set-note">To forward the store's emails about a buyer's orders to them, type their email address in Send to buyer.</p>`;
   // 1.9.162: how many orders each address gets, and the people they ship to, so an address getting other people's orders shows;
-  // an address saved for two buyers is only the first one's (fwdHolders), and the other says so.
-  const holders = fwdHolders(S.settings.buyerEmails), em = S.settings.buyerEmails || {};
+  // an address saved for more than one buyer is forwarded for none of them, and each says so.
+  const sharers = fwdSharers(S.settings.buyerEmails), em = S.settings.buyerEmails || {};
   const theirs = (id) => (S.orders || []).filter(o => !o.fromSeller && o.shareTo && o.shareTo.id === id && !o.shareTo.off);
   const people = (list) => new Set(list.map(o => String(o.shipTo || "").trim().toLowerCase()).filter(Boolean)).size;
   return `<p class="set-note">The store's emails about the orders sent to these buyers are forwarded to them, from the inbox each came to${CAN_FORWARD ? "" : DESK ? `, once you have the newest FAFO download` : `, by your desktop FAFO when it syncs your email`}. Each buyer's address gets the emails of every order sent to that buyer, and an address is one buyer's only:</p>
     <div class="sb-addrs">${ents.map(([id, e]) => {
-      const list = theirs(id), ppl = people(list), taken = fwdTakenBy(em, id, holders);
-      return `<div class="sb-addr"><span><strong>${esc(e.name || "A buyer")}</strong><br><span class="item-sub">${esc(e.email)}${list.length ? ` · ${plural(list.length, "order")}${ppl > 1 ? `, shipping to ${ppl} people` : ""}` : ""}${FWD.err[id] ? ` · couldn't forward: ${esc(FWD.err[id].why)}` : ""}</span>${taken ? `<br><span class="item-sub sb-taken"><strong>Not forwarded:</strong> it's ${esc((em[taken] || {}).name || "another buyer")}'s address too, and only their emails go there. Take it off here, or type this buyer's own in Send to buyer.</span>` : ""}</span><button class="icon-btn" type="button" data-act="share-fwd-forget" data-id="${esc(id)}" aria-label="Stop forwarding emails to ${esc(e.email)}" title="Stop">${ic("x")}</button></div>`;
+      const list = theirs(id), ppl = people(list), also = fwdAlsoBy(em, id, sharers).map(x => (em[x] || {}).name || "another buyer");
+      return `<div class="sb-addr"><span><strong>${esc(e.name || "A buyer")}</strong><br><span class="item-sub">${esc(e.email)}${list.length ? ` · ${plural(list.length, "order")}${ppl > 1 ? `, shipping to ${ppl} people` : ""}` : ""}${FWD.err[id] ? ` · couldn't forward: ${esc(FWD.err[id].why)}` : ""}</span>${also.length ? `<br><span class="item-sub sb-taken"><strong>Not forwarded:</strong> ${esc(also.join(", "))} ${also.length === 1 ? "has" : "have"} this address too, and FAFO forwards no one's emails to an address two buyers have. Press × on the buyer it isn't for${also.length === 1 ? ": the other keeps it" : ""}.</span>` : ""}</span><button class="icon-btn" type="button" data-act="share-fwd-forget" data-id="${esc(id)}" aria-label="${also.length ? `Take ${esc(e.email)} off ${esc(e.name || "this buyer")}` : `Stop forwarding emails to ${esc(e.email)}`}" title="${also.length ? "Not theirs: take it off" : "Stop"}">${ic("x")}</button></div>`;
     }).join("")}</div>`;
 }
 
