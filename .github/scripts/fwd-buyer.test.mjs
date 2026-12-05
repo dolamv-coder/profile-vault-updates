@@ -250,12 +250,17 @@ try {
       await pickBuyer(LAP);
       await page.fill(`${P} #sb-fwd`, "robin.sample@example.com");
       if (tick) { await page.check(`${P} #sb-fwd-keep`); await page.fill(`${P} #sb-fwd`, "robin.sample2@example.com"); assert.equal(await page.$eval(`${P} #sb-fwd-keep`, (e) => e.checked), true, "kept while typing"); }
-      const before = Date.now();
+      const before = Date.now(), t0 = (await toasts()).length;
       await page.click(`${P} #sb-send`);
       await until(async () => (await emails())[LAP] && /robin/.test((await emails())[LAP].email), "Laptop's new address");
       const e = await emails();
       assert.equal(!!e[PAT], tick, tick ? "ticked: Pat keeps it" : "not ticked: it's taken off Pat too");
       assert.ok(e[LAP].at >= before, "a new address starts now (its orders wait 10 minutes)");
+      if (tick) assert.ok(e[PAT].at >= before, "Pat has it from now: their orders wait 10 minutes too");
+      await until(async () => (await toasts()).length > t0, "the toast");
+      const said = (await toasts()).slice(t0).join(" | ");
+      if (tick) assert.doesNotMatch(said, /taken off/);
+      else assert.match(said, /@pat\.example · Pat Example had Pat\.Example@example\.com too: it was taken off them as well, so their orders' emails aren't forwarded until you give them an address in Send to buyer\./);
       await closeAll();
     }
     await ev((m) => { window.__t.S.settings.buyerEmails = m; const o = window.__t.S.orders.find((x) => x.id === "o3"); delete o.shareTo; delete o.shareTold; window.__t.persist(); }, keep);
@@ -310,6 +315,28 @@ try {
   await seed("orders.sample@example.com");
   const desk = () => ev(() => JSON.parse(JSON.stringify(window.__desk)));
 
+  await test("desktop: Send's toast says when the emails won't go: an address another buyer has too, an order from no inbox FAFO reads", async () => {
+    let t = (await toasts()).length;
+    await open(["o3"]);
+    await pickBuyer(LAP);
+    await page.click(`${P} #sb-send`);
+    await until(async () => (await toasts()).length > t, "the toast");
+    let said = (await toasts()).slice(t).join(" | ");
+    assert.match(said, /Its emails aren't forwarded: @pat\.example · Pat Example has Pat\.Example@example\.com too\. Take it off the buyer it isn't for in Settings → Orders sent to buyers\./);
+    assert.doesNotMatch(said, /in 10 minutes/);
+    assert.equal(await ev(() => window.__t.FWD.picked.has("o3")), false, "nothing waits to go");
+    await ev(() => { const S = window.__t.S, t = Date.now(); S.orders.push({ id: "o7", orderNo: "902000000000107", store: "target", storeName: "Target", item: "Ditto Premium Collection", qty: "1", total: "$64.18",
+      shipTo: "Sam Sample", shipAddr: "3 Sample St, Austin, TX 78701", status: "placed", stage: "placed", at: new Date().toISOString().slice(0, 10), createdAt: t, inbox: "", updatedAt: t }); window.__t.persist(); });
+    t = (await toasts()).length;
+    await open(["o7"]); await pickBuyer(SAM); await page.click(`${P} #sb-send`);
+    await until(async () => (await toasts()).length > t, "the toast");
+    said = (await toasts()).slice(t).join(" | ");
+    assert.match(said, /It didn't come to an inbox FAFO reads with its password, so its emails aren't forwarded\./);
+    assert.doesNotMatch(said, /in 10 minutes/);
+    assert.equal(await ev(() => window.__t.FWD.picked.has("o7")), false);
+    await ev(() => { window.__desk.find.length = 0; window.__desk.forward.length = 0; });
+  });
+
   await test("desktop: an address two buyers have is forwarded for neither; × on the one it isn't for, and the other's go there", async () => {
     await ev(() => window.__t.forwardSharedMail());
     const d = await desk();
@@ -323,7 +350,10 @@ try {
     await page.click('[data-act="settings"]');
     await page.click(`#s-sentbuyers [data-act="share-fwd-forget"][data-id="${LAP}"]`);
     await until(async () => (await toasts()).length > t, "the toast");
-    assert.equal((await toasts()).slice(t)[0], "Laptop · License …BSP5's emails aren't forwarded any more. @pat.example · Pat Example keeps Pat.Example@example.com: their orders' emails go there now.");
+    assert.match((await toasts()).slice(t)[0], /^Laptop · License …BSP5's emails aren't forwarded any more\. @pat\.example · Pat Example keeps Pat\.Example@example\.com: their orders' emails go there from \d{1,2}:\d\d\s?[AP]M\.$/);
+    await ev(() => window.__t.forwardSharedMail());
+    assert.ok(!(await desk()).forward.some((x) => /pat\.example/i.test(x.to)), "Pat has it from now: their orders wait 10 minutes");
+    await ev((PAT) => { window.__t.S.settings.buyerEmails[PAT].at -= 11 * 60000; }, PAT);
     await ev(() => window.__t.forwardSharedMail());
     assert.deepEqual((await desk()).forward.filter((x) => /pat\.example/i.test(x.to)).map((x) => x.to), ["pat.example@example.com"]);
     await page.click('#side [data-id="orders"]');

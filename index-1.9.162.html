@@ -13340,11 +13340,14 @@ async function fwdRun(only){
 }
 function forgetBuyerEmail(id){
   const m = Object.assign({}, S.settings.buyerEmails); if (!m[id]) return;
-  const e = m[id], also = fwdAlsoBy(m, id); delete m[id]; S.settings.buyerEmails = m; persist();
+  const e = m[id], also = fwdAlsoBy(m, id), now = Date.now(); delete m[id];
+  // 1.9.162: who still has the address, by name, so a buyer it falls to never gets it unsaid; one left alone with it has it from
+  // now, so their orders' emails wait 10 minutes (a × on the wrong row can still be put right).
+  if (also.length === 1 && m[also[0]]){ m[also[0]] = Object.assign({}, m[also[0]], {at:now}); fwdAfter(now + FWD_NEW_MS); }
+  S.settings.buyerEmails = m; persist();
   const sec = $("#s-sentbuyers"); if (sec) sec.innerHTML = sentBuyersSectionHTML();
-  // 1.9.162: who still has the address, by name, so a buyer it falls to never gets it unsaid.
   const left = also.map(x => (m[x] || {}).name || "another buyer");
-  toast(`${e.name || "That buyer"}'s emails aren't forwarded any more.` + (left.length === 1 ? ` ${left[0]} keeps ${e.email}: their orders' emails go there now.`
+  toast(`${e.name || "That buyer"}'s emails aren't forwarded any more.` + (left.length === 1 ? ` ${left[0]} keeps ${e.email}: their orders' emails go there from ${new Date(now + FWD_NEW_MS).toLocaleTimeString([], {hour:"numeric", minute:"2-digit"})}.`
     : left.length ? ` ${left.join(", ")} still have ${e.email}, so it gets no one's emails until it's taken off all but one.` : ""));
 }
 // Send to buyer, on the Orders selection bar: the orders picked go to the buyer chosen, with their updates, and (ticked to start
@@ -13505,8 +13508,11 @@ function openSendToBuyer(ids){
         // address other buyers were saved with too takes it off them as well (1.9.162: it never falls to one of them).
         const em = Object.assign({}, S.settings.buyerEmails), hadTo = em[b.id] && em[b.id].email;
         const sameTo = !!hadTo && String(hadTo).trim().toLowerCase() === to.toLowerCase() && +em[b.id].at > 0;
-        const shared = savedFor(b.id) ? othersAt(savedFor(b.id)) : [];
-        if (shared.length && !(to && fwdBoxKey(to) === fwdBoxKey(hadTo)) && !(shared.length === 1 && fwdKeep)) shared.forEach(x => delete em[x]);
+        const shared = savedFor(b.id) ? othersAt(savedFor(b.id)) : [], leaves = shared.length && !(to && fwdBoxKey(to) === fwdBoxKey(hadTo));
+        const removed = leaves && !(shared.length === 1 && fwdKeep) ? shared.map(x => emailName(x)) : [];
+        if (removed.length) shared.forEach(x => delete em[x]);
+        // Ticked as the other buyer's: theirs now, and their orders' emails wait 10 minutes from now, as a new address's do.
+        else if (leaves && em[shared[0]]) em[shared[0]] = Object.assign({}, em[shared[0]], {at:now});
         if (to && (hadTo !== to || em[b.id].name !== name)) em[b.id] = {email:to, name, at:sameTo ? +em[b.id].at : now};
         else if (!to && hadTo) delete em[b.id];
         S.settings.buyerEmails = em;
@@ -13532,14 +13538,27 @@ function openSendToBuyer(ids){
         const there = mine.sent + mine.done;   // sent now, or already there with nothing new
         const onInv = (mine.billed ? ` ${mine.billed === n ? (n === 1 ? "It's" : "They're") : plural(mine.billed, "of them is", "of them are")} on their invoice now.` : "")
           + (mine.notBilled ? ` ${mine.notBilled === n ? (n === 1 ? "It wasn't" : "They weren't") : plural(mine.notBilled, "of them wasn't", "of them weren't")} added to their invoice: on another buyer's, or not billed for them (Settings, then Billing).` : "");
-        // Their emails, from this computer's inboxes, 10 minutes from now (fwdHeldUntil): a wrong buyer can still be changed.
-        const fwdLater = to && CAN_FORWARD && there ? ` ${n === 1 ? "Its" : "Their"} emails go to ${to} in 10 minutes, so you can still change the buyer.` : "";
+        // Their emails, from this computer's inboxes, 10 minutes from now (fwdHeldUntil): a wrong buyer can still be changed. Said
+        // by forwardPlan's own rules as they'll be then, so the toast never promises what won't go (an address another buyer has
+        // too, an order that didn't come to an inbox FAFO reads).
+        let fwdLater = "", goes = [];
+        if (to && there){
+          const sent = ok.map(o => orderById(o.id)).filter(Boolean), fp = forwardPlan(sent, S.settings.buyerEmails, S.inboxes, now + FWD_NEW_MS + 1000, new Set(sent.map(o => o.id)));
+          const also = fwdAlsoBy(S.settings.buyerEmails, b.id).map(x => ((S.settings.buyerEmails || {})[x] || {}).name || "another buyer");
+          goes = fp.groups.flatMap(g => g.orders);
+          if (fp.taken) fwdLater = ` ${n === 1 ? "Its" : "Their"} emails aren't forwarded: ${also.join(", ")} ${also.length === 1 ? "has" : "have"} ${to} too. Take it off the buyer it isn't for in Settings → Orders sent to buyers.`;
+          else if (CAN_FORWARD){
+            if (goes.length) fwdLater = ` ${goes.length === n ? (n === 1 ? "Its" : "Their") : `The emails of ${goes.length} of them`} ${goes.length === n ? "emails go" : "go"} to ${to} in 10 minutes, so you can still change the buyer.`;
+            if (fp.noInbox) fwdLater += ` ${fp.noInbox === n ? (n === 1 ? "It" : "They") : plural(fp.noInbox, "of them")} didn't come to an inbox FAFO reads with its password, so ${fp.noInbox === 1 ? "its" : "their"} emails aren't forwarded.`;
+          }
+        }
+        if (removed.length) fwdLater += ` ${removed.join(", ")} had ${hadTo} too: it was taken off ${removed.length === 1 ? "them" : "each of them"} as well, so their orders' emails aren't forwarded until you give ${removed.length === 1 ? "them an address" : "them addresses"} in Send to buyer.`;
         if (there >= n) toast((mine.sent ? `Sent ${plural(n, "order")} to ${name}. ${n === 1 ? "Its" : "Their"} updates go there too.` : `${n === 1 ? "It's" : "They're"} on ${name}'s Dashboard already. ${n === 1 ? "Its" : "Their"} updates go there too.`) + onInv + fwdLater);
-        else if (!there) toast(`Couldn't send ${n === 1 ? "it" : "them"} to ${name}${mine.why ? ": " + mine.why : "."} FAFO tries again by itself.`, "err");
+        else if (!there) toast(`Couldn't send ${n === 1 ? "it" : "them"} to ${name}${mine.why ? ": " + mine.why : "."} FAFO tries again by itself.` + fwdLater, "err");
         else toast(`${plural(there, "order")} of ${n} went to ${name}${mine.why ? ": " + mine.why : ""}. FAFO tries the rest again by itself.` + fwdLater, "err");
-        if (to && CAN_FORWARD && there){
+        if (CAN_FORWARD && goes.length){
           const until = now + FWD_NEW_MS;
-          ok.forEach(o => FWD.picked.set(o.id, {until, to:b.id, email:to}));
+          goes.forEach(o => FWD.picked.set(o.id, {until, to:b.id, email:to}));
           fwdAfter(until);
         }
       });

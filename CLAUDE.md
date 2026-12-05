@@ -3290,7 +3290,9 @@ off handed the address to the other):
   - Leaving a shared address (a new one, or empty) takes it off the other buyers saved with it too, so it never falls to one of
     them by itself: "<buyer> has <old> too. Sending takes it off them as well, so it gets no one's emails, unless it's theirs:"
     with a tick box (one other buyer only, `#sb-fwd-keep`, `fwdKeep`, unticked to start and with each pick) "It's <buyer>'s:
-    their orders' emails go there". A respelling of the same mailbox stays shared.
+    their orders' emails go there" (theirs from then: their entry's `at` becomes now, so their orders wait 10 minutes). A
+    respelling of the same mailbox stays shared. Send's toast names the buyers it was taken off ("<buyer> had <address> too: it
+    was taken off them as well, so their orders' emails aren't forwarded until you give them an address in Send to buyer.").
   - Orders picked for more than one ship-to name: `#sb-note` starts "These N orders ship to N people: A (3), B (1)… Send each
     buyer only the ones that are theirs." (On Nov 20 four orders, two people's, went to one buyer.)
   - The hint says it's the buyer's address, for every order sent to them, starting 10 minutes after Send.
@@ -3299,8 +3301,10 @@ off handed the address to the other):
   buyer's entry's `at` (their address set), so a wrong buyer picked with an address typed forwards none of that buyer's earlier
   orders either. A time more than 10 minutes ahead (another device's clock) holds nothing. `forwardPlan` counts them (`held`,
   `heldUntil`), Send's own run included, and `still` checks both again.
-  - Send no longer forwards at once: its toast adds "Its emails go to <address> in 10 minutes, so you can still change the
-    buyer." `fwdAfter` sets a run for the first held order's time, from any run that finds one; `fwdAfterRun` is a plain run
+  - Send no longer forwards at once. Its toast says what `forwardPlan` will do once the 10 minutes are up, for the orders
+    sent: "Its emails go to <address> in 10 minutes, so you can still change the buyer." (only those that will: "The emails of
+    2 of them go…"), "Its emails aren't forwarded: <buyer> has <address> too. Take it off the buyer it isn't for…", or "It
+    didn't come to an inbox FAFO reads with its password, so its emails aren't forwarded." `fwdAfter` sets a run for the first held order's time, from any run that finds one; `fwdAfterRun` is a plain run
     (waiting for email sync, Clean emails and a copy that has caught up, `res.waited`, so a change made on another device in the
     10 minutes counts), then toasts what went for the buyers Send sent orders to (`FWD.picked`, kept while a run waits, dropped
     an hour after their time).
@@ -3311,7 +3315,8 @@ off handed the address to the other):
   one buyer's only; each row adds "N orders" and "shipping to N people", and every buyer saved with a shared address says
   "**Not forwarded:** <buyer> has this address too, and FAFO forwards no one's emails to an address two buyers have. Press × on
   the buyer it isn't for: the other keeps it." (its × "Take <address> off <buyer>"); the toast names who keeps it ("<buyer>
-  keeps <address>: their orders' emails go there now"). The Dashboard's row note says so too, and "Its emails go to <address>
+  keeps <address>: their orders' emails go there from 3:52 PM": theirs from the ×, whose entry's `at` becomes now, so a × on
+  the wrong row can be put right in the 10 minutes). The Dashboard's row note says so too, and "Its emails go to <address>
   from 3:42 PM" while it waits.
 - **Tests:** `send-to-buyer.test.mjs` (the sharers by case, +tag and Gmail's dots, `forwardPlan`'s `taken` for both and the
   other's going once one is taken off, `held` by the order and by the address, Send's run waiting, an order sent by hand
@@ -3320,8 +3325,9 @@ off handed the address to the other):
   address set again mid-run), and `fwd-buyer.test.mjs` (in CI after Send to buyer's invoice), which runs the page in Chromium
   as the web version (the field waiting for a pick and following it, the refusals and Send saving nothing, a shared address on
   its own buyer, orders for several people, the change lines, a dropped pick, `at` kept on a name change, leaving a shared
-  address with and without the tick, Settings, the Dashboard's note) and as the desktop app with `pvDesktop` stubbed (a shared
-  address forwarded for neither, then × in Settings and the other's going; Send's 10 minutes, then the forward and its toast;
+  address with and without the tick and the toast naming who lost it, Settings, the Dashboard's note) and as the desktop app
+  with `pvDesktop` stubbed (Send's toast for a shared address and an order from no inbox FAFO reads; a shared address forwarded
+  for neither, then × in Settings, the other's 10 minutes and their going; Send's 10 minutes, then the forward and its toast;
   an order moved within them; lock).
 - Nothing gains a field: `FWD.picked` is in memory.
 - Not changed, for the owner to decide: a remembered address ("Also send future orders…", ticked to start) still gives any
