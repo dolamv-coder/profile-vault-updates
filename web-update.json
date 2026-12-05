@@ -1,10 +1,10 @@
 {
-  "version": "1.9.161",
-  "url": "index-1.9.161.html",
-  "sha256": "8b3ff12dfa8c19193a9d4140da63dd9d61166064da3ce99f57a15f473852d023",
-  "signature": "tCLw2HRYqomnt5B1kU98IsBdwc4qMF40iRVq46dufZty1RcEm3+TVvWo0BFqzUttv8dRHKRzg+wX5WtgT9FxBg==",
+  "version": "1.9.162",
+  "url": "index-1.9.162.html",
+  "sha256": "cfedce6095425a7af61581ad393739263e26ac3cb0b75545175afae1add2db5a",
+  "signature": "iaV6XPFiTsKG7g+2ponFH6sSv8gSKhNgZ4saQ5MBGeegh39EcsjW28OdN+gOr81clxKCohyLnEZSJm565NWvCg==",
   "minAppVersion": "0",
-  "notes": "Orders your seller sends to your FAFO with Send to buyer can now go on your invoice as checkouts, marked Added by your seller and priced like your other checkouts. If the store cancels one, it comes off your invoice.",
+  "notes": "For sellers using Send to buyer: each buyer's forwarded store emails now go only to an address of their own. FAFO won't save an address that already gets another buyer's emails, and an address saved for two buyers forwards for neither until you take it off the one it isn't for (Settings, Orders sent to buyers). The window shows when a change affects every order sent to a buyer, and emails start 10 minutes after you send, so a wrong buyer can still be changed first.",
   "installerUrl": "",
-  "publishedAt": "2026-11-20T13:56:07.054Z"
+  "publishedAt": "2026-12-05T08:28:00.496Z"
 }
