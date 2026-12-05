@@ -3326,9 +3326,11 @@ off handed the address to the other):
   as the web version (the field waiting for a pick and following it, the refusals and Send saving nothing, a shared address on
   its own buyer, orders for several people, the change lines, a dropped pick, `at` kept on a name change, leaving a shared
   address with and without the tick and the toast naming who lost it, Settings, the Dashboard's note) and as the desktop app
-  with `pvDesktop` stubbed (Send's toast for a shared address and an order from no inbox FAFO reads; a shared address forwarded
-  for neither, then × in Settings, the other's 10 minutes and their going; Send's 10 minutes, then the forward and its toast;
-  an order moved within them; lock).
+  with `pvDesktop` stubbed (Send's toast for a shared address, an order from no inbox FAFO reads and some of several from one;
+  a shared address forwarded for neither, then × in Settings, the other's 10 minutes and their going; Send's 10 minutes, then
+  the forward and its toast; an order moved within them; lock, also while Send's request is out: no error and no toast).
+  `export-formats.test.mjs` waits for a closed window to leave the page before opening Export again (CI once read the fading
+  window's note).
 - Nothing gains a field: `FWD.picked` is in memory.
 - Not changed, for the owner to decide: a remembered address ("Also send future orders…", ticked to start) still gives any
   order at that street and ZIP, whoever it ships to, to that buyer, whose emails then go too; and moving one order of a building

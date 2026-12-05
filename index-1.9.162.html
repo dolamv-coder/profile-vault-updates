@@ -13534,7 +13534,9 @@ function openSendToBuyer(ids){
           S.settings.buyerAddrs = m;
         }
         persist(); close(); renderMain();
+        const vault = S;   // a lock while the orders go: no toast, nothing more (it was all saved above)
         const res = await reportSharedOrders(new Set(ok.map(o => o.id))).catch(() => ({byBuyer:{}})), mine = res.byBuyer[b.id] || {sent:0, done:0, why:""};
+        if (S !== vault) return;
         const there = mine.sent + mine.done;   // sent now, or already there with nothing new
         const onInv = (mine.billed ? ` ${mine.billed === n ? (n === 1 ? "It's" : "They're") : plural(mine.billed, "of them is", "of them are")} on their invoice now.` : "")
           + (mine.notBilled ? ` ${mine.notBilled === n ? (n === 1 ? "It wasn't" : "They weren't") : plural(mine.notBilled, "of them wasn't", "of them weren't")} added to their invoice: on another buyer's, or not billed for them (Settings, then Billing).` : "");
@@ -13549,7 +13551,7 @@ function openSendToBuyer(ids){
           if (fp.taken) fwdLater = ` ${n === 1 ? "Its" : "Their"} emails aren't forwarded: ${also.join(", ")} ${also.length === 1 ? "has" : "have"} ${to} too. Take it off the buyer it isn't for in Settings → Orders sent to buyers.`;
           else if (CAN_FORWARD){
             if (goes.length) fwdLater = ` ${goes.length === n ? (n === 1 ? "Its" : "Their") : `The emails of ${goes.length} of them`} ${goes.length === n ? "emails go" : "go"} to ${to} in 10 minutes, so you can still change the buyer.`;
-            if (fp.noInbox) fwdLater += ` ${fp.noInbox === n ? (n === 1 ? "It" : "They") : plural(fp.noInbox, "of them")} didn't come to an inbox FAFO reads with its password, so ${fp.noInbox === 1 ? "its" : "their"} emails aren't forwarded.`;
+            if (fp.noInbox) fwdLater += ` ${fp.noInbox === n ? (n === 1 ? "It" : "They") : `${fp.noInbox} of them`} didn't come to an inbox FAFO reads with its password, so ${fp.noInbox === 1 ? "its" : "their"} emails aren't forwarded.`;
           }
         }
         if (removed.length) fwdLater += ` ${removed.join(", ")} had ${hadTo} too: it was taken off ${removed.length === 1 ? "them" : "each of them"} as well, so their orders' emails aren't forwarded until you give ${removed.length === 1 ? "them an address" : "them addresses"} in Send to buyer.`;

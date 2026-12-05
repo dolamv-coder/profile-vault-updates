@@ -41,7 +41,7 @@ const BUYERS = [
   { id: PAT, user: "pat.example", name: "Pat Example", last4: "K8M4" },
   { id: LAP, user: "", name: "Laptop", last4: "BSP5" },
 ];
-const W = { shares: [], claims: [], dones: [], buyersWait: 0 };
+const W = { shares: [], claims: [], dones: [], buyersWait: 0, shareWait: 0 };
 const CORS = { "access-control-allow-origin": "*" };
 const json = (route, status, body) => route.fulfill({ status, contentType: "application/json", headers: CORS, body: JSON.stringify(body) });
 async function worker(route, req, u) {
@@ -54,6 +54,7 @@ async function worker(route, req, u) {
   if (p === "/alerts/share" && m === "POST") {
     const body = JSON.parse(req.postData());
     W.shares.push(body);
+    if (W.shareWait) await new Promise((r) => setTimeout(r, W.shareWait));
     return json(route, 200, { ok: true, sent: body.events.length, already: 0, updated: 0, bad: 0, other: 0, res: body.events.map(() => "sent"), bill: body.events.map(() => null) });
   }
   if (p === "/alerts/forward/claim") { const b = JSON.parse(req.postData()); W.claims.push(b); return json(route, 200, { claim: "cl" + W.claims.length, claimed: b.ids, done: [], busy: [] }); }
@@ -334,7 +335,18 @@ try {
     assert.match(said, /It didn't come to an inbox FAFO reads with its password, so its emails aren't forwarded\./);
     assert.doesNotMatch(said, /in 10 minutes/);
     assert.equal(await ev(() => window.__t.FWD.picked.has("o7")), false);
-    await ev(() => { window.__desk.find.length = 0; window.__desk.forward.length = 0; });
+    // Some from no inbox FAFO reads, one from its inbox: the toast counts each.
+    await ev(() => { const S = window.__t.S, t = Date.now(), d = new Date().toISOString().slice(0, 10);
+      for (const [id, inbox] of [["o8", ""], ["o9", ""], ["o10", "orders.sample@example.com"]]) S.orders.push({ id, orderNo: "9020000000001" + id.slice(1).padStart(2, "0"), store: "target", storeName: "Target", item: "Ditto Premium Collection", qty: "1", total: "$64.18",
+        shipTo: "Sam Sample", shipAddr: "3 Sample St, Austin, TX 78701", status: "placed", stage: "placed", at: d, createdAt: t, inbox, updatedAt: t });
+      window.__t.persist(); });
+    t = (await toasts()).length;
+    await open(["o8", "o9", "o10"]); await pickBuyer(SAM); await page.click(`${P} #sb-send`);
+    await until(async () => (await toasts()).length > t, "the toast");
+    said = (await toasts()).slice(t).join(" | ");
+    assert.match(said, /The emails of 1 of them go to sam\.sample@example\.com in 10 minutes, so you can still change the buyer\. 2 of them didn't come to an inbox FAFO reads with its password, so their emails aren't forwarded\./);
+    assert.deepEqual(await ev(() => ["o8", "o9", "o10"].filter((id) => window.__t.FWD.picked.has(id))), ["o10"]);
+    await ev(() => { const F = window.__t.FWD; F.picked.clear(); clearTimeout(F.after); F.after = null; F.afterAt = 0; window.__desk.find.length = 0; window.__desk.forward.length = 0; });
   });
 
   await test("desktop: an address two buyers have is forwarded for neither; × on the one it isn't for, and the other's go there", async () => {
@@ -403,11 +415,19 @@ try {
     assert.ok(!(await desk()).forward.some((x) => x.to === "sam.sample@example.com"), "Sam got nothing");
   });
 
-  await test("desktop: locking forgets the orders waiting for their 10 minutes", async () => {
+  await test("desktop: locking forgets the orders waiting for their 10 minutes, also while Send's orders are still going", async () => {
     await open(["o3"]); await pickBuyer(SAM); await page.click(`${P} #sb-send`);
     await until(async () => (await ev(() => window.__t.FWD.picked.size)) > 0, "a pick");
+    // A second Send whose request is still out when the vault locks: no error, no toast, nothing more.
+    W.shareWait = 1200;
+    const t = (await toasts()).length, n = W.shares.length;
+    await open(["o3", "o1"]); await pickBuyer(SAM); await page.click(`${P} #sb-send`);
+    await until(async () => W.shares.length > n, "the request");
     await ev(() => window.__t.lock());
+    await page.waitForTimeout(1600);
+    W.shareWait = 0;
     assert.deepEqual(await ev(() => ({ n: window.__t.FWD.picked.size, after: window.__t.FWD.after })), { n: 0, after: null });
+    assert.equal((await toasts()).length, t, "no toast over the lock screen");
   });
 
   assert.deepEqual(errors, []);

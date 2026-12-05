@@ -328,11 +328,14 @@ async function session(name, viewport) {
     },
     // Export profiles, from Profiles' selection bar with every profile selected (its Which profiles: Selected profiles).
     async open() {
+      // A window closed just before is in the page while it fades (inert): its #ex-fmts and #ex-note would answer for the new
+      // one's (CI read the old window's note once).
+      await page.waitForFunction(() => !document.querySelector("#layers .layer[inert]"));
       await page.click('#side [data-id="profiles"]');
       await page.waitForSelector('#main [data-act="sel-all"]');
       if (!(await page.$eval('#main [data-act="sel-all"]', (b) => b.checked))) await page.click('#main [data-act="sel-all"]');
       await page.click('#bulkbar [data-act="bulk-export"]');
-      await page.waitForSelector("#ex-fmts");
+      await page.waitForSelector("#layers .layer:not([inert]) #ex-fmts");
       await page.waitForTimeout(100);
     },
     picks: () => page.$$eval('#ex-fmts input[name="fmt"]:checked', (l) => l.map((b) => b.value)),
