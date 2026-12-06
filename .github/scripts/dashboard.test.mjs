@@ -208,8 +208,11 @@ try {
     const { ctx, page } = await vault({ width: 1280, height: 860 }, { timezoneId: "America/New_York" }, new Date("2026-12-04T21:00:00-05:00"));
     await seed(page, [
       { item: "Shipped this evening", at: "2026-12-01", stage: "shipped", status: "shipped", statusAt: "2026-12-05", dates: { shipped: "2026-12-05T01:30:00.000Z" } },
-      // An older FAFO moved it off Delivered without clearing its mark, then a seller's alert brought it back days later.
+      // A FAFO before 1.9.163 moved it off Delivered without clearing its mark, an email moved it on days later (statusAt), and
+      // that FAFO's editor moved it back to Delivered, writing no day: the status 2 or more days after the mark wins.
       { item: "Old mark, later alert", at: "2026-11-20", statusAt: "2026-12-03", markedDelivered: "2026-11-28" },
+      // A mark that isn't a real day reads as none, never a throw.
+      { item: "Not a real day", at: "2026-11-18", statusAt: "2026-11-26", markedDelivered: "2026-13-01" },
     ]);
     const id = await page.evaluate(() => window.__t.S.orders.find((y) => y.item === "Shipped this evening").id);
     await page.click('[data-act="order-period"][data-id="all"]');
@@ -220,7 +223,7 @@ try {
     await page.click(`${P} #o-save`);
     await page.waitForFunction(() => !document.querySelector("#layers .layer:not([inert])"));
     await stage(page, "delivered");
-    assert.deepEqual(await delivered(page), ["Shipped this evening · Fri, Dec 4", "Old mark, later alert · Thu, Dec 3"]);
+    assert.deepEqual(await delivered(page), ["Shipped this evening · Fri, Dec 4", "Old mark, later alert · Thu, Dec 3", "Not a real day · Thu, Nov 26"]);
     assert.equal(await page.evaluate((id) => window.__t.shareDatesOf(window.__t.S.orders.find((y) => y.id === id)).delivered, id), "2026-12-04");
     await ctx.close();
   });

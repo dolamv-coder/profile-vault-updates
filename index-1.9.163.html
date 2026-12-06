@@ -12757,16 +12757,18 @@ const shareAcctOf = (o) => String(o.sentTo || o.inbox || "").toLowerCase();
 // The day an order was delivered, as FAFO knows it: the store's (dates.delivered), else the day it was set to Delivered in
 // the order editor (markedDelivered, 1.9.163, only while it's Delivered), else the day of its last status from an email or a
 // seller's alert (statusAt). A YYYY-MM-DD day or a full time; "" when none. markedDelivered is a local day and statusAt a UTC
-// one (an email's time, sliced), a day ahead on a US evening, so statusAt wins only when it's 2 or more days later: a mark an
-// older FAFO left when it moved the order off Delivered and an email or alert brought it back (the review of 1.9.163).
+// one (an email's time, sliced), a day ahead on a US evening, so statusAt wins only when it's 2 or more days later. An email
+// or alert that delivers an order writes dates.delivered, which wins outright; the rule is for a mark a FAFO before 1.9.163
+// left when it moved the order off Delivered, after which an email or alert moved it on (statusAt) and that FAFO's editor
+// moved it back to Delivered, writing no day (the reviews of 1.9.163). A status only one UTC day after such a mark leaves it.
 // In this block, as shareDatesOf and forwardPlan read it (send-to-buyer.test.mjs runs the block on its own); the Dashboard does too.
 function deliveredDayOf(o){
   const d = o.dates || {};
   if (d.delivered) return d.delivered;
   const h = o.stage === "delivered" && /^\d{4}-\d{2}-\d{2}$/.test(o.markedDelivered || "") ? o.markedDelivered : "", s = o.statusAt || "";
-  if (!h) return s;
-  const next = new Date(Date.parse(h + "T00:00:00Z") + 864e5).toISOString().slice(0, 10);
-  return s.slice(0, 10) > next ? s : h;
+  const at = h ? Date.parse(h + "T00:00:00Z") : NaN;
+  if (isNaN(at)) return s;   // none, or not a real day (2026-13-01): never a throw that stops the Dashboard drawing
+  return s.slice(0, 10) > new Date(at + 864e5).toISOString().slice(0, 10) ? s : h;
 }
 // When each step happened, as this FAFO has it (the buyer's FAFO shows these, not when it was sent).
 function shareDatesOf(o){

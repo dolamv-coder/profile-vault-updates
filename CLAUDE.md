@@ -3355,10 +3355,13 @@ Arriving, Canceled) keeps the newest order first, as before.
     delivered day: `dates.delivered` (the store's, or an email's time), else `markedDelivered` (only while the order is
     Delivered), else `statusAt` (the day of its last status from an email or a seller's alert). `statusAt` beats a mark only
     when it's 2 or more days later: it's a UTC day (an email's time, sliced) and the mark a local one, a day ahead on a US
-    evening (the third review: marked at 9 PM after an 8:30 PM email it read as tomorrow), while a mark an older FAFO left
-    when it moved the order off Delivered, before an email or alert brought it back days later, loses. The row's line, the
-    details' Delivered (`orderDelivered`), the sort, Send to buyer's delivered date (`shareDatesOf`), forwarding's week after
-    delivery (`forwardPlan`) and the phone's `deliveredAt` read it.
+    evening (the third review: marked at 9 PM after an 8:30 PM email it read as tomorrow). An email or alert that delivers an
+    order writes `dates.delivered`, which wins outright; the 2 days decide a mark a FAFO before 1.9.163 left when it moved
+    the order off Delivered, after which an email or alert moved it on (`statusAt`) and that FAFO's editor moved it back to
+    Delivered, writing no day (or a sync conflict on `dates` dropped its `delivered`). A status only one UTC day after such a
+    mark leaves the mark. A mark that isn't a real day reads as none. The row's line, the details' Delivered
+    (`orderDelivered`), the sort, Send to buyer's delivered date (`shareDatesOf`), forwarding's week after delivery
+    (`forwardPlan`) and the phone's `deliveredAt` read it.
   - Its own field, never `statusAt`: the second review found that writing `statusAt` made an order set to Delivered and
     then Canceled by hand read as canceled that day (`recentlyCanceled`: Needs attention, a cancel alert to the desktop and
     the phone, that day sent to a buyer as when it was canceled). Canceling or other statuses by hand write no day, as
@@ -3372,7 +3375,8 @@ Arriving, Canceled) keeps the newest order first, as before.
   and Shipped as before; with the clock at Sun, Dec 6, a shipped and a placed order moved to Delivered in the editor first
   with that day, in their details and their Send to buyer dates too, one already Delivered renamed there keeping its day,
   a store's day winning, and one set to Delivered then Canceled there with no day, not under Needs attention; at 9 PM one
-  marked after an 8:30 PM email keeps that evening's day, and an older mark loses to a status days later). The clock is
+  marked after an 8:30 PM email keeps that evening's day, an older mark loses to a status days later, and a mark that isn't
+  a real day reads as none). The clock is
   fixed before the page loads (`vault`'s `fixed`), as one that jumps later trips its idle lock. It fails if the newest page
   has no `byDelivered`.
 - Orders gain `markedDelivered`, which 1.9.112 syncs as it is.
