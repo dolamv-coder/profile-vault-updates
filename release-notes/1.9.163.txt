@@ -1,0 +1,1 @@
+On the Dashboard, picking Delivered now lists your orders by when they were delivered, the most recent first, so the packages that just arrived are at the top. When you change an order to Delivered yourself, it counts as delivered that day, unless the store's email already gave a delivery day.

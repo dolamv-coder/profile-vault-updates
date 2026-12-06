@@ -3336,6 +3336,51 @@ off handed the address to the other):
   order at that street and ZIP, whoever it ships to, to that buyer, whose emails then go too; and moving one order of a building
   leaves the first buyer's other orders there with them.
 
+From 1.9.163 the Dashboard's **Delivered** lists the most recently delivered first (the owner's request, 2026-12-06, with a
+screenshot of the Dashboard on Delivered, Overall: "When delivered is selected, filter the deliveries from recent to earliest
+from top to bottom. I should see the recent ones first."). Every other filter (All, Needs attention, Placed, Shipped,
+Arriving, Canceled) keeps the newest order first, as before.
+- **The order** (`byDelivered`, `deliveredSortKey`, run in `renderOrders` after the usual sort when `UI.orderStage` is
+  "delivered"): the day the row shows ("Delivered Fri, Dec 4", `orderDeliveredDay`, from `deliveredDayOf`, below; a
+  date-only value as that day, a full time as its local day), newest first; within a day, the later time first (a full
+  delivered time, else the store's delivery email, `dates.deliveredReported`), then the usual order. Orders with no
+  delivered day (added as Delivered, or moved there by hand before 1.9.163 with no email status before) come last,
+  newest order first.
+- **Moved to Delivered in the order editor:** its Save writes today as the order's `markedDelivered` (YYYY-MM-DD, a new
+  field) when an order that wasn't Delivered is saved as Delivered, and "" when one is moved off Delivered there (the
+  review of 1.9.163: it kept the day of its last email status, so one that shipped by email and was marked Delivered by hand
+  showed and sorted as "Delivered <the day it shipped>", and one with none went last). An order added as Delivered gets
+  none (it may be an old one typed in).
+  - `deliveredDayOf(o)` (in the SHARE block, which `send-to-buyer.test.mjs` runs on its own) is the one reading of the
+    delivered day: `dates.delivered` (the store's, or an email's time), else `markedDelivered` (only while the order is
+    Delivered), else `statusAt` (the day of its last status from an email or a seller's alert). `statusAt` beats a mark only
+    when it's 2 or more days later: it's a UTC day (an email's time, sliced) and the mark a local one, a day ahead on a US
+    evening (the third review: marked at 9 PM after an 8:30 PM email it read as tomorrow). An email or alert that delivers an
+    order writes `dates.delivered`, which wins outright; the 2 days decide a mark a FAFO before 1.9.163 left when it moved
+    the order off Delivered, after which an email or alert moved it on (`statusAt`) and that FAFO's editor moved it back to
+    Delivered, writing no day (or a sync conflict on `dates` dropped its `delivered`). A status only one UTC day after such a
+    mark leaves the mark. A mark that isn't a real day reads as none. The row's line, the details' Delivered
+    (`orderDelivered`), the sort, Send to buyer's delivered date (`shareDatesOf`), forwarding's week after delivery
+    (`forwardPlan`) and the phone's `deliveredAt` read it.
+  - Its own field, never `statusAt`: the second review found that writing `statusAt` made an order set to Delivered and
+    then Canceled by hand read as canceled that day (`recentlyCanceled`: Needs attention, a cancel alert to the desktop and
+    the phone, that day sent to a buyer as when it was canceled). Canceling or other statuses by hand write no day, as
+    before.
+  - Not changed: Shipped or Arriving set by hand write no day either, so `orderStuck` still counts from the order's last
+    email status, or its order date (older than 1.9.163).
+- Search, the store and inbox filters and Showing (by the order date) narrow it as before. Shift+click and Select all go by the order shown
+  (`ORDERS_SHOWN`).
+- **Tests:** `dashboard.test.mjs` (in New York's time zone: a store's day, an email time just after midnight UTC (the
+  evening before there), `statusAt` only, a day's reported time, none; Shift+click over the first three; a search; All
+  and Shipped as before; with the clock at Sun, Dec 6, a shipped and a placed order moved to Delivered in the editor first
+  with that day, in their details and their Send to buyer dates too, one already Delivered renamed there keeping its day,
+  a store's day winning, and one set to Delivered then Canceled there with no day, not under Needs attention; at 9 PM one
+  marked after an 8:30 PM email keeps that evening's day, an older mark loses to a status days later, and a mark that isn't
+  a real day reads as none). The clock is
+  fixed before the page loads (`vault`'s `fixed`), as one that jumps later trips its idle lock. It fails if the newest page
+  has no `byDelivered`.
+- Orders gain `markedDelivered`, which 1.9.112 syncs as it is.
+
 From 1.9.65, Settings → Web version & sync keeps a vault in step across the
 desktop app, the web version and other computers. The license worker stores
 one copy per license (`/vault`, D1 `vaults` and `vault_chunks`), sealed in the
