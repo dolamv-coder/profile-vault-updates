@@ -3336,6 +3336,22 @@ off handed the address to the other):
   order at that street and ZIP, whoever it ships to, to that buyer, whose emails then go too; and moving one order of a building
   leaves the first buyer's other orders there with them.
 
+From 1.9.163 the Dashboard's **Delivered** lists the most recently delivered first (the owner's request, 2026-12-06, with a
+screenshot of the Dashboard on Delivered, Overall: "When delivered is selected, filter the deliveries from recent to earliest
+from top to bottom. I should see the recent ones first."). Every other filter (All, Needs attention, Placed, Shipped,
+Arriving, Canceled) keeps the newest order first, as before.
+- **The order** (`byDelivered`, `deliveredSortKey`, run in `renderOrders` after the usual sort when `UI.orderStage` is
+  "delivered"): the day the row shows ("Delivered Fri, Dec 4", `orderDeliveredDay`: `dates.delivered`, else `statusAt`, a
+  date-only value as that day, a full time as its local day), newest first; within a day, the later time first (a full
+  delivered time, else the store's delivery email, `dates.deliveredReported`), then the usual order. Orders with no
+  delivered day (marked Delivered by hand) come last, newest order first.
+- Search, the store and inbox filters and Showing narrow it as before. Shift+click and Select all go by the order shown
+  (`ORDERS_SHOWN`).
+- **Tests:** `dashboard.test.mjs` (in New York's time zone: a store's day, an email time just after midnight UTC (the evening before there),
+  `statusAt` only, a day's reported time, none; Shift+click over the first three; a search; All and Shipped as
+  before). It fails if the newest page has no `byDelivered`.
+- Nothing gains a field.
+
 From 1.9.65, Settings → Web version & sync keeps a vault in step across the
 desktop app, the web version and other computers. The license worker stores
 one copy per license (`/vault`, D1 `vaults` and `vault_chunks`), sealed in the
