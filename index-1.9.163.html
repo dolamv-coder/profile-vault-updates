@@ -12754,6 +12754,16 @@ const shareDetOf = (o) => JSON.stringify([o.shipTo || "", o.shipAddr || "", (o.t
 // The account it was placed on (1.9.139), kept apart from det (shareTold.acct): a 1.9.138 device of the seller, syncing the same
 // vault, compares det in its own format, so the two never send each other's orders again and again.
 const shareAcctOf = (o) => String(o.sentTo || o.inbox || "").toLowerCase();
+// The day an order was delivered, as FAFO knows it: the store's (dates.delivered), else the later of the day it was set to
+// Delivered in the order editor (markedDelivered, 1.9.163, only while it's Delivered) and the day of its last status from an
+// email or a seller's alert (statusAt). A YYYY-MM-DD day or a full time; "" when none. In this
+// block, as shareDatesOf and forwardPlan read it (send-to-buyer.test.mjs runs the block on its own); the Dashboard does too.
+function deliveredDayOf(o){
+  const d = o.dates || {};
+  if (d.delivered) return d.delivered;
+  const h = o.stage === "delivered" && /^\d{4}-\d{2}-\d{2}$/.test(o.markedDelivered || "") ? o.markedDelivered : "", s = o.statusAt || "";
+  return h && !(s.slice(0, 10) > h) ? h : s;
+}
 // When each step happened, as this FAFO has it (the buyer's FAFO shows these, not when it was sent).
 function shareDatesOf(o){
   const d = {}, ok = (v) => typeof v === "string" && /^\d{4}-\d{2}-\d{2}/.test(v);
@@ -13813,15 +13823,6 @@ function orderDelivered(o){
   // Delivered before dates were recorded: fall back to the day it was set to Delivered here, or the day the status changed.
   const v = o.stage === "delivered" ? deliveredDayOf(o) : "";
   return v ? coDateLabel(v) : "";
-}
-// The day an order was delivered, as FAFO knows it: the store's (dates.delivered), else the later of the day it was set to
-// Delivered in the order editor (markedDelivered, 1.9.163, only while it's Delivered) and the day of its last status from an
-// email or a seller's alert (statusAt). A YYYY-MM-DD day or a full time; "" when none.
-function deliveredDayOf(o){
-  const d = o.dates || {};
-  if (d.delivered) return d.delivered;
-  const h = o.stage === "delivered" && /^\d{4}-\d{2}-\d{2}$/.test(o.markedDelivered || "") ? o.markedDelivered : "", s = o.statusAt || "";
-  return h && !(s.slice(0, 10) > h) ? h : s;
 }
 // Short delivered day for the card line, e.g. "Thu, Sep 24".
 function orderDeliveredDay(o){
