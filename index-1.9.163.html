@@ -11989,6 +11989,10 @@ function openOrderEditor(existing){
         else setErr(panel,"image","");
         if (bad) return;
         const picAll = $("#o-pic-all", panel), cleared = existing && hasPicture(existing) && !d.image;
+        // Moved to Delivered here, it was delivered today as far as FAFO knows (1.9.163): without this it kept the day of its
+        // last email status (the day it shipped), which Delivered sorted it by and showed. A store's delivery email's day
+        // (dates.delivered) still comes first.
+        if (existing && d.stage === "delivered" && (existing.stage || "placed") !== "delivered") d.statusAt = todayISO();
         if (existing) Object.assign(existing, d);
         else { d.id = uid(); d.createdAt = Date.now(); S.orders.push(d); }
         if (existing){ if (d.image) delete existing.noPic; else if (cleared) existing.noPic = true; }
@@ -13812,8 +13816,10 @@ function orderDeliveredDay(o){
   return isNaN(d) ? "" : d.toLocaleDateString([], {weekday:"short", month:"short", day:"numeric"});
 }
 // Sorting Delivered (1.9.163): the day orderDeliveredDay shows (local), then the time within it where one is known
-// (a full delivered time, else the store's delivery email), newest first. Orders with no delivered day go last, in
-// the Dashboard's usual order, newest order first (the list is sorted that way first, and sort is stable).
+// (a full delivered time, else the store's delivery email), newest first. The order editor notes the day an order is
+// moved to Delivered there (statusAt). Orders with no delivered day (added as Delivered, or moved there by hand before
+// 1.9.163 with no status email before) go last, in the Dashboard's usual order, newest order first (the list is sorted
+// that way first, and sort is stable).
 function deliveredSortKey(o){
   const d = o.dates || {}, v = d.delivered || o.statusAt || "";
   const dateOnly = /^\d{4}-\d{2}-\d{2}$/.test(v), at = dateOnly ? coDate(v) : new Date(v);

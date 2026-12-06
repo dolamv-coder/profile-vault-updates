@@ -3344,12 +3344,21 @@ Arriving, Canceled) keeps the newest order first, as before.
   "delivered"): the day the row shows ("Delivered Fri, Dec 4", `orderDeliveredDay`: `dates.delivered`, else `statusAt`, a
   date-only value as that day, a full time as its local day), newest first; within a day, the later time first (a full
   delivered time, else the store's delivery email, `dates.deliveredReported`), then the usual order. Orders with no
-  delivered day (marked Delivered by hand) come last, newest order first.
+  delivered day (added as Delivered, or moved there by hand before 1.9.163 with no email status before) come last,
+  newest order first.
+- **Moved to Delivered in the order editor:** its Save writes today as `statusAt` when an order that wasn't Delivered is
+  saved as Delivered (the review of 1.9.163: it kept the day of its last email status, so one that shipped by email and
+  was marked Delivered by hand showed and sorted as "Delivered <the day it shipped>", and one with none went last). A
+  store's delivery email's day (`dates.delivered`) still comes first. Only Delivered: canceling or other statuses by hand
+  write nothing, as before (a day there would put a hand-canceled order under Needs attention). The day also goes to a
+  buyer it was sent to (`shareDatesOf`), and forwarding stops a week after it, as for a store's.
 - Search, the store and inbox filters and Showing narrow it as before. Shift+click and Select all go by the order shown
   (`ORDERS_SHOWN`).
-- **Tests:** `dashboard.test.mjs` (in New York's time zone: a store's day, an email time just after midnight UTC (the evening before there),
-  `statusAt` only, a day's reported time, none; Shift+click over the first three; a search; All and Shipped as
-  before). It fails if the newest page has no `byDelivered`.
+- **Tests:** `dashboard.test.mjs` (in New York's time zone: a store's day, an email time just after midnight UTC (the
+  evening before there), `statusAt` only, a day's reported time, none; Shift+click over the first three; a search; All
+  and Shipped as before; a shipped and a placed order moved to Delivered in the editor first with today's day, one
+  already Delivered renamed there keeping its day, and a store's day winning). It fails if the newest page has no
+  `byDelivered`.
 - Nothing gains a field.
 
 From 1.9.65, Settings → Web version & sync keeps a vault in step across the

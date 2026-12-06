@@ -1,1 +1,1 @@
-On the Dashboard, picking Delivered now lists your orders by when they were delivered, the most recent first, so the packages that just arrived are at the top.
+On the Dashboard, picking Delivered now lists your orders by when they were delivered, the most recent first, so the packages that just arrived are at the top. An order you set to Delivered yourself counts as delivered that day.

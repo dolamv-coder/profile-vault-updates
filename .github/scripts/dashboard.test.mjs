@@ -6,7 +6,8 @@
 // From 1.9.163 (the owner's request, 2026-12-06, with a screenshot of the Dashboard on Delivered: "When delivered is
 // selected… I should see the recent ones first") Delivered lists the most recently delivered first, by the day each row
 // shows ("Delivered Fri, Dec 4"), then the time within it, with orders that have no delivered day last; every other
-// filter keeps the newest order first. A page without byDelivered skips those tests.
+// filter keeps the newest order first; and an order moved to Delivered in the order editor gets that day. A page without
+// byDelivered skips those tests.
 //   node .github/scripts/dashboard.test.mjs [path/to/index-X.Y.Z.html]
 // The newest page must have the Dashboard heading and byDelivered; a page named on the command line that doesn't is skipped.
 import { readFileSync, readdirSync } from "node:fs";
@@ -149,6 +150,39 @@ try {
     ]);
     await stage(page, "shipped");
     assert.deepEqual(await page.$$eval("#main .orow .orow-title", (l) => l.map((e) => e.textContent)), ["Shipped, not delivered"]);
+    await ctx.close();
+  });
+
+  if (SORTS) await test("Delivered: an order moved to Delivered in the order editor shows and sorts by that day, not its last email status's", async () => {
+    const { ctx, page } = await vault({ width: 1280, height: 860 }, { timezoneId: "America/New_York" });
+    await seed(page, [
+      { item: "Delivered by the store", at: "2026-11-20", dates: { delivered: "2026-12-04", deliveredSrc: "store" } },
+      { item: "Shipped by email, then marked here", at: "2026-11-14", stage: "shipped", status: "shipped", statusAt: "2026-11-18", dates: { shipped: "2026-11-18T15:00:00.000Z" } },
+      { item: "Placed, then marked here", at: "2026-11-12", stage: "placed", status: "placed" },
+      { item: "Already delivered, renamed here", at: "2026-11-10", statusAt: "2026-11-30" },
+    ]);
+    const edit = async (item, fn) => {
+      const id = await page.evaluate((item) => window.__t.S.orders.find((o) => o.item === item).id, item);
+      await page.click(`#main [data-act="edit-order"][data-id="${id}"]`);
+      const P = "#layers .layer:not([inert]) .panel";
+      await page.waitForSelector(`${P} #o-save`);
+      await fn(P);
+      await page.click(`${P} #o-save`);
+      await page.waitForFunction(() => !document.querySelector("#layers .layer:not([inert])"));
+    };
+    await page.click('[data-act="order-period"][data-id="all"]');
+    await edit("Shipped by email, then marked here", (P) => page.selectOption(`${P} [name="stage"]`, "delivered"));
+    await edit("Placed, then marked here", (P) => page.selectOption(`${P} [name="stage"]`, "delivered"));
+    await edit("Already delivered, renamed here", (P) => page.fill(`${P} [name="item"]`, "Already delivered, renamed"));
+    const today = await page.evaluate(() => new Date().toLocaleDateString([], { weekday: "short", month: "short", day: "numeric" }));
+    await stage(page, "delivered");
+    const rows = await delivered(page);
+    assert.deepEqual(rows.slice(0, 2).sort(), [`Placed, then marked here · ${today}`, `Shipped by email, then marked here · ${today}`].sort(), "the two marked today come first, with today's day");
+    assert.deepEqual(rows.slice(2), ["Delivered by the store · Fri, Dec 4", "Already delivered, renamed · Mon, Nov 30"], "a save that doesn't move it to Delivered keeps its day");
+    // A store's delivery email's day still comes first for one marked by hand.
+    await page.evaluate(() => { const o = window.__t.S.orders.find((x) => x.item === "Placed, then marked here"); o.dates = { delivered: "2026-11-25", deliveredSrc: "store" }; window.__t.persist(); window.__t.render(); });
+    await page.waitForFunction(() => /Delivered Wed, Nov 25/.test(document.querySelector("#main").textContent));
+    assert.deepEqual((await delivered(page)).slice(1), ["Delivered by the store · Fri, Dec 4", "Already delivered, renamed · Mon, Nov 30", "Placed, then marked here · Wed, Nov 25"]);
     await ctx.close();
   });
 
