@@ -46,7 +46,7 @@ test.source = () => {
 console.log(`Dashboard in ${file.split(/[\\/]/).pop()}`);
 const browser = await chromium.launch();
 const errors = [];
-async function vault(viewport, extra = {}) {
+async function vault(viewport, extra = {}, fixed) {
   const ctx = await browser.newContext({ viewport, locale: "en-US", ...extra });
   await ctx.route("**/*", async (route) => {
     const u = new URL(route.request().url());
@@ -55,6 +55,7 @@ async function vault(viewport, extra = {}) {
   });
   await ctx.addInitScript(() => { try { localStorage.setItem("orbit-guide", JSON.stringify({ later: Date.UTC(2100, 0, 1) })); } catch (e) {} });   // walkthrough.test.mjs tests the guide
   const page = await ctx.newPage();
+  if (fixed) await page.clock.setFixedTime(fixed);   // before it loads: a clock that jumps later trips its idle lock
   page.on("pageerror", (e) => errors.push(String(e)));
   await page.goto("https://app.fafoaco.com/");
   await page.waitForSelector("#lock-local");
@@ -154,8 +155,8 @@ try {
   });
 
   if (SORTS) await test("Delivered: an order moved to Delivered in the order editor shows and sorts by that day, not its last email status's", async () => {
-    const { ctx, page } = await vault({ width: 1280, height: 860 }, { timezoneId: "America/New_York" });
-    await page.clock.setFixedTime(new Date("2026-12-06T12:00:00-05:00"));   // today is Sun, Dec 6 in New York, whatever the real clock says
+    // Today is Sun, Dec 6 in New York, whatever the real clock says.
+    const { ctx, page } = await vault({ width: 1280, height: 860 }, { timezoneId: "America/New_York" }, new Date("2026-12-06T12:00:00-05:00"));
     await seed(page, [
       { item: "Delivered by the store", at: "2026-11-20", dates: { delivered: "2026-12-04", deliveredSrc: "store" } },
       { item: "Delivered then canceled here", at: "2026-12-03", stage: "placed", status: "placed" },
@@ -199,6 +200,28 @@ try {
     await page.evaluate(() => { const o = window.__t.S.orders.find((x) => x.item === "Placed, then marked here"); o.dates = { delivered: "2026-11-25", deliveredSrc: "store" }; window.__t.persist(); window.__t.render(); });
     await page.waitForFunction(() => /Delivered Wed, Nov 25/.test(document.querySelector("#main").textContent));
     assert.deepEqual((await delivered(page)).slice(1), ["Delivered by the store · Fri, Dec 4", "Already delivered, renamed · Mon, Nov 30", "Placed, then marked here · Wed, Nov 25"]);
+    await ctx.close();
+  });
+
+  if (SORTS) await test("Delivered: marked on a US evening after that evening's email, it's that evening's day, not UTC's next one; an older mark loses to a later status", async () => {
+    // Fri, Dec 4, 9 PM in New York: an email at 8:30 PM there is Dec 5 in UTC (statusAt).
+    const { ctx, page } = await vault({ width: 1280, height: 860 }, { timezoneId: "America/New_York" }, new Date("2026-12-04T21:00:00-05:00"));
+    await seed(page, [
+      { item: "Shipped this evening", at: "2026-12-01", stage: "shipped", status: "shipped", statusAt: "2026-12-05", dates: { shipped: "2026-12-05T01:30:00.000Z" } },
+      // An older FAFO moved it off Delivered without clearing its mark, then a seller's alert brought it back days later.
+      { item: "Old mark, later alert", at: "2026-11-20", statusAt: "2026-12-03", markedDelivered: "2026-11-28" },
+    ]);
+    const id = await page.evaluate(() => window.__t.S.orders.find((y) => y.item === "Shipped this evening").id);
+    await page.click('[data-act="order-period"][data-id="all"]');
+    await page.click(`#main [data-act="edit-order"][data-id="${id}"]`);
+    const P = "#layers .layer:not([inert]) .panel";
+    await page.waitForSelector(`${P} #o-save`);
+    await page.selectOption(`${P} [name="stage"]`, "delivered");
+    await page.click(`${P} #o-save`);
+    await page.waitForFunction(() => !document.querySelector("#layers .layer:not([inert])"));
+    await stage(page, "delivered");
+    assert.deepEqual(await delivered(page), ["Shipped this evening · Fri, Dec 4", "Old mark, later alert · Thu, Dec 3"]);
+    assert.equal(await page.evaluate((id) => window.__t.shareDatesOf(window.__t.S.orders.find((y) => y.id === id)).delivered, id), "2026-12-04");
     await ctx.close();
   });
 
