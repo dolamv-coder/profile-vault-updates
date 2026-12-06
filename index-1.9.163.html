@@ -11989,10 +11989,14 @@ function openOrderEditor(existing){
         else setErr(panel,"image","");
         if (bad) return;
         const picAll = $("#o-pic-all", panel), cleared = existing && hasPicture(existing) && !d.image;
-        // Moved to Delivered here, it was delivered today as far as FAFO knows (1.9.163): without this it kept the day of its
-        // last email status (the day it shipped), which Delivered sorted it by and showed. A store's delivery email's day
-        // (dates.delivered) still comes first.
-        if (existing && d.stage === "delivered" && (existing.stage || "placed") !== "delivered") d.statusAt = todayISO();
+        // Moved to Delivered here, it was delivered today as far as FAFO knows (1.9.163, markedDelivered: deliveredDayOf): without
+        // it the row showed, and Delivered sorted it by, the day of its last email status (the day it shipped). Its own field,
+        // never statusAt, which a cancel by hand would then read as the day it was canceled (Needs attention, a cancel alert).
+        if (existing){
+          const was = existing.stage || "placed";
+          if (d.stage === "delivered" && was !== "delivered") d.markedDelivered = todayISO();
+          else if (d.stage !== "delivered" && was === "delivered" && existing.markedDelivered) d.markedDelivered = "";
+        }
         if (existing) Object.assign(existing, d);
         else { d.id = uid(); d.createdAt = Date.now(); S.orders.push(d); }
         if (existing){ if (d.image) delete existing.noPic; else if (cleared) existing.noPic = true; }
@@ -12755,7 +12759,8 @@ function shareDatesOf(o){
   const d = {}, ok = (v) => typeof v === "string" && /^\d{4}-\d{2}-\d{2}/.test(v);
   if (ok(o.at)) d.placed = o.at;
   for (const k of SHARE_STEPS.slice(1)) if (o.dates && ok(o.dates[k])) d[k] = o.dates[k];
-  if (o.stage && o.stage !== "placed" && !d[o.stage] && ok(o.statusAt)) d[o.stage] = o.statusAt;
+  const cur = o.stage === "delivered" ? deliveredDayOf(o) : o.statusAt;   // the day it was set to Delivered here counts (1.9.163)
+  if (o.stage && o.stage !== "placed" && !d[o.stage] && ok(cur)) d[o.stage] = cur;
   return d;
 }
 // The buyer an order goes to: its shareTo, else a remembered address's buyer for an order FAFO added (or that was placed) from
@@ -12968,7 +12973,7 @@ function forwardPlan(orders, emails, inboxes, now, only){
     if (fwdAlsoBy(emails, to.id, sharers).length){ taken++; continue; }
     if (!ORDER_NO_MAIL.test(orderNoPlain(o.orderNo))) continue;
     if (!only && !fwdByHand(to, now)){
-      const ended = o.stage === "delivered" || o.stage === "canceled", endAt = ended ? Date.parse((o.dates && o.dates[o.stage]) || o.statusAt || "") : NaN;
+      const ended = o.stage === "delivered" || o.stage === "canceled", endAt = ended ? Date.parse(o.stage === "delivered" ? deliveredDayOf(o) : (o.dates && o.dates[o.stage]) || o.statusAt || "") : NaN;
       if (ended && !isNaN(endAt) && now - endAt > FWD_LATE_MS) continue;
       const at = Date.parse(o.at || "");
       if (!isNaN(at) && now - at > FWD_OLD_MS) continue;
@@ -13805,27 +13810,36 @@ function orderDelivered(o){
   const d = o.dates || {};
   // "(email time)" marks a fallback when the store's email didn't state the delivery date.
   if (d.delivered) return orderWhen(d.delivered) + (d.deliveredSrc === "email" ? " (email time)" : "");
-  // Delivered before dates were recorded: fall back to the day the status changed.
-  return (o.stage === "delivered" && o.statusAt) ? coDateLabel(o.statusAt) : "";
+  // Delivered before dates were recorded: fall back to the day it was set to Delivered here, or the day the status changed.
+  const v = o.stage === "delivered" ? deliveredDayOf(o) : "";
+  return v ? coDateLabel(v) : "";
+}
+// The day an order was delivered, as FAFO knows it: the store's (dates.delivered), else the later of the day it was set to
+// Delivered in the order editor (markedDelivered, 1.9.163, only while it's Delivered) and the day of its last status from an
+// email or a seller's alert (statusAt). A YYYY-MM-DD day or a full time; "" when none.
+function deliveredDayOf(o){
+  const d = o.dates || {};
+  if (d.delivered) return d.delivered;
+  const h = o.stage === "delivered" && /^\d{4}-\d{2}-\d{2}$/.test(o.markedDelivered || "") ? o.markedDelivered : "", s = o.statusAt || "";
+  return h && !(s.slice(0, 10) > h) ? h : s;
 }
 // Short delivered day for the card line, e.g. "Thu, Sep 24".
 function orderDeliveredDay(o){
-  const v = (o.dates && o.dates.delivered) || o.statusAt || "";
+  const v = deliveredDayOf(o);
   if (!v) return "";
   const d = /^\d{4}-\d{2}-\d{2}$/.test(v) ? coDate(v) : new Date(v);
   return isNaN(d) ? "" : d.toLocaleDateString([], {weekday:"short", month:"short", day:"numeric"});
 }
 // Sorting Delivered (1.9.163): the day orderDeliveredDay shows (local), then the time within it where one is known
-// (a full delivered time, else the store's delivery email), newest first. The order editor notes the day an order is
-// moved to Delivered there (statusAt). Orders with no delivered day (added as Delivered, or moved there by hand before
-// 1.9.163 with no status email before) go last, in the Dashboard's usual order, newest order first (the list is sorted
-// that way first, and sort is stable).
+// (a full delivered time, else the store's delivery email), newest first. Orders with no delivered day (added as
+// Delivered, or moved there by hand before 1.9.163 with no status email before) go last, in the Dashboard's usual order,
+// newest order first (the list is sorted that way first, and sort is stable).
 function deliveredSortKey(o){
-  const d = o.dates || {}, v = d.delivered || o.statusAt || "";
+  const v = deliveredDayOf(o);
   const dateOnly = /^\d{4}-\d{2}-\d{2}$/.test(v), at = dateOnly ? coDate(v) : new Date(v);
   if (!v || isNaN(at)) return {day:"", t:0};
   const day = dateOnly ? v : `${at.getFullYear()}-${String(at.getMonth()+1).padStart(2,"0")}-${String(at.getDate()).padStart(2,"0")}`;
-  const t = !dateOnly ? at.getTime() : (Date.parse(d.deliveredReported || "") || 0);
+  const t = !dateOnly ? at.getTime() : (Date.parse((o.dates || {}).deliveredReported || "") || 0);
   return {day, t};
 }
 function byDelivered(a, b){ const x = deliveredSortKey(a), y = deliveredSortKey(b); return y.day.localeCompare(x.day) || y.t - x.t; }
@@ -15164,7 +15178,7 @@ function phoneSnapshot(){
       bg, fg:/^#(FFE000|FFD100)$/i.test(bg) ? "#000" : "#fff",
       qty:+o.qty || 1, total:o.total ? fmtMoney(orderMoney(o.total)) : "", totalNum:orderMoney(o.total) || 0,
       at:o.at || "", arrives:o.arrives || "", shipTo:o.shipTo || "", shipAddr:o.shipAddr || "", card:o.card || "",
-      shippedAt:(o.dates && o.dates.shipped) || "", deliveredAt:(o.dates && o.dates.delivered) || ((o.stage === "delivered" && o.statusAt) || ""),
+      shippedAt:(o.dates && o.dates.shipped) || "", deliveredAt:(o.dates && o.dates.delivered) || (o.stage === "delivered" ? deliveredDayOf(o) : ""),
       deliveredApprox:!!(o.dates && o.dates.delivered && o.dates.deliveredSrc === "email"),
       deliveredReported:(o.dates && o.dates.deliveredSrc === "store" && o.dates.deliveredReported) || "",
       attention:(orderStuck(o) || {}).text || (recentlyCanceled(o) ? "Canceled recently" : ""),

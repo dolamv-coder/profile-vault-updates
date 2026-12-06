@@ -29,7 +29,7 @@ const SORTS = /function byDelivered\(/.test(HTML);
 if (!SORTS && !process.argv[2]) { console.error(`${file} has no byDelivered: update this test if that's on purpose`); process.exit(1); }
 const END = "\ntry { if (window.pvDesktop && window.pvDesktop.appReady) window.pvDesktop.appReady(); } catch(e){}\n})();";
 assert.equal(HTML.split(END).length, 2, "the page ends as the tests expect");
-const PAGE = HTML.replace(END, "\nwindow.__t = {get S(){ return S; }, persist, render};" + END);
+const PAGE = HTML.replace(END, "\nwindow.__t = {get S(){ return S; }, persist, render, needsAttention, shareDatesOf, forwardPlan: typeof forwardPlan === \"function\" ? forwardPlan : null};" + END);
 let chromium;
 try { ({ chromium } = createRequire(import.meta.url)("playwright")); }
 catch (e) { console.error("This test needs Playwright: npm install --no-save playwright, then npx playwright install chromium"); process.exit(1); }
@@ -155,8 +155,10 @@ try {
 
   if (SORTS) await test("Delivered: an order moved to Delivered in the order editor shows and sorts by that day, not its last email status's", async () => {
     const { ctx, page } = await vault({ width: 1280, height: 860 }, { timezoneId: "America/New_York" });
+    await page.clock.setFixedTime(new Date("2026-12-06T12:00:00-05:00"));   // today is Sun, Dec 6 in New York, whatever the real clock says
     await seed(page, [
       { item: "Delivered by the store", at: "2026-11-20", dates: { delivered: "2026-12-04", deliveredSrc: "store" } },
+      { item: "Delivered then canceled here", at: "2026-12-03", stage: "placed", status: "placed" },
       { item: "Shipped by email, then marked here", at: "2026-11-14", stage: "shipped", status: "shipped", statusAt: "2026-11-18", dates: { shipped: "2026-11-18T15:00:00.000Z" } },
       { item: "Placed, then marked here", at: "2026-11-12", stage: "placed", status: "placed" },
       { item: "Already delivered, renamed here", at: "2026-11-10", statusAt: "2026-11-30" },
@@ -174,11 +176,25 @@ try {
     await edit("Shipped by email, then marked here", (P) => page.selectOption(`${P} [name="stage"]`, "delivered"));
     await edit("Placed, then marked here", (P) => page.selectOption(`${P} [name="stage"]`, "delivered"));
     await edit("Already delivered, renamed here", (P) => page.fill(`${P} [name="item"]`, "Already delivered, renamed"));
-    const today = await page.evaluate(() => new Date().toLocaleDateString([], { weekday: "short", month: "short", day: "numeric" }));
     await stage(page, "delivered");
-    const rows = await delivered(page);
-    assert.deepEqual(rows.slice(0, 2).sort(), [`Placed, then marked here · ${today}`, `Shipped by email, then marked here · ${today}`].sort(), "the two marked today come first, with today's day");
-    assert.deepEqual(rows.slice(2), ["Delivered by the store · Fri, Dec 4", "Already delivered, renamed · Mon, Nov 30"], "a save that doesn't move it to Delivered keeps its day");
+    assert.deepEqual(await delivered(page), ["Shipped by email, then marked here · Sun, Dec 6", "Placed, then marked here · Sun, Dec 6",
+      "Delivered by the store · Fri, Dec 4", "Already delivered, renamed · Mon, Nov 30"], "the two marked today first, with today's day; a save that doesn't move one to Delivered keeps its day");
+    const o = (item) => page.evaluate((item) => { const x = window.__t.S.orders.find((y) => y.item === item); return { statusAt: x.statusAt, marked: x.markedDelivered, share: window.__t.shareDatesOf(x), attention: window.__t.needsAttention(x) }; }, item);
+    assert.deepEqual(await o("Shipped by email, then marked here"), { statusAt: "2026-11-18", marked: "2026-12-06", share: { placed: "2026-11-14", shipped: "2026-11-18T15:00:00.000Z", delivered: "2026-12-06" }, attention: false },
+      "the day goes in its own field, and a buyer it's sent to gets it as the delivered day");
+    // Its details say so too.
+    const id = await page.evaluate(() => window.__t.S.orders.find((y) => y.item === "Placed, then marked here").id);
+    await page.click(`#main [data-act="order-addr"][data-id="${id}"]`);
+    await page.waitForSelector(`#main [data-oid="${id}"] .o-drop`);
+    assert.match(await page.$eval(`#main [data-oid="${id}"] .o-drop`, (e) => e.textContent.replace(/\s+/g, " ")), /Delivered\s*Dec 6, 2026/);
+    // Set to Delivered, then Canceled, here: canceled as it always was by hand, with no day (no Needs attention, no
+    // "Canceled <day>", nothing sent to a buyer as the day it was canceled).
+    await stage(page, "all");
+    await edit("Delivered then canceled here", (P) => page.selectOption(`${P} [name="stage"]`, "delivered"));
+    await edit("Delivered then canceled here", (P) => page.selectOption(`${P} [name="stage"]`, "canceled"));
+    assert.deepEqual(await o("Delivered then canceled here"), { statusAt: undefined, marked: "", share: { placed: "2026-12-03" }, attention: false });
+    assert.equal(await page.evaluate(() => /✕ Canceled/.test(document.querySelector("#main").textContent)), false);
+    await stage(page, "delivered");
     // A store's delivery email's day still comes first for one marked by hand.
     await page.evaluate(() => { const o = window.__t.S.orders.find((x) => x.item === "Placed, then marked here"); o.dates = { delivered: "2026-11-25", deliveredSrc: "store" }; window.__t.persist(); window.__t.render(); });
     await page.waitForFunction(() => /Delivered Wed, Nov 25/.test(document.querySelector("#main").textContent));
