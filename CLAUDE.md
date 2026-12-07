@@ -3139,7 +3139,9 @@ From 1.9.158 **each store has its own slot limit** and **a Target store login do
     request window's rows and checks, the exact body (only the stores changed), a limit the seller changed meanwhile, Enter,
     the line while it waits, approved and declined, a request for a total, the worker's answers, a stale cap click, the
     owner's Send accounts, an older worker's answer and the monthly plan's (1.9.157's Submit), and phones at 375, 360 and
-    320 px wide.
+    320 px wide. It reads Submit's panel in one evaluation (`readIn`: an answer coming in draws `#main` again, which detached
+    the panel between `$eval`'s two steps, so it read as raw text: CI on 1.9.165) and types in the request window only once
+    its first focus has landed (`openRequest`: under load, 25 typed at Pokémon Center went into the Target box).
   - `target-inbox`: the editor at Target, Costco and Pokémon Center (the tag and line, Save with no inbox, a password typed,
     a saved inbox typed by hand or ticked by the account's email, dropping an inbox), Store logins in all three layouts
     (Add inbox, the counts, the warning, the filter, the sidebar's and phone's light), Submit's window and files (no
