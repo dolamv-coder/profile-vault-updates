@@ -337,33 +337,58 @@ try {
       A("u1", "Country line apt", "88 Lakeview Ave Apt 4\nTampa, FL 33602\nUnited States"), A("u2", "Lakeview plain", "88 Lakeview Ave\nTampa, FL 33602"),
       A("h1", "Half", "123 1/2 Main St\nAustin, TX 78745"), A("h2", "Whole", "123 Main St\nAustin, TX 78745"), A("h3", "Next", "125 Main St\nAustin, TX 78745"),
       A("b1", "Broadway apt 3", "100 Broadway Apt 3\nNew York, NY 10006"), A("b2", "Broadway apt 5", "100 Broadway Apt 5\nNew York, NY 10006"),
+      // The second review: what the key can't read keeps what tells two buildings apart (a street after a floor line, an
+      // urbanization with the state written out), its apartments still one; a city on the state's line; condominium lines.
+      A("f1", "Floor 100 Broadway", "2 Floor\n100 Broadway\nNew York, NY 10006"), A("f2", "Floor 250 Broadway", "2 Floor\n250 Broadway\nNew York, NY 10006"),
+      A("p3", "PR spelled Gladiolas", "150 Calle A, Urb Las Gladiolas, San Juan, Puerto Rico 00926"), A("p4", "PR spelled Santa Rita", "150 Calle A, Urb Santa Rita, San Juan, Puerto Rico 00926"),
+      A("a2", "Unreadable apt 2", "150 Calle A\nApt 2\nSan Juan, Puerto Rico 00926"), A("a3", "Unreadable apt 3", "150 Calle A\nApt 3\nSan Juan, Puerto Rico 00926"),
+      A("m1", "Boston apt 4", "One Main St\nApt 4\nBOSTON MA 02110"), A("m2", "Boston apt 5", "One Main St\nApt 5\nBOSTON MA 02110-1234"),
+      A("d1", "Condo 1105", "Cond Ashford Apt 1105\n1555 Ave Ashford\nSan Juan, PR 00911"), A("d2", "Condo 902", "1555 Ave Ashford\nCond Ashford Apt 902\nSan Juan, PR 00911"),
+      A("d3", "Condo street apt", "1555 Ave Ashford Apt 3\nCond Ashford\nSan Juan, PR 00911"), A("n1", "Urb no city", "150 Calle B\nUrb Villa Sol, PR 00926"),
+      A("ba1", "Birch apt 1", "77 Birch Ln Apt 1\nBoise, ID 83702"), A("ba12", "Birch apt 12", "77 Birch Ln Apt 12\nBoise, ID 83702"),
     ]);
     await page.click('[data-act="order-period"][data-id="all"]');
     await sortBy(page, "addr");
     const got = (await shown(page)).map((g) => [g.label, g.sel, g.rows.slice().sort()]);
     assert.deepEqual(got, [
-      ["77 Birch Ln, Boise, ID 83702", "Select 2", ["Birch plain", "Company line"]],
+      // A condominium line with its apartment, first or second, or the apartment on the street line: one condominium.
+      ["1555 Ave Ashford, Cond Ashford, San Juan, PR 00911", "Select 3", ["Condo 1105", "Condo 902", "Condo street apt"]],
+      ["77 Birch Ln, Boise, ID 83702", "Select 4", ["Birch apt 1", "Birch apt 12", "Birch plain", "Company line"]],
       // A street with no type keeps a unit on line 1, as Send to buyer's key does (it can't tell 12000 N RM 620 from a room).
       ["100 Broadway Apt 3, New York, NY 10006", "Select 1", ["Broadway apt 3"]],
       ["100 Broadway Apt 5, New York, NY 10006", "Select 1", ["Broadway apt 5"]],
+      // The state written out: the key can't read it, so its apartments go by the header, and its urbanizations stay apart.
+      ["150 Calle A, San Juan, PUERTO RICO 00926", "Select 2", ["Unreadable apt 2", "Unreadable apt 3"]],
       ["150 Calle A, Urb Las Gladiolas, San Juan, PR 00926", "Select 1", ["PR Gladiolas"]],
+      ["150 Calle A, Urb Las Gladiolas, San Juan, PUERTO RICO 00926", "Select 1", ["PR spelled Gladiolas"]],
       ["150 Calle A, Urb Santa Rita, San Juan, PR 00926", "Select 1", ["PR Santa Rita"]],
+      ["150 Calle A, Urb Santa Rita, San Juan, PUERTO RICO 00926", "Select 1", ["PR spelled Santa Rita"]],
+      ["150 Calle B, Urb Villa Sol, PR 00926", "Select 1", ["Urb no city"]],
+      // Two streets after the same floor line: two buildings.
+      ["2 Floor, 100 Broadway, New York, NY 10006", "Select 1", ["Floor 100 Broadway"]],
+      ["2 Floor, 250 Broadway, New York, NY 10006", "Select 1", ["Floor 250 Broadway"]],
       ["88 Lakeview Ave, Tampa, FL 33602", "Select 2", ["Country line apt", "Lakeview plain"]],
       ["123 Main St, Austin, TX 78745", "Select 1", ["Whole"]],
       ["123 1/2 Main St, Austin, TX 78745", "Select 1", ["Half"]],
       ["125 Main St, Austin, TX 78745", "Select 1", ["Next"]],
       ["1234 Oak Ridge Dr, Austin, TX 78745", "Select 3", ["Jig bare 219", "Jig bare 220", "Suite 412"]],
+      // A house number written as a word: the key can't read it; the city on the state's line is the city, the apartments one.
+      ["One Main St, Boston, MA 02110", "Select 2", ["Boston apt 4", "Boston apt 5"]],
       ["501 Pine St, Seattle, WA 98101", "Select 2", ["No comma apt 3", "No comma apt 5"]],
       ["350 S 400 E, Salt Lake City, UT 84111", "Select 2", ["Grid apt 4", "Grid apt 9"]],
     ]);
-    // Searching one apartment finds its own orders only, as its header doesn't name it.
+    // Searching one apartment doesn't bring in the rest of its building, as its header doesn't name it; a number typed last also
+    // finds the longer ones it starts (apt 1: Apt 12, Apt 1105) until more is typed after it.
     const find = async (text) => { await search(page, text); return (await titles(page)).slice().sort(); };
-    assert.deepEqual(await find("apt 4"), ["Country line apt", "Grid apt 4"]);
-    assert.deepEqual(await find("apt 3"), ["Broadway apt 3", "No comma apt 3"]);
+    assert.deepEqual(await find("apt 4"), ["Boston apt 4", "Country line apt", "Grid apt 4"]);
+    assert.deepEqual(await find("apt 3"), ["Broadway apt 3", "Condo street apt", "No comma apt 3", "Unreadable apt 3"]);
+    assert.deepEqual(await find("apt 1"), ["Birch apt 1", "Birch apt 12", "Condo 1105"]);
+    assert.deepEqual(await find("apt 1 boise"), ["Birch apt 1"]);
     assert.deepEqual(await find("219"), ["Jig bare 219"]);
     assert.deepEqual(await find("acme"), ["Company line"]);
-    assert.deepEqual(await find("77 birch ln boise"), ["Birch plain", "Company line"], "the header's words find the building");
-    assert.deepEqual(await find("urb santa rita"), ["PR Santa Rita"]);
+    assert.deepEqual(await find("77 birch ln boise"), ["Birch apt 1", "Birch apt 12", "Birch plain", "Company line"], "the header's words find the building");
+    assert.deepEqual(await find("urb santa rita"), ["PR Santa Rita", "PR spelled Santa Rita"]);
+    assert.deepEqual(await find("cond ashford"), ["Condo 1105", "Condo 902", "Condo street apt"]);
     await search(page, "");
     assert.deepEqual(errors, []);
     await ctx.close();

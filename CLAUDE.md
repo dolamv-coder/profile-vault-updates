@@ -3462,8 +3462,11 @@ feature to be able to sort out addresses").
   Send to buyer's `shareAddrKey` of it, without a country line after the state and ZIP (United States), so Jig's spellings of
   one building (Dr and Drive, a unit on a line of its own, Jig for Pokémon Center's bare number) and its apartments and suites
   are one; a unit on line 1 of a street with no type (100 Broadway Apt 3) keeps its own group, as `shareAddrKey` keeps it (it
-  can't tell 12000 N RM 620 from a room). An address the key can't read goes by its header's words (`shareAddrKey` of them,
-  else them), so one header is one group; none for an order with none.
+  can't tell 12000 N RM 620 from a room). A Puerto Rico condominium line with its apartment on it (Cond Ashford Apt 1105) is the
+  condominium: its key is taken again without the apartment. An address the key can't read goes by its header's words
+  (`shareAddrKey` of them, else them), so one header is one group; none for an order with none. A fuzz of 700 made-up buildings
+  written 12 ways each (units, Jig's spellings, company lines, capitals, ZIP+4, United States lines, a state written out) put no
+  two buildings in one group; readable ones split only for a unit on line 1 of a street with no type.
   - `shareAddrKey(addr, at)` takes an optional object it fills with what it read, as written (`line1` without what the key
     leaves out, `urb`, `city`, `st`, `zip`); its return value is unchanged (6,871 made-up addresses gave the same keys as
     1.9.164's, with and without the object), so Send to buyer, forwarding and the Excel export are as before.
@@ -3475,8 +3478,12 @@ feature to be able to sort out addresses").
 - **Each address's header** (`orderAddrHeadHTML`, `.o-ahead`): the building as its key read it (`orderAddrLabel`: `at`'s line 1,
   then the urbanization, city, state and 5-digit ZIP, written as the Excel export writes an address, `oxCanon`), so a company
   line before the street, a unit, a bare number or a unit taken for the city (501 Pine St, Apt 3, SEATTLE WA 98101) never
-  stands in for the building, and Puerto Rico's urbanizations stay apart; for an address the key can't read, `oxCanon` of it
-  without a unit at the end of line 1 after a street type. The header shows the way most of its orders in the period, inbox and
+  stands in for the building, and Puerto Rico's urbanizations stay apart (one with no city line after it isn't written twice); for
+  an address the key can't read, `oxCanon` of it with a city on the state's line read as the city (BOSTON MA 02110) and a 5-digit
+  ZIP, without a unit at the end of line 1 after a street type, and with the lines `oxCanon` leaves out between line 1 and the
+  city put back but a unit's (the street after a floor or company line, an urbanization: what tells two buildings apart, as the
+  header is the group's key there; the second review found 84da79e merging 2 Floor, 100 Broadway and 2 Floor, 250 Broadway).
+  The header shows the way most of its orders in the period, inbox and
   store write it (so it reads the same whatever the status or search; a store picked can change it); "N orders", their
   total without the canceled ("(1 canceled not counted)", or "1 canceled" with no total), "To" the names (three at most, then
   "and N others"), "written N ways" when its orders write it more than one way (apartments count), and **Select N**
@@ -3487,7 +3494,9 @@ feature to be able to sort out addresses").
   header's words, has what's typed from the start of one of its words, without case, accents or punctuation (`addrSearchText`:
   "1234 oak ridge dr austin" finds "1234 Oak Ridge Dr, Austin", "aus" finds Austin, "tin" doesn't: a row doesn't show its
   address, so a match inside a word would look random), beside what it found before (store, item, order number, name, buyer,
-  card). Typed punctuation alone finds no address, and searching one apartment finds its orders only.
+  card). Typed punctuation alone finds no address, and searching one apartment doesn't bring in the rest of its building (its
+  header doesn't name it), though a number typed last also finds the longer ones it starts (apt 1 finds Apt 12 and Apt 1105
+  until more is typed after it, as in apt 1 boise).
 - **Tests:** `address-sort.test.mjs` (in CI after the tracking one's) runs the page in Chromium on made-up orders: the Sort row,
   the groups and every header's words, Jig's spellings and two apartments as one building, the same street in another ZIP, no
   address last, Shift+click, Select all, Select N and dragging across headers, a status and a store picked, the search (as
@@ -3495,7 +3504,10 @@ feature to be able to sort out addresses").
   a lock and a reload and never in what sync sends, the addresses forgotten at lock, the words' contrast in all five themes, and
   phones 375 and 320 px wide; and the shapes the review found: a grid address and Jig for Pokémon Center's bare numbers with their
   units, "City ST ZIP" with no comma and a unit on its own line, a company line, Puerto Rico's urbanizations, a United States
-  line, half numbers, streets with no type, and searching one apartment. It fails if the newest page has no `orderSortOf`.
+  line, half numbers, streets with no type, and searching one apartment; and the second review's: two streets after one floor
+  line, Puerto Rico's urbanizations with the state written out, an unreadable address's apartments, a city on the state's line,
+  condominium lines (first, second, or the apartment on the street line), an urbanization with no city line, and apt 1 finding
+  Apt 12. It fails if the newest page has no `orderSortOf`.
 - The release note says apartments and spellings "usually" count as one: streets with no type keep their line-1 apartments apart.
 - Settings gain `orderSort`, this device's only.
 

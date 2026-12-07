@@ -12398,7 +12398,10 @@ function orderAddrOf(shipAddr){
   if (!a) m = {k: "", label: ""};
   else {
     // One the key can't read goes by its header's words, so the same header is one group (apartments too).
-    const at = {}, k = shareAddrKey(a, at), label = orderAddrLabel(a, k ? at : null);
+    const at = {}; let k = shareAddrKey(a, at);
+    // A Puerto Rico condominium line with its apartment on it (Cond Ashford Apt 1105): the building is the condominium.
+    if (k && at.urb && SHARE_UNIT_AT_END.test(at.urb)){ const at2 = {}, k2 = shareAddrKey(a.replace(/\s+/g, " ").replace(at.urb, at.urb.replace(SHARE_UNIT_AT_END, "")), at2); if (k2){ k = k2; Object.assign(at, at2); } }
+    const label = orderAddrLabel(a, k ? at : null);
     m = {k: k || shareAddrKey(label) || "a:" + label.toLowerCase().replace(/[^a-z0-9]+/g, " ").trim(), label};
   }
   if (ORDER_ADDR_MEMO.size > 5000) ORDER_ADDR_MEMO.clear();
@@ -12408,18 +12411,25 @@ function orderAddrOf(shipAddr){
 // The building as its header says it: what its key read (shareAddrKey's at: line 1 without the unit or Jig for Pokémon Center's
 // bare number, then the urbanization, city, state and ZIP), written as the Excel export writes an address (oxCanon), so a line
 // before the street (a company, a name's Jr) or a unit taken for the city never stands in for the building. For an address the
-// key can't read: oxCanon of it, without a unit at the end of line 1 where a street type is left before it.
+// key can't read: oxCanon of it with a city on the state's line read as the city (BOSTON MA 02110) and a 5-digit ZIP, without a
+// unit at the end of line 1 where a street type is left before it, and with the lines oxCanon leaves out between line 1 and the
+// city put back but a unit's: they can be what tells two buildings apart (the street after a company line, an urbanization),
+// and the header is the group's key there.
 function orderAddrLabel(a, at){
   if (at && at.line1){
     const st = at.st + " " + at.zip, c = at.city ? oxCanon(`${at.line1}, ${at.city}, ${st}`) : oxCanon(`${at.line1}, ${st}`);
-    if (!at.urb) return c;
+    if (!at.urb || at.urb === at.city) return c;   // an urbanization with no city line after it is already in c
     const i = c.indexOf(", ");
     return i < 0 ? c + ", " + at.urb : c.slice(0, i) + ", " + at.urb.replace(/\s+/g, " ").trim() + c.slice(i);
   }
-  const ps = oxCanon(a).split(", ");
+  const b = a.replace(/(\s\d{5})-?\d{4}$/, "$1").replace(/([^,\s])\s+([A-Za-z]{2}\.?\s+\d{5})$/, "$1, $2"), ps = oxCanon(b).split(", ");
   if (ps.length >= 3){
     const typed = (x) => x.replace(/\./g, "").toUpperCase().split(/\s+/).slice(1).some(y => SHARE_TYPE.has(y));
     for (let k = 0; k < 2 && SHARE_UNIT_AT_END.test(ps[0]) && typed(ps[0].replace(SHARE_UNIT_AT_END, "")); k++) ps[0] = ps[0].replace(SHARE_UNIT_AT_END, "");
+    const unitLine = /^(?:#\s*|(?:apt|apartment|unit|ste|suite|spc|space|bldg|building|ofc|office|dept|fl|floor|rm|room|lot|trlr)\.?\s*#?\s*)(?:[A-Za-z-]*\d[A-Za-z0-9-]*|[A-Za-z])$/i;   // as shareAddrKey tells a unit from a city
+    const mid = csvAddr(b).split(", ").filter(Boolean);
+    if (mid.length > 3 && /^(?:us|usa|u\.s\.(?:a\.)?|united states(?: of america)?)$/i.test(mid[mid.length - 1])) mid.pop();   // as oxCanon drops it
+    ps.splice(1, 0, ...mid.slice(1, -2).filter(x => !unitLine.test(x)));
   }
   return ps.join(", ");
 }
