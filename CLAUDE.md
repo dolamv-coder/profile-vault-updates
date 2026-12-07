@@ -3459,30 +3459,44 @@ feature to be able to sort out addresses").
   default; on Delivered, 1.9.163's order) and Address A–Z (`data-act="order-sort"`). The choice is this device's own, as the
   Showing period is: `S.settings.orderSort` ("newest" or "addr", `orderSortOf`), in `LOCAL_SETTINGS`, so never synced.
 - **An address is its building** (`orderAddrOf`, memoised by the saved `shipAddr` in `ORDER_ADDR_MEMO`, which locking clears):
-  Send to buyer's `shareAddrKey`, so Jig's spellings of one building (Dr and Drive, a unit on a line of its own) and its
-  apartments and suites are one, else the address as written (as the Excel export's `oxKey` falls back; there a unit on line 1
-  of a street with no type, 100 Broadway Apt 3, keeps its own group, as `shareAddrKey` keeps it); none for an order with none.
+  Send to buyer's `shareAddrKey` of it, without a country line after the state and ZIP (United States), so Jig's spellings of
+  one building (Dr and Drive, a unit on a line of its own, Jig for Pokémon Center's bare number) and its apartments and suites
+  are one; a unit on line 1 of a street with no type (100 Broadway Apt 3) keeps its own group, as `shareAddrKey` keeps it (it
+  can't tell 12000 N RM 620 from a room). An address the key can't read goes by its header's words (`shareAddrKey` of them,
+  else them), so one header is one group; none for an order with none.
+  - `shareAddrKey(addr, at)` takes an optional object it fills with what it read, as written (`line1` without what the key
+    leaves out, `urb`, `city`, `st`, `zip`); its return value is unchanged (6,871 made-up addresses gave the same keys as
+    1.9.164's, with and without the object), so Send to buyer, forwarding and the Excel export are as before.
 - **Address A–Z** (`renderOrders`): after the filters and the usual order, each address's orders together in that order, the
   addresses A to Z by the street's name, then the house number, then the city, state and ZIP (`orderAddrSortKey`, `natural`:
-  88 Lakeview Ave before 1234 Oak Ridge Dr), the orders with no address last. `ORDERS_SHOWN` is that order, so Shift+click,
+  88 Lakeview Ave before 1234 Oak Ridge Dr; a half number is the house number's: 123, 123 1/2, then 125 Main St), the orders with
+  no address last. `ORDERS_SHOWN` is that order, so Shift+click,
   Select all, Ctrl+A and dragging go by what's shown.
-- **Each address's header** (`orderAddrHeadHTML`, `.o-ahead`): the building as the Excel export writes it (`oxCanon`), without a
-  unit at the end of line 1 where a street type is left before it (`orderAddrLabel`), the way most of its orders in the period,
-  inbox and store write it (so it reads the same whatever the status or search; a store picked can change it); "N orders", their
+- **Each address's header** (`orderAddrHeadHTML`, `.o-ahead`): the building as its key read it (`orderAddrLabel`: `at`'s line 1,
+  then the urbanization, city, state and 5-digit ZIP, written as the Excel export writes an address, `oxCanon`), so a company
+  line before the street, a unit, a bare number or a unit taken for the city (501 Pine St, Apt 3, SEATTLE WA 98101) never
+  stands in for the building, and Puerto Rico's urbanizations stay apart; for an address the key can't read, `oxCanon` of it
+  without a unit at the end of line 1 after a street type. The header shows the way most of its orders in the period, inbox and
+  store write it (so it reads the same whatever the status or search; a store picked can change it); "N orders", their
   total without the canceled ("(1 canceled not counted)", or "1 canceled" with no total), "To" the names (three at most, then
   "and N others"), "written N ways" when its orders write it more than one way (apartments count), and **Select N**
   (`order-sel-addr`, by `ORDER_GROUPS`), which ticks or unticks its orders; `syncOrderSel` keeps it in step. The label is a
-  heading (level 2) for screen readers. Its words are `--ink-2` (`--ink-3` is under 4.5:1 on `--sheet-2`; lowest 5.8:1).
+  heading (level 2) for screen readers, and Select N's name starts with what it shows ("Select 3 orders to …", WCAG's label in
+  name). Its words are `--ink-2` (`--ink-3` is under 4.5:1 on `--sheet-2`; lowest 5.8:1).
 - **The search box finds addresses** (its placeholder "Search orders or addresses"): an order whose address as written, or its
-  header's words, has what's typed, without case, accents or punctuation (`addrSearchText`: "1234 oak ridge dr austin" finds
-  "1234 Oak Ridge Dr, Austin"), beside what it found before (store, item, order number, name, buyer, card). Typed punctuation
-  alone finds no address.
+  header's words, has what's typed from the start of one of its words, without case, accents or punctuation (`addrSearchText`:
+  "1234 oak ridge dr austin" finds "1234 Oak Ridge Dr, Austin", "aus" finds Austin, "tin" doesn't: a row doesn't show its
+  address, so a match inside a word would look random), beside what it found before (store, item, order number, name, buyer,
+  card). Typed punctuation alone finds no address, and searching one apartment finds its orders only.
 - **Tests:** `address-sort.test.mjs` (in CI after the tracking one's) runs the page in Chromium on made-up orders: the Sort row,
   the groups and every header's words, Jig's spellings and two apartments as one building, the same street in another ZIP, no
   address last, Shift+click, Select all, Select N and dragging across headers, a status and a store picked, the search (as
   written, as a header says it, any case, accents, punctuation), an address changed, three names at most, the choice kept across
   a lock and a reload and never in what sync sends, the addresses forgotten at lock, the words' contrast in all five themes, and
-  phones 375 and 320 px wide. It fails if the newest page has no `orderSortOf`.
+  phones 375 and 320 px wide; and the shapes the review found: a grid address and Jig for Pokémon Center's bare numbers with their
+  units, "City ST ZIP" with no comma and a unit on its own line, a company line, Puerto Rico's urbanizations, a United States
+  line, half numbers, streets with no type, and searching one apartment. It fails if the newest page has no `orderSortOf`.
+- The release note says apartments and spellings "usually" count as one: streets with no type keep their line-1 apartments apart.
 - Settings gain `orderSort`, this device's only.
 
 From 1.9.65, Settings → Web version & sync keeps a vault in step across the

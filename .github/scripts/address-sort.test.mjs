@@ -130,13 +130,16 @@ try {
     assert.equal(await page.evaluate(() => window.__t.S.settings.orderSort), "addr");
     // The header names the building, a heading for screen readers; Select N says which orders.
     assert.deepEqual(await page.$$eval("#main .o-ahead", (l) => l.map((h) => [h.querySelector(".o-ahead-addr").getAttribute("role"), h.querySelector(".o-ahead-addr").getAttribute("aria-level"), h.querySelector("input").getAttribute("aria-label")])), [
-      ["heading", "2", "Select the 1 order to 9 Ash & Elm Ct, Boise, ID 83702"],
-      ["heading", "2", "Select the 2 orders to 88 Lakeview Ave, Tampa, FL 33602"],
-      ["heading", "2", "Select the 1 order to 1234 Oak Ridge Dr, Austin, TX 78701"],
-      ["heading", "2", "Select the 3 orders to 1234 Oak Ridge Dr, Austin, TX 78745"],
-      ["heading", "2", "Select the 2 orders to 501 Pine St, Seattle, WA 98101"],
-      ["heading", "2", "Select the 1 order with no address"],
+      ["heading", "2", "Select 1 order to 9 Ash & Elm Ct, Boise, ID 83702"],
+      ["heading", "2", "Select 2 orders to 88 Lakeview Ave, Tampa, FL 33602"],
+      ["heading", "2", "Select 1 order to 1234 Oak Ridge Dr, Austin, TX 78701"],
+      ["heading", "2", "Select 3 orders to 1234 Oak Ridge Dr, Austin, TX 78745"],
+      ["heading", "2", "Select 2 orders to 501 Pine St, Seattle, WA 98101"],
+      ["heading", "2", "Select 1 order with no address"],
     ]);
+    // Its name starts with what it shows (WCAG's label in name): "Select 3" finds it.
+    assert.equal(await page.getByRole("checkbox", { name: "Select 3", exact: false }).count(), 1);
+    assert.match(await page.getByRole("checkbox", { name: "Select 3" }).getAttribute("aria-label"), /^Select 3 orders to 1234 Oak Ridge Dr, Austin, TX 78745$/);
     // Markup in a name or an address is text.
     assert.deepEqual(await page.$$eval("#main .o-ahead-main *", (l) => l.map((e) => e.tagName + (e.tagName === "B" ? ":" + e.textContent : ""))),
       ["DIV", "DIV", "B:1 order", "DIV", "DIV", "B:2 orders", "DIV", "DIV", "B:1 order", "DIV", "DIV", "B:3 orders", "DIV", "DIV", "B:2 orders", "DIV", "DIV", "B:1 order"]);
@@ -225,6 +228,10 @@ try {
     assert.deepEqual(await find("Seattle"), ["Pine Mew", "Pine Tin"]);
     assert.deepEqual(await find("ÁUSTIN"), ["Oak other ZIP", "Oak ETB", "Oak Bundle", "Oak Ditto"]);
     assert.deepEqual(await find("ash & elm"), ["Ash order"]);
+    assert.deepEqual(await find("aus"), ["Oak other ZIP", "Oak ETB", "Oak Bundle", "Oak Ditto"], "from the start of a word, by address");
+    // Not inside a word: the rows don't show the address, so "tin" finding Austin would look random; nor inside a ZIP.
+    assert.deepEqual(await find("tin"), ["Pine Tin"]);
+    assert.deepEqual(await find("8745"), []);
     // Everything else as before: an item, an order number, a name.
     assert.deepEqual(await find("ditto"), ["Oak Ditto"]);
     assert.deepEqual(await find("912000000021008"), ["Oak other ZIP"]);
@@ -233,6 +240,7 @@ try {
     assert.deepEqual(await find(","), []);
     assert.match(await page.$eval("#main", (m) => m.textContent), /Nothing matches/);
     assert.equal(await page.$$eval("#main .o-sort", (l) => l.length), 0, "nothing shown, nothing to sort");
+    assert.deepEqual(await find("tin"), ["Pine Tin"]);
     // With Newest first too.
     await search(page, "");
     await sortBy(page, "newest");
@@ -314,6 +322,52 @@ try {
     await page.evaluate(() => { const d = document.documentElement; d.removeAttribute("data-theme"); d.removeAttribute("data-stars"); });
   });
   await ctx.close();
+
+  // The shapes addresses come in (the review of 1.9.165): the header is the building the key reads, never a unit, a company line
+  // or a unit taken for the city; one the key can't read goes by its header; a half number is the house number's.
+  await test("every shape of address: the building as its header, apartments and spellings one, in A–Z order", async () => {
+    const { ctx, page } = await vault({ width: 1280, height: 900 });
+    const A = (id, item, shipAddr, shipTo = "Pat Sample") => ({ id, item, store: "target", at: "2026-12-0" + (1 + (id.length % 7)), stage: "placed", shipTo, shipAddr, total: "$5.00" });
+    await seed(page, [
+      A("g1", "Grid apt 4", "350 S 400 E Apt 4\nSalt Lake City, UT 84111"), A("g2", "Grid apt 9", "350 S 400 E\nApt 9\nSalt Lake City, UT 84111"),
+      A("j1", "Jig bare 219", "1234 Oak Ridge Dr 219\nAustin, TX 78745"), A("j2", "Jig bare 220", "1234 Oak Ridge Dr 220\nAustin, TX 78745"), A("j3", "Suite 412", "1234 Oak Ridge Dr\nSte 412\nAustin, TX 78745"),
+      A("c1", "No comma apt 3", "501 Pine St\nApt 3\nSEATTLE WA 98101"), A("c2", "No comma apt 5", "501 Pine St Apt 5, Seattle WA 98101"),
+      A("k1", "Company line", "Acme Corp\n77 Birch Ln\nBoise, ID 83702"), A("k2", "Birch plain", "77 Birch Lane\nBoise, ID 83702"),
+      A("p1", "PR Gladiolas", "150 Calle A\nUrb Las Gladiolas\nSan Juan, PR 00926"), A("p2", "PR Santa Rita", "150 Calle A\nUrb Santa Rita\nSan Juan, PR 00926"),
+      A("u1", "Country line apt", "88 Lakeview Ave Apt 4\nTampa, FL 33602\nUnited States"), A("u2", "Lakeview plain", "88 Lakeview Ave\nTampa, FL 33602"),
+      A("h1", "Half", "123 1/2 Main St\nAustin, TX 78745"), A("h2", "Whole", "123 Main St\nAustin, TX 78745"), A("h3", "Next", "125 Main St\nAustin, TX 78745"),
+      A("b1", "Broadway apt 3", "100 Broadway Apt 3\nNew York, NY 10006"), A("b2", "Broadway apt 5", "100 Broadway Apt 5\nNew York, NY 10006"),
+    ]);
+    await page.click('[data-act="order-period"][data-id="all"]');
+    await sortBy(page, "addr");
+    const got = (await shown(page)).map((g) => [g.label, g.sel, g.rows.slice().sort()]);
+    assert.deepEqual(got, [
+      ["77 Birch Ln, Boise, ID 83702", "Select 2", ["Birch plain", "Company line"]],
+      // A street with no type keeps a unit on line 1, as Send to buyer's key does (it can't tell 12000 N RM 620 from a room).
+      ["100 Broadway Apt 3, New York, NY 10006", "Select 1", ["Broadway apt 3"]],
+      ["100 Broadway Apt 5, New York, NY 10006", "Select 1", ["Broadway apt 5"]],
+      ["150 Calle A, Urb Las Gladiolas, San Juan, PR 00926", "Select 1", ["PR Gladiolas"]],
+      ["150 Calle A, Urb Santa Rita, San Juan, PR 00926", "Select 1", ["PR Santa Rita"]],
+      ["88 Lakeview Ave, Tampa, FL 33602", "Select 2", ["Country line apt", "Lakeview plain"]],
+      ["123 Main St, Austin, TX 78745", "Select 1", ["Whole"]],
+      ["123 1/2 Main St, Austin, TX 78745", "Select 1", ["Half"]],
+      ["125 Main St, Austin, TX 78745", "Select 1", ["Next"]],
+      ["1234 Oak Ridge Dr, Austin, TX 78745", "Select 3", ["Jig bare 219", "Jig bare 220", "Suite 412"]],
+      ["501 Pine St, Seattle, WA 98101", "Select 2", ["No comma apt 3", "No comma apt 5"]],
+      ["350 S 400 E, Salt Lake City, UT 84111", "Select 2", ["Grid apt 4", "Grid apt 9"]],
+    ]);
+    // Searching one apartment finds its own orders only, as its header doesn't name it.
+    const find = async (text) => { await search(page, text); return (await titles(page)).slice().sort(); };
+    assert.deepEqual(await find("apt 4"), ["Country line apt", "Grid apt 4"]);
+    assert.deepEqual(await find("apt 3"), ["Broadway apt 3", "No comma apt 3"]);
+    assert.deepEqual(await find("219"), ["Jig bare 219"]);
+    assert.deepEqual(await find("acme"), ["Company line"]);
+    assert.deepEqual(await find("77 birch ln boise"), ["Birch plain", "Company line"], "the header's words find the building");
+    assert.deepEqual(await find("urb santa rita"), ["PR Santa Rita"]);
+    await search(page, "");
+    assert.deepEqual(errors, []);
+    await ctx.close();
+  });
 
   await test("a phone: the Sort row and every header fit the screen, nothing scrolls sideways", async () => {
     for (const width of [375, 320]) {

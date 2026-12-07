@@ -12393,15 +12393,29 @@ const ORDER_ADDR_MEMO = new Map();   // shipAddr as saved → {k, label}: render
 function orderAddrOf(shipAddr){
   const raw = String(shipAddr || "");
   let m = ORDER_ADDR_MEMO.get(raw); if (m) return m;
-  const a = csvAddr(raw);
-  m = a ? {k: shareAddrKey(a) || "a:" + a.toLowerCase().replace(/[^a-z0-9]+/g, " ").trim(), label: orderAddrLabel(a)} : {k: "", label: ""};
+  // A country line after the state and ZIP (United States) isn't part of the building.
+  const a = csvAddr(raw).replace(/,\s*(?:us|usa|u\.s\.(?:a\.)?|united states(?: of america)?)$/i, "");
+  if (!a) m = {k: "", label: ""};
+  else {
+    // One the key can't read goes by its header's words, so the same header is one group (apartments too).
+    const at = {}, k = shareAddrKey(a, at), label = orderAddrLabel(a, k ? at : null);
+    m = {k: k || shareAddrKey(label) || "a:" + label.toLowerCase().replace(/[^a-z0-9]+/g, " ").trim(), label};
+  }
   if (ORDER_ADDR_MEMO.size > 5000) ORDER_ADDR_MEMO.clear();
   ORDER_ADDR_MEMO.set(raw, m);
   return m;
 }
-// The building as its header says it: the way the Excel export writes an address (oxCanon), without a unit at the end of line 1
-// (Apt 3, Ste 4, # 12) where a street type is left before it, as shareAddrKey takes it off.
-function orderAddrLabel(a){
+// The building as its header says it: what its key read (shareAddrKey's at: line 1 without the unit or Jig for Pokémon Center's
+// bare number, then the urbanization, city, state and ZIP), written as the Excel export writes an address (oxCanon), so a line
+// before the street (a company, a name's Jr) or a unit taken for the city never stands in for the building. For an address the
+// key can't read: oxCanon of it, without a unit at the end of line 1 where a street type is left before it.
+function orderAddrLabel(a, at){
+  if (at && at.line1){
+    const st = at.st + " " + at.zip, c = at.city ? oxCanon(`${at.line1}, ${at.city}, ${st}`) : oxCanon(`${at.line1}, ${st}`);
+    if (!at.urb) return c;
+    const i = c.indexOf(", ");
+    return i < 0 ? c + ", " + at.urb : c.slice(0, i) + ", " + at.urb.replace(/\s+/g, " ").trim() + c.slice(i);
+  }
   const ps = oxCanon(a).split(", ");
   if (ps.length >= 3){
     const typed = (x) => x.replace(/\./g, "").toUpperCase().split(/\s+/).slice(1).some(y => SHARE_TYPE.has(y));
@@ -12409,9 +12423,10 @@ function orderAddrLabel(a){
   }
   return ps.join(", ");
 }
-// A to Z by the street's name, then its house number, then the city, state and ZIP: 88 Lakeview Ave before 1234 Oak Ridge Dr.
-const orderAddrSortKey = (label) => { const ps = String(label || "").split(", "), m = /^(\d+[A-Za-z]?(?:[-/]\d+[A-Za-z]?)?)\s+(.+)$/.exec(ps[0]);
-  return (m ? m[2] + " " + m[1] : ps[0]) + (ps.length > 1 ? " " + ps.slice(1).join(" ") : ""); };
+// A to Z by the street's name, then its house number, then the city, state and ZIP: 88 Lakeview Ave before 1234 Oak Ridge Dr. A half
+// number (123 1/2, 123½) is the house number's, after the whole one: 123, 123 1/2, then 125 Main St.
+const orderAddrSortKey = (label) => { const ps = String(label || "").split(", "), m = /^(\d+[¼½¾]?[A-Za-z]?(?:[-/]\d+[A-Za-z]?)?)(?:\s+(\d+\/\d+|[¼½¾]))?\s+(.+)$/.exec(ps[0]);
+  return (m ? m[3] + " " + m[1] : ps[0]) + (ps.length > 1 ? " " + ps.slice(1).join(" ") : "") + (m && m[2] ? " " + m[2] : ""); };
 // Text the search box finds an address by: letters and digits, without accents, case or punctuation, so "1234 oak ridge dr
 // austin" finds "1234 Oak Ridge Dr, Austin".
 const addrSearchText = (s) => String(s || "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
@@ -12427,7 +12442,7 @@ function orderAddrHeadHTML(g, i){
     names.length ? "To " + esc(names.length > 3 ? names.slice(0, 3).join(", ") + " and " + plural(names.length - 3, "other") : names.join(", ")) : "",
     ways > 1 ? `written ${ways} ways` : ""].filter(Boolean).join(" · ");
   const sel = g.os.every(o => UI.orderSel.has(o.id)), what = g.label ? "to " + g.label : "with no address";
-  return `<div class="o-ahead" data-akey="${esc(g.k)}"><span class="o-ahead-ic" aria-hidden="true">${ic("pin")}</span><div class="o-ahead-main"><div class="o-ahead-addr" role="heading" aria-level="2">${esc(g.label || "No address")}</div><div class="o-ahead-sub">${sub}</div></div><label class="o-ahead-sel"><input type="checkbox" data-act="order-sel-addr" data-id="${i}" ${sel ? "checked" : ""} aria-label="${esc(`Select the ${plural(g.os.length, "order")} ${what}`)}">Select ${g.os.length}</label></div>`;
+  return `<div class="o-ahead" data-akey="${esc(g.k)}"><span class="o-ahead-ic" aria-hidden="true">${ic("pin")}</span><div class="o-ahead-main"><div class="o-ahead-addr" role="heading" aria-level="2">${esc(g.label || "No address")}</div><div class="o-ahead-sub">${sub}</div></div><label class="o-ahead-sel"><input type="checkbox" data-act="order-sel-addr" data-id="${i}" ${sel ? "checked" : ""} aria-label="${esc(`Select ${plural(g.os.length, "order")} ${what}`)}">Select ${g.os.length}</label></div>`;
 }
 function renderOrders(){
   const q = norm(UI.q);
@@ -12453,8 +12468,10 @@ function renderOrders(){
   let list = scope.slice();
   if (UI.orderStage === "attention") list = list.filter(needsAttention);
   else if (UI.orderStage && UI.orderStage !== "all") list = list.filter(o => (o.stage || "placed") === UI.orderStage);
-  // The search box finds an order by its address too (1.9.165), as written or as its header says it.
-  const addrQ = (o) => { if (!qa || !o.shipAddr) return false; const a = orderAddrOf(o.shipAddr); return addrSearchText(csvAddr(o.shipAddr)).includes(qa) || (!!a.k && addrSearchText(labels.get(a.k)).includes(qa)); };
+  // The search box finds an order by its address too (1.9.165), as written or as its header says it, from the start of one of its
+  // words: "aus" finds Austin, "tin" doesn't (the row doesn't show the address, so a match inside a word would look random).
+  const addrQ = (o) => { if (!qa || !o.shipAddr) return false; const a = orderAddrOf(o.shipAddr), w = " " + qa;
+    return (" " + addrSearchText(csvAddr(o.shipAddr))).includes(w) || (!!a.k && (" " + addrSearchText(labels.get(a.k))).includes(w)); };
   const matchQ = (o) => norm([orderStoreLabel(o), o.item, o.orderNo, o.shipTo, o.buyer, o.card].join(" ")).includes(q) || addrQ(o);
   if (q) list = list.filter(matchQ);
   // Delete N canceled (1.9.105): the canceled orders shown.
@@ -12796,7 +12813,9 @@ const SHARE_UNITISH = /^(?:\d+[A-Z]?|[A-Z]|[A-Z]\d+|\d+-[A-Z0-9]+)$/;
 // Center puts after a street type; never a numbered road's own number), no dot inside a word, and the 5-digit ZIP; a PO box or
 // a rural route's box keeps its number. "" when it can't be read that way (no house number, no state and ZIP, two lines that
 // could be the street): such an order waits to be picked. A missed match is better than another buyer's order.
-function shareAddrKey(addr){
+// With an object as its second argument (the Dashboard's sort by address, 1.9.165), it also says what it read, as written: line 1
+// without what the key leaves out (a unit, Jig for Pokémon Center's bare number), the urbanization, the city, the state and ZIP.
+function shareAddrKey(addr, at){
   const s = String(addr || "").replace(/\s+/g, " ").trim();
   const tail = s.match(/(?:,\s*|\s+)([A-Za-z]{2})\.?,?\s+(\d{5})(?:-?\d{4})?\s*$/);
   if (!tail) return "";
@@ -12806,15 +12825,19 @@ function shareAddrKey(addr){
   if (bi >= 0){
     let box = boxOf(parts[bi]);
     // A rural route's box on a line of its own (RR 2, Box 15): the box is the address.
-    if (/^(?:RR|HC)\b/.test(box) && !/\bBOX\b/.test(box)){ const nx = parts[bi + 1] && boxOf(parts[bi + 1]); if (!nx || !/^BOX \d/.test(nx)) return ""; box += " " + nx; }
+    let two = false;
+    if (/^(?:RR|HC)\b/.test(box) && !/\bBOX\b/.test(box)){ const nx = parts[bi + 1] && boxOf(parts[bi + 1]); if (!nx || !/^BOX \d/.test(nx)) return ""; box += " " + nx; two = true; }
+    if (at && typeof at === "object"){ const lp = parts[parts.length - 1], end = bi + (two ? 1 : 0);
+      Object.assign(at, {line1: two ? parts[bi] + " " + parts[bi + 1] : parts[bi], urb: "", city: parts.length - 1 > end && !/^\d/.test(lp) ? lp : "", st: tail[1].toUpperCase(), zip: tail[2]}); }
     return box + "|" + tail[2];   // a box number is the address in its ZIP
   }
   // Puerto Rico repeats street names and house numbers inside a ZIP, one set per urbanization (USPS Publication 28): its
   // urbanization goes in the key, and a street address there without one waits.
-  let urb = "";
+  let urb = "", urbRaw = "";
   if (/^PR$/i.test(tail[1]) || /^00[679]/.test(tail[2])){
     const u = parts.find(x => /^(?:urb|urbanizaci[oó]n|ext|extensi[oó]n|repto|reparto|parc|parcelas|bo|barrio|res|residencial|cond|condominio|sector|villa|jard|jardines)\b/i.test(x));
     if (!u) return "";
+    urbRaw = u;
     urb = u.normalize("NFD").replace(/[\u0300-\u036f.]/g, "").toUpperCase().replace(/\s+/g, " ").trim() + "|";
   }
   // Line 1: the part that starts with a house number (not 2nd Floor or 4B) and has a street type; else the only part that starts
@@ -12829,7 +12852,8 @@ function shareAddrKey(addr){
   // The city (two towns can share a ZIP and their street names: Riverhead and Flanders, NY 11901), with Jig's Saint/St, Fort/Ft
   // and Mount/Mt written one way. With no comma before the state it's on line 1 already.
   const last = parts[parts.length - 1];
-  const city = parts.length >= 2 && last !== first && !/^\d/.test(last) && !/^(?:#\s*|(?:apt|apartment|unit|ste|suite|spc|space|bldg|building|ofc|office|dept|fl|floor|rm|room|lot|trlr)\.?\s*#?\s*)(?:[A-Za-z-]*\d[A-Za-z0-9-]*|[A-Za-z])$/i.test(last)   // a unit, not Ste. Genevieve
+  const isCity = parts.length >= 2 && last !== first && !/^\d/.test(last) && !/^(?:#\s*|(?:apt|apartment|unit|ste|suite|spc|space|bldg|building|ofc|office|dept|fl|floor|rm|room|lot|trlr)\.?\s*#?\s*)(?:[A-Za-z-]*\d[A-Za-z0-9-]*|[A-Za-z])$/i.test(last);   // a unit, not Ste. Genevieve
+  const city = isCity
     ? words(last).map(y => { const r = JIG_CITY.find(c => c.some(z => z.toUpperCase() === y)); return r ? r[1].toUpperCase() : y; }).join(" ") : "";
   let line1 = first.replace(/\s*#\s*$/, "").replace(/(\w)\.(?=\w)/g, "$1");   // a dot inside a word (Bl.dg) first
   // Jig for Pokémon Center's bare number after a unit on line 1 (Lot 5 219) goes with the unit.
@@ -12857,7 +12881,8 @@ function shareAddrKey(addr){
   }
   // Jig for Pokémon Center's bare number (or a unit written bare): after a road's own number, or after a street type other than
   // a road's (or its direction) that follows the street's name.
-  const L = out.length, drop = () => { out.pop(); kind.pop(); };
+  let dropped = false;
+  const L = out.length, drop = () => { out.pop(); kind.pop(); dropped = true; };
   if (L >= 4 && kind[L - 1] === "n"){
     let ti = L - 2;
     if (kind[ti] === "n"){ if (kind[ti - 1] === "type" && (SHARE_ROUTES.has(out[ti - 1]) || SHARE_ROAD_TYPES.has(out[ti - 1]))) drop(); }   // Route 66 707
@@ -12866,6 +12891,7 @@ function shareAddrKey(addr){
       if (kind[ti] === "type" && ti >= 2 && (kind[ti - 1] === "word" || kind[ti - 1] === "type") && !SHARE_ROUTES.has(out[ti]) && !SHARE_ROAD_TYPES.has(out[ti]) && !SHARE_NUMBERED.has(out[ti - 1])) drop();
     }
   }
+  if (at && typeof at === "object" && out.length >= 2) Object.assign(at, {line1: dropped ? line1.replace(/\s+\S+$/, "") : line1, urb: urbRaw, city: isCity ? last : "", st: tail[1].toUpperCase(), zip: tail[2]});
   return out.length >= 2 ? urb + out.join(" ") + "|" + (city ? city + "|" : "") + tail[2] : "";
 }
 // What the buyer gets besides the step: the ship-to name and address and the tracking.
