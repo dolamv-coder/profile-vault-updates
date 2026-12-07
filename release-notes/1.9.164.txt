@@ -1,0 +1,1 @@
+When your seller checks out on an account they gave you, its tracking number now shows on the order in your Dashboard once it ships, as it does for orders your seller sends you.

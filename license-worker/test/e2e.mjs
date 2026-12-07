@@ -3834,6 +3834,83 @@ try {
     assert.deepEqual((await alertsOf(rosaKey)).filter((a) => a.orderNo === "RS-1").map((a) => a.stage), ["placed", "update"]);
   });
 
+  console.log("\nTracking numbers on order alerts (page 1.9.164, 2026-12-07)");
+  // The owner: "Add feature to where all Buyer's can see tracking number if they got a checkout or if I send it to them". Bob's
+  // FAFO sends order alerts (above); Rosa has an account given to her (rosaNew) and her own Discord webhook (the test above).
+  const trkPost = async (events) => { const r = await slots("/alerts", bobKey, { events }); assert.equal(r.status, 200); return r.json(); };
+  const T1 = [{ number: "1ZTRK0000000000001", carrier: "ups" }, { number: "TBA0000000001", carrier: "other" }];
+  const T2 = [...T1, { number: "9400100000000000000001", carrier: "usps" }];
+  const trkSteps = (no) => dbRows(`SELECT stage FROM alerts WHERE order_no = '${no}' AND stage <> 'update' ORDER BY created_at`).map((x) => x.stage);
+  const trkUpdAt = (no) => (dbRows(`SELECT created_at FROM alerts WHERE order_no = '${no}' AND stage = 'update'`)[0] || {}).created_at;
+  // A page 1.9.164+ asks with trk=1; one before gets none of an alert's tracking (it would read the empty ship-to as cleared).
+  const alertsTrk = async (key, since = 0) => (await (await getAuth("/alerts?trk=1&since=" + since, key)).json()).alerts;
+  let trkLast;
+  await test("an order on an account given out brings its tracking numbers, cleaned, on every row of it; with none it brings no details", async () => {
+    trkLast = Math.max(0, ...(await alertsOf(rosaKey)).map((a) => a.createdAt));
+    const hooks = buyerHookPosts.length;
+    assert.deepEqual(await trkPost([orderEvent({ account: rosaNew, orderNo: "trk-1", tracking: [] })]), { ok: true, sent: 1, already: 0, unknown: 0 });
+    let got = await alertsOf(rosaKey, trkLast);
+    assert.deepEqual(got.map((a) => [a.orderNo, a.stage, "tracking" in a]), [["TRK-1", "placed", false]], "none yet: no details");
+    assert.equal(dbRows("SELECT COUNT(*) AS n FROM alert_details WHERE order_no = 'TRK-1'")[0].n, 0);
+    assert.deepEqual(await trkPost([orderEvent({ account: rosaNew, orderNo: "trk-1", stage: "shipped",
+      tracking: [{ number: "1ZTRK0000000000001", carrier: "ups" }, { number: "not a number!", carrier: "ups" }, { number: "TBA0000000001", carrier: "rocket" }] })]), { ok: true, sent: 1, already: 0, unknown: 0 });
+    got = await alertsTrk(rosaKey, trkLast);
+    assert.deepEqual(got.map((a) => [a.stage, a.tracking]), [["placed", T1], ["shipped", T1], ["update", T1]], "every row of it, cleaned: numbers only, known carriers");
+    const sh = got.find((a) => a.stage === "shipped");
+    assert.deepEqual(["shipTo" in sh, "shipAddr" in sh, "dates" in sh, sh.profile, "account" in sh], [false, false, false, "Rosa A", false], "only the tracking: no ship-to, dates or account");
+    assert.ok((await alertsOf(rosaKey, trkLast)).every((a) => !("tracking" in a) && !("shipTo" in a)), "a page before 1.9.164 (no trk=1) gets none of it");
+    assert.deepEqual(dbRows("SELECT ship_to, ship_addr, dates FROM alert_details WHERE order_no = 'TRK-1'"), [{ ship_to: "", ship_addr: "", dates: "{}" }]);
+    // The same numbers with a step sent before: nothing moves.
+    const u0 = trkUpdAt("TRK-1");
+    assert.deepEqual(await trkPost([orderEvent({ account: rosaNew, orderNo: "trk-1", stage: "shipped", tracking: T1 })]), { ok: true, sent: 0, already: 1, unknown: 0 });
+    assert.equal(trkUpdAt("TRK-1"), u0);
+    await new Promise((ok) => setTimeout(ok, 500));
+    const posted = buyerHookPosts.slice(hooks);
+    assert.equal(posted.length, 2, "her Discord gets the two steps, as before");
+    assert.ok(posted.every((p) => !/1ZTRK|TBA0/.test(p.content)), "and no tracking there");
+  });
+  await test("only the tracking changed (trackOnly): the update row moves on, and no step is written, posted to Discord or written again once cleared", async () => {
+    const hooks = buyerHookPosts.length, u0 = trkUpdAt("TRK-1");
+    assert.deepEqual(await trkPost([orderEvent({ account: rosaNew, orderNo: "trk-1", stage: "shipped", tracking: T1, trackOnly: true })]), { ok: true, sent: 0, already: 1, unknown: 0 });
+    assert.equal(trkUpdAt("TRK-1"), u0, "the same numbers: nothing moves");
+    assert.deepEqual(await trkPost([orderEvent({ account: rosaNew, orderNo: "trk-1", stage: "delivered", tracking: T2, trackOnly: true })]), { ok: true, sent: 0, already: 1, unknown: 0 });
+    assert.ok(trkUpdAt("TRK-1") > u0, "a second package moves the update row on");
+    assert.deepEqual((await alertsTrk(rosaKey, u0)).map((a) => [a.stage, a.tracking]), [["update", T2]], "which the buyer reads after the rows she has");
+    assert.deepEqual(trkSteps("TRK-1"), ["placed", "shipped"], "no step: not delivered");
+    // Its steps cleared, as after ALERT_KEEP_MS: a tracking-only event never writes one again.
+    sqlRun("DELETE FROM alerts WHERE order_no = 'TRK-1' AND stage <> 'update'");
+    await trkPost([orderEvent({ account: rosaNew, orderNo: "trk-1", stage: "shipped", tracking: T1, trackOnly: true })]);
+    assert.deepEqual(trkSteps("TRK-1"), []);
+    assert.deepEqual((await alertsTrk(rosaKey, trkLast)).map((a) => [a.stage, a.tracking]), [["update", T1]], "the order's details still reach her");
+    // Taken off: none kept.
+    await trkPost([orderEvent({ account: rosaNew, orderNo: "trk-1", stage: "shipped", tracking: [], trackOnly: true })]);
+    assert.deepEqual((await alertsTrk(rosaKey, trkLast)).map((a) => [a.stage, a.tracking]), [["update", []]]);
+    // An order on an account given to no one, or from before it was given out, writes nothing.
+    assert.deepEqual(await trkPost([orderEvent({ account: "nobody@example.com", orderNo: "trk-x", tracking: T1, trackOnly: true }),
+      orderEvent({ account: rosaNew, orderNo: "trk-y", at: "2020-01-01", tracking: T1 })]), { ok: true, sent: 0, already: 0, unknown: 2 });
+    assert.equal(dbRows("SELECT COUNT(*) AS n FROM alert_details WHERE order_no IN ('TRK-X', 'TRK-Y')")[0].n, 0);
+    await new Promise((ok) => setTimeout(ok, 400));
+    assert.equal(buyerHookPosts.length, hooks, "nothing posted to her Discord");
+  });
+  await test("an alert's tracking keeps what Send to buyer sent with the order: its ship-to, address and dates; an event without tracking changes none", async () => {
+    await share(ginaId, [shareEvent({ orderNo: "trk-s", stage: "shipped", dates: { shipped: today + "T15:00:00.000Z" } })]);
+    const two = [{ number: "1ZWY0000000000002", carrier: "ups" }];
+    assert.deepEqual(await trkPost([orderEvent({ orderNo: "trk-s", stage: "shipped", tracking: two })]), { ok: true, sent: 0, already: 1, unknown: 0 }, "the same order: Gina's account");
+    const d = () => dbRows("SELECT ship_to, ship_addr, tracking, dates FROM alert_details WHERE order_no = 'TRK-S'")[0];
+    assert.deepEqual(d(), { ship_to: "Sam Buyer", ship_addr: "1 Main St, Apt 2, Austin, TX 78701", tracking: JSON.stringify(two), dates: JSON.stringify({ shipped: today + "T15:00:00.000Z" }) });
+    await trkPost([orderEvent({ orderNo: "trk-s", stage: "delivered" })]);
+    assert.equal(d().tracking, JSON.stringify(two), "a FAFO before 1.9.164 sends none: the tracking stays");
+    for (const got of [(await alertsOf(ginaKey)).filter((a) => a.orderNo === "TRK-S"), (await alertsTrk(ginaKey)).filter((a) => a.orderNo === "TRK-S")])
+      assert.ok(got.length >= 3 && got.every((a) => JSON.stringify(a.tracking) === JSON.stringify(two) && a.shipTo === "Sam Buyer"), "every row of it, for any page: Send to buyer's");
+  });
+  await test("POST /alerts purges what it keeps 60 days after it was last written, as Send to buyer does", async () => {
+    sqlRun(`UPDATE alert_details SET updated_at = updated_at - ${61 * 86400000} WHERE order_no = 'TRK-1'`);
+    await trkPost([orderEvent({ account: rosaNew, orderNo: "trk-p", tracking: [] })]);
+    await new Promise((ok) => setTimeout(ok, 400));
+    assert.equal(dbRows("SELECT COUNT(*) AS n FROM alert_details WHERE order_no = 'TRK-1'")[0].n, 0);
+    assert.equal(dbRows("SELECT COUNT(*) AS n FROM alert_details WHERE order_no = 'TRK-S'")[0].n, 1, "a newer one stays");
+  });
+
   console.log("\nInboxes on the one list (2026-10-23)");
   // Bob's FAFO sends order alerts (above), so it's the owner's here; Owen is a buyer. Every account these tests add is
   // ibx.…@example.com, and the free ones already on the list are held while they run, so the tests know which are free.
@@ -5642,6 +5719,14 @@ try {
     assert.deepEqual([st.owed, st.overdue, st.block], [1000, 0, null]);
     await alerts([billEv({ orderNo: "TB-1001", stage: "shipped" }), billEv({ orderNo: "TB-1001" })]);
     assert.equal((await billOf(tessKey)).lines.length, 1, "one line per order");
+  });
+  await test("only the tracking changed (trackOnly, page 1.9.164): no line for an order not billed yet, and a canceled step voids none", async () => {
+    const trk = [{ number: "1ZTB00000000000001", carrier: "ups" }];
+    assert.equal((await alerts([billEv({ orderNo: "TB-TRK", tracking: trk, trackOnly: true })])).sent, 0);
+    assert.equal(await lineOf(tessKey, "TB-TRK"), undefined, "never billed");
+    await alerts([billEv({ orderNo: "TB-1001", stage: "canceled", tracking: trk, trackOnly: true })]);
+    assert.equal((await lineOf(tessKey, "TB-1001")).state, "due", "still due");
+    assert.equal(dbRows("SELECT tracking FROM alert_details WHERE order_no = 'TB-1001'")[0].tracking, JSON.stringify(trk), "its tracking kept");
   });
   await test("orders the owner sends a buyer go on no invoice, on any account, and a cancel sent with them voids nothing", async () => {
     const id = (await hashOfKey(tessKey.toUpperCase())).slice(0, 16), before = (await billOf(tessKey)).lines.length;

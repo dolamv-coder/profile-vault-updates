@@ -33,7 +33,7 @@ const code = [
   ...(html.includes("function orderSubBeforeTax(o){") ? [line(/^const moneyCents = [^\n]*\n[^\n]*\n[^\n]*\n\};$/m), fn("function orderSubBeforeTax(o){")] : []),
   block("/* SHARE-START", "/* SHARE-END */"),
   block("const SHARE = {busy", "// Send to buyer, on the Orders selection bar"), fn("function dropBuyerAddrs(m, gone){"),
-  line(/^const SELLER_DET_FROM = .*$/m), fn("async function pollSellerAlerts(){"), fn("function applySellerAlerts(list, seenBefore){"),
+  line(/^const SELLER_DET_FROM = .*$/m), ...(/^const SELLER_TRK_FROM = /m.test(html) ? [line(/^const SELLER_TRK_FROM = .*$/m)] : []), fn("async function pollSellerAlerts(){"), fn("function applySellerAlerts(list, seenBefore){"),
 ].join("\n");
 const prelude = `let S = null; const MODE = "vault"; let OWNER = true; const UI = {view:"orders"}; const calls = [];
   const isPremiumOwner = () => OWNER, sellerLic = () => "PVLT-TEST-TEST-TEST-TEST", persist = () => {}, renderMain = () => {}, refreshPremium = () => calls.push("premium");
@@ -52,6 +52,7 @@ const prelude = `let S = null; const MODE = "vault"; let OWNER = true; const UI 
 const api = new Function(prelude + code + `
   return {shareKeepCancels:typeof shareKeepCancels === "function" ? shareKeepCancels : null, shareCxDue:typeof shareCxDue === "function" ? shareCxDue : null,
     setS:(s) => { S = s; }, getS:() => S, setOwner:(v) => { OWNER = v; }, setServer:(f) => { SERVER = f; }, calls, SHARE, W, OALERT, SELLER_DET_FROM,
+    SELLER_TRK_FROM:typeof SELLER_TRK_FROM === "number" ? SELLER_TRK_FROM : 0,
     shareAddrKey, shareTargetOf, sharePlan, shareMark, sellerDetailsApply, sellerSentPass, dropBuyerAddrs,
     fwdSharers:typeof fwdSharers === "function" ? fwdSharers : null, fwdAlsoBy:typeof fwdAlsoBy === "function" ? fwdAlsoBy : null,
     fwdAfterRun:typeof fwdAfterRun === "function" ? fwdAfterRun : null, FWD_NEW_MS:typeof FWD_NEW_MS === "number" ? FWD_NEW_MS : 0,
@@ -724,24 +725,51 @@ await test("a later alert with the slot's profile fills it in; an update for an 
   }
 });
 await test("it reads the seller's updates from where it last read them, which a page before 1.9.138 moves sellerSince past", async () => {
+  const Q = /alertApi\("\/alerts\?trk=1&since=" \+/.test(html) ? "/alerts?trk=1&since=" : "/alerts?since=";   // trk=1: 1.9.164's alert tracking
   const B = api.SELLER_DET_FROM, s = buyer(); s.settings.sellerSince = B + 5 * DAY; api.setS(s); api.calls.length = 0;
   api.applySellerAlerts([alert({ createdAt: B + DAY })]);   // what a page before 1.9.138 added (and synced) from these rows
   const upd = alert({ stage: "update", createdAt: B + 2 * DAY, shipTo: "New Name" });
-  api.setServer(async (path) => ok({ alerts: path === "/alerts?since=" + (B - 120000) ? [alert({ createdAt: B + DAY }), upd] : [] }));
+  api.setServer(async (path) => ok({ alerts: path === Q + (B - 120000) ? [alert({ createdAt: B + DAY }), upd] : [] }));
   await api.pollSellerAlerts();
-  assert.equal(api.calls[0][0], "/alerts?since=" + (B - 120000), "from the day it began, the first time");
+  assert.equal(api.calls[0][0], Q + (B - 120000), "from the day it began, the first time");
   assert.equal(s.orders[0].shipTo, "New Name");
   assert.deepEqual([s.settings.sellerSince, s.settings.sellerDetSince], [B + 5 * DAY, B + 2 * DAY]);
   api.calls.length = 0; api.setServer(async () => ok({ alerts: [] }));
   await api.pollSellerAlerts();
-  assert.equal(api.calls[0][0], "/alerts?since=" + (B + 2 * DAY - 120000), "then from there");
+  assert.equal(api.calls[0][0], Q + (B + 2 * DAY - 120000), "then from there");
   s.settings.sellerDetSince = B + 9 * DAY; api.calls.length = 0;
+  if (api.SELLER_TRK_FROM) s.settings.sellerTrkSince = B + 9 * DAY;   // 1.9.164's own (the next test)
   await api.pollSellerAlerts();
-  assert.equal(api.calls[0][0], "/alerts?since=" + (B + 5 * DAY - 120000), "and from sellerSince when that's older");
+  assert.equal(api.calls[0][0], Q + (B + 5 * DAY - 120000), "and from sellerSince when that's older");
   const n = buyer(); n.settings.sellerSince = B - 3 * DAY; api.setS(n); api.calls.length = 0;
   await api.pollSellerAlerts();
-  assert.equal(api.calls[0][0], "/alerts?since=" + (B - 3 * DAY - 120000), "a buyer whose newest is older than that day: from it");
+  assert.equal(api.calls[0][0], Q + (B - 3 * DAY - 120000), "a buyer whose newest is older than that day: from it");
   assert.equal(n.settings.sellerDetSince, B - 3 * DAY);
+});
+if (api.SELLER_TRK_FROM) await test("from 1.9.164 also from where a page asking for alerts' tracking last read (sellerTrkSince): a page before it moved both cursors past rows it got without it", async () => {
+  const T = api.SELLER_TRK_FROM, s = buyer(), trk = [{ number: "1Z999AA10123456784", carrier: "ups" }];
+  const own = (o) => alert(Object.assign({ oid: "oidtrk0000000000001", orderNo: "902000000004321", shipTo: undefined, shipAddr: undefined, tracking: undefined }, o));
+  // A page before 1.9.164 read the order's steps without their tracking, and a later row of another order: both cursors are past them.
+  api.setS(s);
+  const other = alert({ oid: "oidtrk0000000000002", orderNo: "902000000004322", createdAt: T + 3 * DAY });
+  api.applySellerAlerts([own({ createdAt: T + DAY }), own({ stage: "shipped", createdAt: T + 2 * DAY }), other]);
+  s.settings.sellerSince = T + 3 * DAY; s.settings.sellerDetSince = T + 3 * DAY;
+  const o = s.orders[0];
+  assert.deepEqual([o.stage, o.tracking], ["shipped", undefined]);
+  const Q = "/alerts?trk=1&since=";
+  api.calls.length = 0;
+  api.setServer(async (path) => ok({ alerts: path === Q + (T - 120000) ? [own({ createdAt: T + DAY, tracking: trk }), own({ stage: "shipped", createdAt: T + 2 * DAY, tracking: trk }), other] : [] }));
+  await api.pollSellerAlerts();
+  assert.equal(api.calls[0][0], Q + (T - 120000), "from the day the worker began keeping it, the first time");
+  assert.deepEqual([o.tracking, o.shipTo, o.stage, s.orders.length], [trk, "", "shipped", 2], "its tracking now, and nothing added or moved again");
+  assert.deepEqual([s.settings.sellerSince, s.settings.sellerDetSince, s.settings.sellerTrkSince], [T + 3 * DAY, T + 3 * DAY, T + 3 * DAY]);
+  api.calls.length = 0; api.setServer(async () => ok({ alerts: [] }));
+  await api.pollSellerAlerts();
+  assert.equal(api.calls[0][0], Q + (T + 3 * DAY - 120000), "then from where it read");
+  // A buyer whose newest is older than that day: from it, as before.
+  const n = buyer(); n.settings.sellerSince = T - 3 * DAY; n.settings.sellerDetSince = T - 3 * DAY; api.setS(n); api.calls.length = 0;
+  await api.pollSellerAlerts();
+  assert.equal(api.calls[0][0], Q + (T - 3 * DAY - 120000));
 });
 
 if (html.includes("function forwardPlan(")) {

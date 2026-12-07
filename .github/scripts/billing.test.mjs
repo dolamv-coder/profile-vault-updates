@@ -65,10 +65,14 @@ const test = async (name, fn) => { try { await fn(); passed++; console.log("  ok
 async function alertEventsTest() {
   const fn = (head) => { const s = HTML.indexOf(head); assert.ok(s >= 0, head); let i = HTML.indexOf("{", s), d = 0; do { d += HTML[i] === "{" ? 1 : HTML[i] === "}" ? -1 : 0; i++; } while (d); return HTML.slice(s, i); };
   const line = (re) => { const m = HTML.match(re); assert.ok(m, String(re)); return m[0]; };
+  // From 1.9.164 each event carries the order's tracking numbers too (alert-tracking.test.mjs tests those).
+  const TRK = /^const ALERT_TRK_DAYS = /m.test(HTML);
   const code = [line(/^const norm = .*$/m), line(/^const STORES = .*$/m), line(/^const storeKeyOf = .*$/m), line(/^const orderStoreLabel = .*$/m), line(/^const ALERT_STEPS = .*$/m),
+    ...(TRK ? [line(/^const ALERT_TRK_DAYS = .*$/m), line(/^const alertTracking = .*$/m)] : []), ...(/^const alertLastDay = /m.test(HTML) ? [line(/^const alertLastDay = .*$/m)] : []),
     fn("const moneyCents = (v) => {"), fn("function orderSubBeforeTax(o){"), fn("async function reportOrderAlerts(){")].join("\n");
   const api = new Function(`let S = null; const DESK = true, posts = [], OALERT = {busy:false, accounts:null, accountsAt:0};
     const orderAlertsOn = () => true, licRead = () => ({key:"PVLT-TEST-TEST-TEST-TEST"}), persist = () => {}, refreshAlertSender = () => {};
+    const syncOn = () => false, SYNC = {}, sellerCaughtUp = () => true, syncSoon = () => {};   // sync off: tracking goes (1.9.164)
     const alertApi = async (path, opts) => { posts.push([path, opts && opts.body ? JSON.parse(opts.body) : null]); return {ok:true, status:200, json:async () => ({ok:true})}; };
     ${code}
     return {setS:(x) => { S = x; }, posts, OALERT, reportOrderAlerts, orderSubBeforeTax};`)();
@@ -85,6 +89,7 @@ async function alertEventsTest() {
   await api.reportOrderAlerts();
   const ev = api.posts.filter((p) => p[0] === "/alerts").flatMap((p) => p[1].events);
   assert.deepEqual(ev.map((e) => [e.orderNo, e.sub, e.total]), [["4000000001", "59.98", "64.93"], ["4000000002", "59.98", "64.93"], ["4000000003", "", "64.93"], ["4000000004", "1234.56", "1,336.41"], ["4000000005", "159.98", "165.83"], ["4000000006", "", "53.48"]]);
+  // From 1.9.164 an order with tracking numbers sends them too (alert-tracking.test.mjs); these have none, so the events are as before.
   assert.deepEqual(ev[0], { account: "acct.one@example.com", store: "target", storeName: "Target", orderNo: "4000000001", item: "Sample Booster Bundle", qty: "2", total: "64.93", sub: "59.98", stage: "placed", at: "2026-11-15" });
 }
 
