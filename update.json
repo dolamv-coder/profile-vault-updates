@@ -1,10 +1,10 @@
 {
-  "version": "1.9.164",
-  "url": "index-1.9.164.html",
-  "sha256": "0963ebe9bf13e7600259c0feaf2d9b63dd8e2e90e6a3d12b9a6de66bf014f5ef",
-  "signature": "tTDJQEpHfxbznXok6ENjaCIAgBYjCCjhPMIvA1s7BMC6oHRp7aZil+OQnEBsQOmfjh7DBa3+xMqHBjK2q/nQBQ==",
+  "version": "1.9.165",
+  "url": "index-1.9.165.html",
+  "sha256": "01fc5a2515b815498d946def93200565e051d610a40db965752cb97b14835fd9",
+  "signature": "FZEjKLnJtVyu7Y5mxys/rVMn/d27CX8/jdaVYPTEuNc/4SdiZKe12zO9cyMF3ruSCzdzLXcA6UujL4zC/j2rAw==",
   "minAppVersion": "0",
-  "notes": "When your seller checks out on an account they gave you, its tracking number now shows on the order in your Dashboard once it ships, as it does for orders your seller sends you.",
+  "notes": "The Dashboard can now sort your orders by address: pick Address A–Z next to Sort to see each address's orders together, with how many went there and their total. Apartments of one building, and the different ways its address is written, usually count as one. Select on an address ticks all of its orders, and the search box finds orders by their address too.",
   "installerUrl": "",
-  "publishedAt": "2026-12-07T09:33:25.605Z"
+  "publishedAt": "2026-12-07T21:22:40.224Z"
 }
