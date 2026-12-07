@@ -3914,7 +3914,7 @@ async function alertSenderReview(request, env, ctx, url, id) {
   const btn = (a, text, cls) => `<form method="post">${hidden}<button class="${cls}" type="submit" name="action" value="${a}">${esc(text)}</button></form>`;
   return page(200, "Order alerts for buyers", done || label,
     `<p class="who">${esc(who)}</p>
-     <p class="small">Allowing it lets this FAFO tell buyers about orders placed on the accounts you assigned them: the store, their profile, the item, the total and the status. Never the account's email or password. One FAFO sends them at a time.</p>
+     <p class="small">Allowing it lets this FAFO tell buyers about orders placed on the accounts you assigned them: the store, their profile, the item, the total, the status and its tracking numbers. Never the account's email or password. One FAFO sends them at a time.</p>
      ${cur.status === "pending" ? `<p class="small"><strong>Only allow it if you turned it on</strong> in your own FAFO (Settings → Order alerts for buyers).</p>
      <div class="row">${btn("allow", "Allow", "ok")}${btn("refuse", "Refuse", "no")}</div>` : ""}`);
 }
@@ -3947,7 +3947,7 @@ async function alertsPost(request, env, ctx) {
   if (!list || !list.length || list.length > ALERTS_PER_POST) return json({ error: "events" }, 400);
   const clip = (v, n) => String(v == null ? "" : v).replace(/\s+/g, " ").trim().slice(0, n);
   const now = Date.now(), fresh = [];
-  let unknown = 0, already = 0;
+  let unknown = 0, already = 0, upd = 0;
   // Payments: each order on a given-out account goes on that buyer's invoice, and a canceled one comes off whoever's it is.
   // Written together after the loop; a billing error never stops the alerts.
   const bill = billingOn(env) ? billCtx(env, now) : null, billing = [];
@@ -3955,7 +3955,10 @@ async function alertsPost(request, env, ctx) {
     const account = clip(ev && ev.account, 120).toLowerCase(), store = clip(ev && ev.store, 64), stage = clip(ev && ev.stage, 12);
     const orderNo = clip(ev && ev.orderNo, 40).toUpperCase(), at = /^\d{4}-\d{2}-\d{2}$/.test(String(ev && ev.at || "")) ? ev.at : "";
     if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(account) || !store || !ALERT_STAGES.includes(stage) || !orderNo) { unknown++; continue; }
-    if (bill && stage === "canceled") try { billing.push(cancelStmt(env, bill, store, orderNo)); } catch (e) { console.error("billing", e); }
+    // Only its tracking changed (page 1.9.164): no step is written, sent to Discord or billed, so a step whose row was cleared
+    // after ALERT_KEEP_MS is never posted again.
+    const trackOnly = ev.trackOnly === true;
+    if (bill && stage === "canceled" && !trackOnly) try { billing.push(cancelStmt(env, bill, store, orderNo)); } catch (e) { console.error("billing", e); }
     const a = await env.DB.prepare("SELECT key_hash, profile, store_name, assigned_at, batch FROM accounts WHERE email_norm = ? AND store = ? AND key_hash IS NOT NULL AND sent_at IS NOT NULL")
       .bind(account, store).first();
     // Only orders from the day before it was given out on: an older one was placed for someone else.
@@ -3963,20 +3966,37 @@ async function alertsPost(request, env, ctx) {
     const oid = (await sha256Hex(`${a.key_hash}|${store}|${orderNo}`)).slice(0, 20);
     const row = { id: randomId(12), key_hash: a.key_hash, oid, store, store_name: clip(ev.storeName, 40) || a.store_name || store, profile: a.profile || "",
       order_no: orderNo, item: clip(ev.item, 120), qty: clip(ev.qty, 6) || "1", total: clip(ev.total, 20), stage, at, created_at: now + fresh.length };
-    const r = await env.DB.prepare(`INSERT OR IGNORE INTO alerts (id, key_hash, oid, store, store_name, profile, order_no, item, qty, total, stage, at, created_at)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).bind(row.id, row.key_hash, oid, store, row.store_name, row.profile, orderNo, row.item, row.qty, row.total, stage, at, row.created_at).run();
-    if (r.meta && r.meta.changes) fresh.push(row);
+    // The order's update row, after every step this request writes: a buyer who has the order reads it again.
+    const updateRow = (profile) => env.DB.prepare(`INSERT INTO alerts (id, key_hash, oid, store, store_name, profile, order_no, item, qty, total, stage, at, created_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'update', ?, ?) ON CONFLICT (key_hash, store, order_no, stage) DO UPDATE SET id = excluded.id, created_at = excluded.created_at, profile = excluded.profile`)
+      .bind(randomId(12), a.key_hash, oid, store, row.store_name, profile, orderNo, row.item, row.qty, row.total, at, now + list.length + upd++);
+    // Its tracking numbers (page 1.9.164; the owner, 2026-12-07: "Add feature to where all Buyer's can see tracking number if they
+    // got a checkout or if I send it to them"), as Send to buyer keeps them (alert_details, cleaned by shareTracking), which GET
+    // /alerts gives with every row of the order. Only the tracking: the ship-to name and address and the dates stay as Send to
+    // buyer wrote them, or empty. Written with the step in one batch, so the step never reaches the buyer without it; when they
+    // changed, the update row moves on too, so a buyer who has the step reads them.
+    const trk = Array.isArray(ev.tracking) ? JSON.stringify(shareTracking(ev.tracking)) : null;
+    const had = trk === null ? null : await env.DB.prepare("SELECT tracking FROM alert_details WHERE key_hash = ? AND store = ? AND order_no = ?").bind(a.key_hash, store, orderNo).first();
+    const trkChanged = trk !== null && (had ? had.tracking !== trk : trk !== "[]");
+    const stmts = [];
+    if (trk !== null && (had || trk !== "[]")) stmts.push(env.DB.prepare(`INSERT INTO alert_details (key_hash, store, order_no, ship_to, ship_addr, tracking, dates, updated_at)
+      VALUES (?, ?, ?, '', '', ?, '{}', ?) ON CONFLICT (key_hash, store, order_no) DO UPDATE SET tracking = excluded.tracking, updated_at = excluded.updated_at`)
+      .bind(a.key_hash, store, orderNo, trk, now));
+    const stepAt = trackOnly ? -1 : stmts.length;
+    if (!trackOnly) stmts.push(env.DB.prepare(`INSERT OR IGNORE INTO alerts (id, key_hash, oid, store, store_name, profile, order_no, item, qty, total, stage, at, created_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).bind(row.id, row.key_hash, oid, store, row.store_name, row.profile, orderNo, row.item, row.qty, row.total, stage, at, row.created_at));
+    if (trkChanged) stmts.push(updateRow(row.profile));
+    const out = stmts.length ? await env.DB.batch(stmts) : [];
+    if (stepAt >= 0 && out[stepAt].meta && out[stepAt].meta.changes) fresh.push(row);
     else {
       already++;   // that step was already sent
       // ...without the slot's profile, by Send to buyer (1.9.138): it gets it, and the order's update row moves on.
       if (row.profile) {
         const u = await env.DB.prepare("UPDATE alerts SET profile = ? WHERE key_hash = ? AND store = ? AND order_no = ? AND profile = ''").bind(row.profile, a.key_hash, store, orderNo).run();
-        if (u.meta && u.meta.changes) await env.DB.prepare(`INSERT INTO alerts (id, key_hash, oid, store, store_name, profile, order_no, item, qty, total, stage, at, created_at)
-          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'update', ?, ?) ON CONFLICT (key_hash, store, order_no, stage) DO UPDATE SET id = excluded.id, created_at = excluded.created_at, profile = excluded.profile`)
-          .bind(randomId(12), a.key_hash, oid, store, row.store_name, row.profile, orderNo, row.item, row.qty, row.total, at, now + list.length + fresh.length).run();
+        if (u.meta && u.meta.changes) await updateRow(row.profile).run();
       }
     }
-    if (bill && stage !== "canceled") {
+    if (bill && stage !== "canceled" && !trackOnly) {
       // The order's amount before tax (`sub`, page 1.9.154+) and its total price it (lineBasis); `sub` is billing's only, never kept here.
       try { const l = await alertLine(env, bill, a, store, orderNo, { account, at, storeName: clip(ev.storeName, 40), item: row.item, qty: row.qty, sub: clip(ev.sub, 20), total: row.total }); if (l) billing.push(...l); }
       catch (e) { console.error("billing", e); }
