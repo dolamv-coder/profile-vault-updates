@@ -68,10 +68,11 @@ async function alertEventsTest() {
   // From 1.9.164 each event carries the order's tracking numbers too (alert-tracking.test.mjs tests those).
   const TRK = /^const ALERT_TRK_DAYS = /m.test(HTML);
   const code = [line(/^const norm = .*$/m), line(/^const STORES = .*$/m), line(/^const storeKeyOf = .*$/m), line(/^const orderStoreLabel = .*$/m), line(/^const ALERT_STEPS = .*$/m),
-    ...(TRK ? [line(/^const ALERT_TRK_DAYS = .*$/m), line(/^const alertTracking = .*$/m)] : []),
+    ...(TRK ? [line(/^const ALERT_TRK_DAYS = .*$/m), line(/^const alertTracking = .*$/m)] : []), ...(/^const alertLastDay = /m.test(HTML) ? [line(/^const alertLastDay = .*$/m)] : []),
     fn("const moneyCents = (v) => {"), fn("function orderSubBeforeTax(o){"), fn("async function reportOrderAlerts(){")].join("\n");
   const api = new Function(`let S = null; const DESK = true, posts = [], OALERT = {busy:false, accounts:null, accountsAt:0};
     const orderAlertsOn = () => true, licRead = () => ({key:"PVLT-TEST-TEST-TEST-TEST"}), persist = () => {}, refreshAlertSender = () => {};
+    const syncOn = () => false, SYNC = {}, sellerCaughtUp = () => true, syncSoon = () => {};   // sync off: tracking goes (1.9.164)
     const alertApi = async (path, opts) => { posts.push([path, opts && opts.body ? JSON.parse(opts.body) : null]); return {ok:true, status:200, json:async () => ({ok:true})}; };
     ${code}
     return {setS:(x) => { S = x; }, posts, OALERT, reportOrderAlerts, orderSubBeforeTax};`)();

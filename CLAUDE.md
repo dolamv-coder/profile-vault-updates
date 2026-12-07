@@ -442,13 +442,18 @@ alone (every store's rows of one account) from reading the whole table. Only
   to them"; Send to buyer, below, already sent them) **order alerts carry the order's tracking numbers**: page 1.9.164's events
   add `tracking` ([{number, carrier}], cleaned by `shareTracking` as Send to buyer's: numbers only, known carriers else `other`,
   five at most), which POST /alerts keeps with the order's details in `alert_details` for the buyer holding that account, as
-  Send to buyer does, so GET /alerts gives them with every row of the order and the buyer's FAFO (1.9.138+) shows them. Only
-  the tracking: a row it makes has an empty ship-to, address and dates (`{}`), and one Send to buyer made keeps its own. It's
-  written in one D1 batch with the step, so no step reaches the buyer without it, and when it changed the order's update row
-  moves on too, so a buyer who has the step reads it. An event with `trackOnly` (only its numbers changed) writes no step, so
-  nothing is posted to the buyer's own Discord webhook, billed or canceled, and a step whose row was cleared after 60 days is
-  never written again. An event without `tracking` (a page before 1.9.164) changes no details. The buyer's Discord posts
-  carry no tracking, as before. The review page (`/alerts/review/:id`) says the alerts carry the tracking numbers.
+  Send to buyer does. Only the tracking: a row it makes has an empty ship-to, address and dates (`{}`), and one Send to buyer
+  made keeps its own. It's written in one D1 batch with the step, so no step reaches the buyer without it, and when it changed
+  the order's update row moves on too, so a buyer who has the step reads it. An event with `trackOnly` (only its numbers
+  changed) writes no step, so nothing is posted to the buyer's own Discord webhook, billed or canceled, and a step whose row was
+  cleared after 60 days is never written again. An event without `tracking` (a page before 1.9.164, or one whose copy is
+  behind, below) changes no details. POST /alerts purges `alert_details` 60 days after a row was last written, as Send to buyer
+  does (until then only Send to buyer wrote, and purged, it). GET /alerts gives such a row (empty ship-to and address, dates
+  `{}`: one Send to buyer never wrote, as it always has a placed date) only to a page that asks with `trk=1` (1.9.164+), as
+  `tracking` alone: a page before reads an empty ship-to as one the seller cleared, so a row POST /alerts made after Send to
+  buyer's was purged would clear what it showed (the review of 1.9.164); those pages see alert tracking once they update. A
+  row Send to buyer wrote goes to every page as before. The buyer's Discord posts carry no tracking, as before. The review page
+  (`/alerts/review/:id`) says the alerts carry the tracking numbers.
   Since 2026-11-06 (the owner's request, with a screenshot of two Target orders shipping to a buyer: "a function to share
   this a specific buyer that has FAFO… I want to send this to his Order page"; their choices: its updates too, the ship-to name
   and address with the tracking, remembering the address for future orders, never billed) the sender can also send any order
@@ -3400,21 +3405,38 @@ minutes later, to another buyer: sending an order to someone else moves it, so i
 was told to send it back).
 - **What goes** (`reportOrderAlerts`, desktop only, as before): every event carries the order's numbers (`alertTracking`: five
   at most, `{number, carrier}` only). `o.buyerTrk` (a new order field, synced) is what was sent, as JSON of [number, carrier]
-  pairs. When only the numbers changed (a second package, a number taken off), the order's current step goes again as
-  `trackOnly`, for orders placed in the last `ALERT_TRK_DAYS` (60, as the worker keeps alerts), so an order alerted before
-  1.9.164 that has tracking gets it once. A request that fails marks nothing.
-- **What the buyer sees:** the tracking line on the order (`sellerDetailsApply`, unchanged from 1.9.138, which never clears a
-  ship-to the buyer typed), as for orders sent with Send to buyer; Settings → Alerts' note says the order comes "with an alert,
-  and its tracking number once it ships", and the seller's Settings → Order alerts for buyers names the tracking numbers.
+  pairs. When only the numbers changed after they went (a second package, a number taken off), the order's current step goes
+  again as `trackOnly`, whatever the order's age (a preorder placed months before); numbers that went nowhere yet (`buyerTrk`
+  unset: an order alerted before 1.9.164) go once for an order with something in the last `ALERT_TRK_DAYS` (60, as the worker
+  keeps alerts: `alertLastDay`, the newest of its date, `statusAt` and its steps' dates). A request that fails marks nothing.
+- **Only from a caught-up copy** (the review of 1.9.164: two seller computers, one behind on sync, sent its older list and put
+  back a number taken off on the other, for good): as Send to buyer's `shareWait`, with sync on the numbers go only while
+  `sellerCaughtUp()` and no round runs. Behind, the steps go without `tracking` (the worker leaves the order's alone),
+  `buyerTrk` isn't noted and no trackOnly goes; `OALERT.trkWant` asks for a round (`syncSoon`), and `alertTrkSynced`, from
+  `syncExclusive` with the others, runs it again once one has caught up, which sends the numbers as trackOnly.
+- **What the buyer sees:** the page asks `GET /alerts?trk=1&since=` (the worker gives an alert's tracking only to pages that
+  ask), and `sellerDetailsApply` takes a row with no `shipTo` or `shipAddr` (an alert's tracking) as leaving them as they were:
+  what the seller sent before, or what the buyer typed. The tracking line shows on the order, as for orders sent with Send to
+  buyer; Settings → Alerts' note says the order comes "with an alert, and its tracking number once it ships" and that the
+  tracking numbers show in FAFO only (not the Discord posts), and the seller's Settings → Order alerts for buyers names them.
+- **Not changed, for the owner to decide:** a checkout on a buyer's own account (their own Target or Costco store login,
+  Pokémon Center's own email) gets its tracking only from that buyer's own email sync, in the desktop app: a web-only buyer,
+  or one whose account's mail reaches no inbox their desktop syncs, sees none. The seller could sync those inboxes in their own
+  FAFO (Submit sends their inbox access) and use Send to buyer with Also send future orders, or a later change could route
+  such orders by `billing_accounts`.
 - **Tests:** `alert-tracking.test.mjs` (in CI after the forwarding one's): `reportOrderAlerts` run outside the browser (each
-  step with its numbers, five at most; trackOnly once when they change and none when they don't; an order from before 1.9.164
-  once, back 60 days, none without numbers or older; a failed request marks nothing), and the real page in Chromium as the
-  buyer's (an alert's numbers on the order and the Dashboard, a second package by the update row, a typed ship-to kept, numbers
-  taken off, rows without tracking changing nothing). `billing.test.mjs`'s event has `tracking: []` where the page has
-  `ALERT_TRK_DAYS`. The worker's `e2e.mjs`: tracking on every row of an order, cleaned, none with none, the same numbers
+  step with its numbers, five at most; trackOnly once when they change and none when they don't; a real change on a preorder
+  placed 78 days ago, numbers that went nowhere yet for one shipped this week but not one idle 70 days; a copy behind sending
+  its steps without tracking, then the numbers once caught up; an order from before 1.9.164 once, back 60 days, none without
+  numbers or older; a failed request marks nothing), and the real page in Chromium as the buyer's (`trk=1`, an alert's numbers
+  on the order and the Dashboard, a second package by the update row, a typed ship-to kept, numbers taken off, Send to buyer's
+  ship-to kept under an alert's tracking-only row, rows without tracking changing nothing). `billing.test.mjs`'s event has
+  `tracking: []` where the page has `ALERT_TRK_DAYS`, and `send-to-buyer.test.mjs` reads the `trk=1` address. The worker's
+  `e2e.mjs`: tracking on every row of an order, cleaned, none with none, and none of it without `trk=1`, the same numbers
   moving nothing, trackOnly (the update row moved on, no step written, posted to Discord or written again once cleared, numbers
   taken off, an account given to no one or from before it was given out writing nothing), Send to buyer's ship-to, address and
-  dates kept, an event without tracking changing none, and (payments on) trackOnly never billing or voiding a line.
+  dates kept (for every page), an event without tracking changing none, the purge after 60 days, and (payments on) trackOnly
+  never billing or voiding a line.
 - Orders gain `buyerTrk`, which 1.9.112 syncs as it is.
 
 From 1.9.65, Settings → Web version & sync keeps a vault in step across the

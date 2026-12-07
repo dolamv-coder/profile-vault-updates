@@ -365,7 +365,9 @@ CREATE INDEX IF NOT EXISTS alerts_key ON alerts (key_hash, created_at);
 -- What the owner's FAFO sends with an order it sends a buyer itself (app 1.9.138, POST /alerts/share): the ship-to name
 -- and address and the tracking numbers, the latest for each order, which GET /alerts gives with each of its steps. When they
 -- change with no new step, the order's "update" row in alerts (one per order) moves on, so the buyer's FAFO reads them again.
--- Its own table, since db:init can't add columns. Kept 60 days after the order was last sent, as alerts.
+-- From page 1.9.164 POST /alerts keeps an alerted order's tracking here too (only the tracking: a row it makes has an empty
+-- ship-to and address and dates '{}'). Its own table, since db:init can't add columns. Kept 60 days after the order was last
+-- sent, as alerts: both routes purge it.
 CREATE TABLE IF NOT EXISTS alert_details (
   key_hash   TEXT NOT NULL,                     -- the buyer's license
   store      TEXT NOT NULL,

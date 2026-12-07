@@ -4,10 +4,13 @@
 // brought its steps only. Now:
 // - the seller's FAFO (reportOrderAlerts, the desktop app's: its own code runs here, outside the browser, as billing.test.mjs
 //   runs it) sends the order's numbers (alertTracking: five at most) with each step, and again as trackOnly when only they
-//   changed (o.buyerTrk is what was sent), for orders placed in the last ALERT_TRK_DAYS; an order alerted before 1.9.164 gets
-//   its numbers that way once; a request that fails marks nothing;
-// - the buyer's FAFO (applySellerAlerts, from 1.9.138) puts the numbers on the order, from rows with no ship-to, address or
-//   dates of their own (what POST /alerts writes), never clearing a ship-to the buyer typed, and shows them on the Dashboard.
+//   changed (o.buyerTrk is what was sent); numbers that went nowhere yet (an order alerted before 1.9.164) only for an order with
+//   something in the last ALERT_TRK_DAYS (alertLastDay); only from a copy caught up with the online one, as Send to buyer's
+//   (the review of 1.9.164: a seller's other computer, behind, undid a number taken off), else the steps go without them and a
+//   caught-up run sends them; a request that fails marks nothing;
+// - the buyer's FAFO asks with trk=1 (the worker gives an alert's tracking only to pages that ask) and puts the numbers on the
+//   order from rows with tracking only (applySellerAlerts, sellerDetailsApply: a missing ship-to leaves what the seller sent
+//   before, or the buyer typed), and shows them on the Dashboard.
 //   The real page runs in Chromium (Playwright), as the web version at app.fafoaco.com, on a vault made with Use this
 //   browser only. Sample data only.
 //   node .github/scripts/alert-tracking.test.mjs [path/to/index-X.Y.Z.html]
@@ -40,10 +43,11 @@ function sellerSide() {
   const fn = (head) => { const s = HTML.indexOf(head); assert.ok(s >= 0, head); let i = HTML.indexOf("{", s), d = 0; do { d += HTML[i] === "{" ? 1 : HTML[i] === "}" ? -1 : 0; i++; } while (d); return HTML.slice(s, i); };
   const line = (re) => { const m = HTML.match(re); assert.ok(m, String(re)); return m[0]; };
   const code = [line(/^const norm = .*$/m), line(/^const STORES = .*$/m), line(/^const storeKeyOf = .*$/m), line(/^const orderStoreLabel = .*$/m), line(/^const ALERT_STEPS = .*$/m),
-    line(/^const ALERT_TRK_DAYS = .*$/m), line(/^const alertTracking = .*$/m),
+    line(/^const ALERT_TRK_DAYS = .*$/m), line(/^const alertTracking = .*$/m), line(/^const alertLastDay = .*$/m),
     fn("const moneyCents = (v) => {"), fn("function orderSubBeforeTax(o){"), fn("async function reportOrderAlerts(){")].join("\n");
-  const api = new Function(`let S = null; const DESK = true, posts = [], OALERT = {busy:false, accounts:null, accountsAt:0}, W = {status:200};
+  const api = new Function(`let S = null; const DESK = true, posts = [], OALERT = {busy:false, accounts:null, accountsAt:0, trkWant:false}, W = {status:200, sync:false, caught:true, soon:0};
     const orderAlertsOn = () => true, licRead = () => ({key:"PVLT-TEST-TEST-TEST-TEST"}), persist = () => {}, refreshAlertSender = () => {};
+    const SYNC = {busy:false, state:"ok"}, syncOn = () => W.sync, sellerCaughtUp = () => W.caught, syncSoon = () => { W.soon++; };
     const alertApi = async (path, opts) => { posts.push([path, opts && opts.body ? JSON.parse(opts.body) : null]); return {ok:W.status === 200, status:W.status, json:async () => ({ok:true})}; };
     ${code}
     return {setS:(x) => { S = x; }, posts, OALERT, W, reportOrderAlerts};`)();
@@ -90,6 +94,33 @@ await test("only the tracking changed: its current step goes once as trackOnly; 
   assert.deepEqual(ev.map((e) => [e.stage, e.trackOnly, e.tracking.length]), [["delivered", undefined, 2]]);
   assert.deepEqual(await run(api), []);
 });
+await test("a real change goes whatever the order's age (a preorder placed 78 days ago); numbers that went nowhere yet go for an order with something in the last 60 days", async () => {
+  const api = sellerSide();
+  const pre = order({ orderNo: "5000000041", stage: "shipped", at: day(78), tracking: [UPS, USPS], buyerTold: { placed: 1, shipped: 1 }, buyerTrk: JSON.stringify([[UPS.number, "ups"]]) });
+  const late = order({ orderNo: "5000000042", stage: "shipped", at: day(78), statusAt: day(2), dates: { shipped: new Date(Date.now() - 2 * DAY).toISOString() }, tracking: [UPS], buyerTold: { placed: 1, shipped: 1 } });
+  const idle = order({ orderNo: "5000000043", stage: "delivered", at: day(80), statusAt: day(70), dates: { delivered: day(70) }, tracking: [UPS], buyerTold: { placed: 1, delivered: 1 } });
+  api.setS({ settings: { orderAlerts: { on: true, since: Date.now() - 200 * DAY } }, orders: [pre, late, idle] });
+  const ev = await run(api);
+  assert.deepEqual(ev.map((e) => [e.orderNo, e.trackOnly, e.tracking.length]), [["5000000041", true, 2], ["5000000042", true, 1]]);
+  assert.equal(idle.buyerTrk, undefined);
+});
+await test("a copy behind the online one sends its steps without tracking and notes none; caught up, the numbers go as trackOnly", async () => {
+  const api = sellerSide();
+  const a = order({ orderNo: "5000000051", stage: "shipped", tracking: [UPS] });
+  const b = order({ orderNo: "5000000052", stage: "shipped", tracking: [UPS, USPS], buyerTold: { placed: 1, shipped: 1 }, buyerTrk: JSON.stringify([[UPS.number, "ups"]]) });
+  api.setS({ settings: { orderAlerts: { on: true, since: Date.now() - 30 * DAY } }, orders: [a, b] });
+  api.W.sync = true; api.W.caught = false;
+  let ev = await run(api);
+  assert.deepEqual(ev.map((e) => [e.orderNo, e.stage, "tracking" in e, e.trackOnly]), [["5000000051", "placed", false, undefined], ["5000000051", "shipped", false, undefined]],
+    "its steps, without tracking (the worker leaves the order's alone); no trackOnly");
+  assert.deepEqual([a.buyerTold, a.buyerTrk, b.buyerTrk], [{ placed: 1, shipped: 1 }, undefined, JSON.stringify([[UPS.number, "ups"]])]);
+  assert.deepEqual([api.OALERT.trkWant, api.W.soon], [true, 1], "a sync round asked for, and the run wanted again once caught up");
+  api.W.caught = true;
+  ev = await run(api);
+  assert.deepEqual(ev.map((e) => [e.orderNo, e.stage, e.trackOnly, e.tracking.length]), [["5000000051", "shipped", true, 1], ["5000000052", "shipped", true, 2]]);
+  assert.deepEqual(await run(api), []);
+  assert.match(HTML, /sellerAlertsSynced\(\); sharedOrdersSynced\(\); forwardSynced\(\); alertTrkSynced\(\);/, "syncExclusive runs it again once a round has caught up");
+});
 await test("orders alerted before 1.9.164 (no buyerTrk) get their numbers once, back 60 days; one with none, or older, sends nothing", async () => {
   const api = sellerSide();
   const told = { placed: 1, delivered: 1 };
@@ -131,8 +162,8 @@ try {
   await page.waitForFunction(() => document.activeElement && document.activeElement.id === "pw1");
   await page.fill("#pw1", "correct horse battery"); await page.fill("#pw2", "correct horse battery"); await page.click("#lock-go");
   await page.waitForSelector('#side [data-id="orders"]', { state: "attached", timeout: 30000 });
-  // Rows as GET /alerts gives them for an order on an account given to this buyer: its steps, then, once the seller's FAFO sends
-  // its numbers, every row with tracking and empty ship-to, address and dates (POST /alerts writes only the tracking).
+  // Rows as GET /alerts?trk=1 gives them for an order on an account given to this buyer: its steps, then, once the seller's FAFO
+  // sends its numbers, every row with them and nothing else of the order's details (POST /alerts keeps only the tracking).
   const t0 = Date.now() - 3 * 3600000;
   const row = (o) => Object.assign({ id: "r" + Math.random().toString(36).slice(2), oid: "0a1b2c3d4e5f60718293", store: "target", storeName: "Target", profile: "Sam T3",
     orderNo: "902000000004321", item: "Sample Elite Trainer Box", qty: "1", total: "$53.49", at: day(1) }, o);
@@ -145,24 +176,35 @@ try {
     await page.click('[data-act="order-period"][data-id="all"]');   // there are orders now
     assert.deepEqual(await theOrder(), { stage: "placed", shipTo: "", shipAddr: "", tracking: undefined, fromSeller: true });
     assert.deepEqual(await trkLines(), []);
-    const det = { shipTo: "", shipAddr: "", tracking: T1, dates: {} };
+    const det = { tracking: T1 };
     await apply([row({ stage: "placed", createdAt: t0, ...det }), row({ stage: "shipped", createdAt: t0 + 1000, ...det }), row({ stage: "update", createdAt: t0 + 2000, ...det })]);
     const o = await theOrder();
     assert.deepEqual([o.stage, o.tracking, o.shipTo, o.shipAddr], ["shipped", T1, "", ""]);
     await page.waitForFunction(() => document.querySelector('#main .orow[data-oid="sa-0a1b2c3d4e5f60718293"] .trk-line'));
     assert.deepEqual(await trkLines(), ["UPS 1Z999AA10123456784"]);
   });
+  await test("the buyer's FAFO asks for an alert's tracking (trk=1)", async () => {
+    assert.match(HTML, /alertApi\("\/alerts\?trk=1&since=" \+/);
+  });
   await test("a second package comes with the update row; a ship-to the buyer typed stays; numbers the seller took off go", async () => {
     await page.evaluate(() => { const o = window.__t.S.orders.find((x) => x.id === "sa-0a1b2c3d4e5f60718293"); o.shipTo = "Sam Sample"; o.shipAddr = "1 Sample St, Austin, TX 78701"; });
     const T2 = [...T1, { number: "9400111899223197428490", carrier: "usps" }];
-    await apply([row({ stage: "update", createdAt: t0 + 3000, shipTo: "", shipAddr: "", tracking: T2, dates: {} })]);
+    await apply([row({ stage: "update", createdAt: t0 + 3000, tracking: T2 })]);
     let o = await theOrder();
     assert.deepEqual([o.tracking, o.shipTo, o.shipAddr], [T2, "Sam Sample", "1 Sample St, Austin, TX 78701"]);
     await page.waitForFunction(() => document.querySelectorAll('#main .orow[data-oid="sa-0a1b2c3d4e5f60718293"] .trk-line').length === 2);
     assert.deepEqual(await trkLines(), ["UPS 1Z999AA10123456784", "USPS 9400111899223197428490"]);
-    await apply([row({ stage: "update", createdAt: t0 + 4000, shipTo: "", shipAddr: "", tracking: [], dates: {} })]);
+    await apply([row({ stage: "update", createdAt: t0 + 4000, tracking: [] })]);
     o = await theOrder();
     assert.deepEqual([o.tracking, o.shipTo], [[], "Sam Sample"]);
+  });
+  await test("what Send to buyer sent stays when an alert's tracking-only row comes after it (its row purged after 60 days)", async () => {
+    const oid = "9a8b7c6d5e4f30211203", id = "sa-" + oid;
+    const r = (o) => row(Object.assign({ oid, orderNo: "902000000008765" }, o));
+    await apply([r({ stage: "shipped", createdAt: t0 + 6000, shipTo: "Pat Example", shipAddr: "2 Example Ave, Austin, TX 78702", tracking: T1, dates: { placed: day(1) } })]);
+    await apply([r({ stage: "delivered", createdAt: t0 + 7000, tracking: [{ number: "1Z999AA10123456799", carrier: "ups" }] })]);
+    const o = await page.evaluate((id) => { const x = window.__t.S.orders.find((y) => y.id === id); return { shipTo: x.shipTo, shipAddr: x.shipAddr, n: x.tracking.length, sent: x.sellerSent }; }, id);
+    assert.deepEqual([o.shipTo, o.shipAddr, o.n, o.sent.shipTo, o.sent.shipAddr], ["Pat Example", "2 Example Ave, Austin, TX 78702", 1, "Pat Example", "2 Example Ave, Austin, TX 78702"]);
   });
   await test("rows from a worker before 1.9.164 (no tracking) change nothing", async () => {
     await apply([row({ stage: "delivered", createdAt: t0 + 5000 })]);

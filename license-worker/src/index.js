@@ -4010,7 +4010,9 @@ async function alertsPost(request, env, ctx) {
   }
   ctx.waitUntil(alertsSeen(env, lic, now).catch((e) => console.error("billing", e)));
   if (fresh.length) ctx.waitUntil(alertWebhooks(env, fresh).catch((e) => console.error("alert webhooks", e)));
-  ctx.waitUntil(env.DB.prepare("DELETE FROM alerts WHERE created_at < ?").bind(now - ALERT_KEEP_MS).run().catch(() => {}));
+  // alert_details too, which this writes from 1.9.164 (until then only Send to buyer did, and purged it).
+  ctx.waitUntil(env.DB.batch([env.DB.prepare("DELETE FROM alerts WHERE created_at < ?").bind(now - ALERT_KEEP_MS),
+    env.DB.prepare("DELETE FROM alert_details WHERE updated_at < ?").bind(now - ALERT_KEEP_MS)]).catch(() => {}));
   return json({ ok: true, sent: fresh.length, already, unknown });
 }
 
@@ -4018,6 +4020,11 @@ async function alertsGet(request, env, url) {
   const lic = await slotLicense(request, env);
   if (!lic) return json({ error: "license not recognized" }, 401);
   const since = Math.max(0, Math.floor(Number(url.searchParams.get("since"))) || 0);
+  // trk=1 (page 1.9.164+): the tracking POST /alerts keeps for an order, which has no ship-to, address or dates of its own
+  // (a row Send to buyer never wrote: it always has a placed date), goes with its rows, without those fields. A page before
+  // 1.9.164 gets none of it: it reads an empty ship-to as one the seller cleared, so a row POST /alerts made after Send to
+  // buyer's was purged would clear what that page showed (the review of 1.9.164).
+  const trk = url.searchParams.get("trk") === "1";
   // With the details the owner sent with an order they sent this buyer themselves (POST /alerts/share), if any.
   // And the account it was placed on (1.9.139), when the owner sent it.
   const { results } = await env.DB.prepare(`SELECT a.*, d.ship_to, d.ship_addr, d.tracking, d.dates, c.account AS placed_with FROM alerts a
@@ -4026,7 +4033,8 @@ async function alertsGet(request, env, url) {
     WHERE a.key_hash = ? AND a.created_at > ? ORDER BY a.created_at LIMIT 200`).bind(lic.hash, since).all();
   return json({ alerts: results.map((a) => Object.assign({ id: a.id, oid: a.oid, store: a.store, storeName: a.store_name, profile: a.profile, orderNo: a.order_no,
     item: a.item, qty: a.qty, total: a.total, stage: a.stage, at: a.at, createdAt: a.created_at },
-    a.tracking == null ? {} : { shipTo: a.ship_to, shipAddr: a.ship_addr, tracking: shareTracking(a.tracking), dates: shareDates(a.dates) },
+    a.tracking == null ? {} : a.ship_to === "" && a.ship_addr === "" && a.dates === "{}" ? (trk ? { tracking: shareTracking(a.tracking) } : {})
+      : { shipTo: a.ship_to, shipAddr: a.ship_addr, tracking: shareTracking(a.tracking), dates: shareDates(a.dates) },
     a.placed_with ? { account: a.placed_with } : {})), now: Date.now() }, 200, { "cache-control": "no-store" });
 }
 
@@ -5821,7 +5829,8 @@ async function billingCheckouts(request, env, ctx) {
     env.DB.prepare("SELECT store, acct_hash, sent_at, pulled_at FROM billing_accounts WHERE key_hash = ?").bind(lic.hash),
   ]);
   // An order the owner sent them (Send to buyer) is never billed, also when their FAFO took its forwarded email for an order of
-  // its own (a page before 1.9.139, which didn't know a forward's note).
+  // its own (a page before 1.9.139, which didn't know a forward's note). From 1.9.164 alert_details also has orders alerted on an
+  // account given to them, with their tracking: never a checkout of their own (those are fromSeller, and billed by the alert).
   const nos = JSON.stringify([...new Set(orders.filter((o) => o.stage === "placed").map((o) => o.orderNo))]);
   const shared = new Set(nos !== "[]" ? (await env.DB.prepare(`SELECT store, order_no FROM alert_details WHERE key_hash = ?1 AND order_no IN (SELECT value FROM json_each(?2))
     UNION SELECT store, order_no FROM alert_accounts WHERE key_hash = ?1 AND order_no IN (SELECT value FROM json_each(?2))`).bind(lic.hash, nos).all()).results.map((r) => r.store + "|" + r.order_no) : []);

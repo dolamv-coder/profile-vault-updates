@@ -12556,11 +12556,14 @@ const ALERT_STEPS = ["placed", "shipped", "arriving", "delivered", "canceled"];
 // Tracking numbers on order alerts (1.9.164; the owner, 2026-12-07: "Add feature to where all Buyer's can see tracking number if
 // they got a checkout or if I send it to them"): each event carries the order's numbers (five at most, as Send to buyer's), which
 // the worker keeps with the order's details and the buyer's FAFO shows (sellerDetailsApply, from 1.9.138). One whose numbers
-// changed after its steps went is sent again as trackOnly, for orders placed in the last ALERT_TRK_DAYS (the worker keeps alerts 60).
+// changed after they went is sent again as trackOnly; one whose numbers went nowhere yet (o.buyerTrk unset: alerted before 1.9.164,
+// or while this copy was behind) only while something happened to it in the last ALERT_TRK_DAYS (the worker keeps alerts 60).
 const ALERT_TRK_DAYS = 60;
 const alertTracking = (o) => (o.tracking || []).filter(t => t && t.number).slice(0, 5).map(t => ({number:String(t.number), carrier:String(t.carrier || "other")}));
+// The newest day anything happened to an order: placed, a step's email, its status.
+const alertLastDay = (o) => [o.at, o.statusAt].concat(Object.values(o.dates || {})).map(v => String(v || "").slice(0, 10)).filter(v => /^\d{4}-\d{2}-\d{2}$/.test(v)).sort().pop() || "";
 const ALERT_STEP_TEXT = {placed:"order placed", shipped:"order shipped", arriving:"order out for delivery", delivered:"order delivered", canceled:"order canceled"};
-const OALERT = {status:"", checkedAt:0, accounts:null, accountsAt:0, busy:false};   // the seller's side, not saved
+const OALERT = {status:"", checkedAt:0, accounts:null, accountsAt:0, busy:false, trkWant:false};   // the seller's side, not saved
 let SELLER_HOOK = null, sellerHookAt = 0, sellerBusy = false, sellerTimer = null, sellerSoonTimer = null, sellerAskedAt = 0, sellerWant = false;  // the buyer's side
 const orderAlertsOn = () => !!(S && S.settings.orderAlerts && S.settings.orderAlerts.on);
 // The desktop's license, or in a browser the vault's (the seller's side only runs in the desktop app).
@@ -12604,6 +12607,15 @@ async function reportOrderAlerts(){
     }
     const from = new Date((S.settings.orderAlerts.since || Date.now()) - 3 * 86400000).toISOString().slice(0, 10);
     const trkFrom = new Date(Date.now() - ALERT_TRK_DAYS * 86400000).toISOString().slice(0, 10);
+    // Tracking goes only from a copy that has caught up with the online one, as Send to buyer's does (shareWait; the review of
+    // 1.9.164: a seller's other computer, behind on sync, sent its older list and undid a number taken off here). Behind, the
+    // steps go without it and buyerTrk isn't noted, so a caught-up run sends the numbers as trackOnly: a round is asked for, and
+    // alertTrkSynced runs this again from syncExclusive once it has caught up.
+    const fresh = !syncOn() || (!SYNC.busy && sellerCaughtUp());
+    if (!fresh){
+      OALERT.trkWant = true;
+      if (!SYNC.busy && !["offline", "error", "password", "license", "locked"].includes(SYNC.state)) syncSoon(0);
+    }
     const events = [], marks = [];
     for (const o of S.orders || []){
       if (!o.orderNo || o.fromSeller || (o.at || "") < from) continue;
@@ -12616,18 +12628,26 @@ async function reportOrderAlerts(){
       // The order itself, then where it is now (a step it skipped, like out for delivery, isn't sent).
       const due = ["placed", step].filter((s, i, a) => a.indexOf(s) === i && !(o.buyerTold && o.buyerTold[s]));
       // sub: the amount before tax, which the buyer's checkout is priced by (1.9.154; the worker bills by it, never keeps it).
-      due.forEach(s => { events.push(Object.assign({}, base, {stage:s, tracking:trk})); marks.push([o, s, sig]); });
-      // Only its tracking changed: its step as trackOnly, which the worker writes no step, Discord post or invoice line for. An order
-      // sent before 1.9.164 (no buyerTrk) that has tracking gets it this way once, back ALERT_TRK_DAYS.
-      if (!due.length && (o.buyerTrk || "[]") !== sig && (o.at || "") >= trkFrom){ events.push(Object.assign({}, base, {stage:step, tracking:trk, trackOnly:true})); marks.push([o, null, sig]); }
+      due.forEach(s => { events.push(Object.assign({}, base, {stage:s}, fresh ? {tracking:trk} : {})); marks.push([o, s, fresh ? sig : null]); });
+      // Only its tracking changed: its step as trackOnly, which the worker writes no step, Discord post or invoice line for: any
+      // change after numbers went, and numbers that went nowhere yet for an order with something in the last ALERT_TRK_DAYS.
+      if (fresh && !due.length && (o.buyerTrk || "[]") !== sig && (o.buyerTrk !== undefined || alertLastDay(o) >= trkFrom)){
+        events.push(Object.assign({}, base, {stage:step, tracking:trk, trackOnly:true})); marks.push([o, null, sig]);
+      }
     }
     for (let i = 0; i < events.length; i += 100){
       const r = await alertApi("/alerts", {method:"POST", body:JSON.stringify({events:events.slice(i, i + 100)})});
       if (!r.ok){ if (r.status === 403){ OALERT.accounts = null; refreshAlertSender(); } break; }
-      marks.slice(i, i + 100).forEach(([o, s, sig]) => { if (s) o.buyerTold = Object.assign({}, o.buyerTold, {[s]:1}); o.buyerTrk = sig; });
+      marks.slice(i, i + 100).forEach(([o, s, sig]) => { if (s) o.buyerTold = Object.assign({}, o.buyerTold, {[s]:1}); if (sig !== null) o.buyerTrk = sig; });
       persist();
     }
   } catch(e){} finally { OALERT.busy = false; }
+}
+// A run that sent steps without their tracking (its copy was behind) runs again once a sync round has caught up (from syncExclusive).
+function alertTrkSynced(){
+  if (!OALERT.trkWant || !S || OALERT.busy || SYNC.busy || !syncOn() || !sellerCaughtUp()) return;
+  OALERT.trkWant = false;
+  reportOrderAlerts();
 }
 function orderAlertsSectionHTML(){
   const on = orderAlertsOn(), st = OALERT.status;
@@ -12896,6 +12916,8 @@ function sellerDetailsApply(o, a){
   const was = o.sellerSent || {}, put = {};
   let changed = false;
   for (const [f, n] of [["shipTo", 80], ["shipAddr", 160]]){
+    // An order alert's tracking (1.9.164) comes without the ship-to: what the seller sent before, if anything, stays.
+    if (a[f] === undefined){ if (was[f] !== undefined) put[f] = was[f]; continue; }
     const v = String(a[f] || "").slice(0, n), before = String(was[f] || "");
     put[f] = v;
     // What the seller changed, while the order still has the seller's; and an empty one filled in when this order has no
@@ -13714,7 +13736,8 @@ async function pollSellerAlerts(){
     let since = Math.min(was, det);
     const from = since;
     for (let page = 0; page < 5; page++){
-      const r = await alertApi("/alerts?since=" + Math.max(0, since - (page ? 0 : 120000)), {signal:typeof AbortSignal.timeout === "function" ? AbortSignal.timeout(20000) : undefined});
+      // trk=1: this page takes the tracking order alerts carry (1.9.164), with no ship-to of their own (sellerDetailsApply).
+      const r = await alertApi("/alerts?trk=1&since=" + Math.max(0, since - (page ? 0 : 120000)), {signal:typeof AbortSignal.timeout === "function" ? AbortSignal.timeout(20000) : undefined});
       if (!r.ok) break;
       const list = (await r.json()).alerts || [];
       all.push(...list);
@@ -13820,7 +13843,7 @@ function sellerHookHTML(){
   const h = SELLER_HOOK;
   const state = !h ? "" : !h.set ? "" : h.lastError ? `<span class="expired">Not posting: ${esc(h.lastError)}.</span> Paste the link again, or remove it.` : "Posting your seller's order alerts to your Discord.";
   return `<h3 class="set-sub" style="margin-top:22px">Orders your seller places</h3>
-    <p class="set-note">When your seller places an order for one of your slots on an account they gave you, FAFO adds it to your Dashboard as <strong>From your seller</strong>, with an alert, and its tracking number once it ships. To get them in Discord too, paste a channel's webhook link (Edit Channel → Integrations → Webhooks → Copy Webhook URL).</p>
+    <p class="set-note">When your seller places an order for one of your slots on an account they gave you, FAFO adds it to your Dashboard as <strong>From your seller</strong>, with an alert, and its tracking number once it ships. To get the alerts in Discord too (the tracking numbers show in FAFO only), paste a channel's webhook link (Edit Channel → Integrations → Webhooks → Copy Webhook URL).</p>
     <div class="form-grid" style="max-width:560px">${fieldHTML({name:"sel_hook", label:"Discord webhook link", placeholder:h && h.set ? "Saved. Paste a new link to change it" : "https://discord.com/api/webhooks/…", cls:"c6", showOpt:false, attrs:'inputmode="url" autocapitalize="off" spellcheck="false"'})}</div>
     ${state ? `<p class="item-sub" id="sel-hook-state" style="margin:6px 0 0">${state}</p>` : ""}
     <div class="set-actions"><button class="btn btn-sm" type="button" data-act="sel-hook-save">Save</button>${h && h.set ? `<button class="btn btn-sm btn-danger" type="button" data-act="sel-hook-remove">Remove</button>` : ""}</div>`;
@@ -16150,7 +16173,7 @@ async function syncExclusive(fn){
   while (SYNC.busy) await syncSleep(100);
   SYNC.busy = true; clearTimeout(SYNC.timer);
   try { return await fn(); }
-  finally { SYNC.busy = false; if (SYNC.again && syncOn()) syncSoon(400); Promise.resolve().then(() => { sellerAlertsSynced(); sharedOrdersSynced(); forwardSynced(); }); }
+  finally { SYNC.busy = false; if (SYNC.again && syncOn()) syncSoon(400); Promise.resolve().then(() => { sellerAlertsSynced(); sharedOrdersSynced(); forwardSynced(); alertTrkSynced(); }); }
 }
 // A sync round: fetch the online copy if it changed, merge it in, and send what this device has that it
 // doesn't. If another device saves in between, its save is merged too and this one tries again.

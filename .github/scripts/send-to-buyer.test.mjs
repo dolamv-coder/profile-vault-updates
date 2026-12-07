@@ -724,23 +724,24 @@ await test("a later alert with the slot's profile fills it in; an update for an 
   }
 });
 await test("it reads the seller's updates from where it last read them, which a page before 1.9.138 moves sellerSince past", async () => {
+  const Q = /alertApi\("\/alerts\?trk=1&since=" \+/.test(html) ? "/alerts?trk=1&since=" : "/alerts?since=";   // trk=1: 1.9.164's alert tracking
   const B = api.SELLER_DET_FROM, s = buyer(); s.settings.sellerSince = B + 5 * DAY; api.setS(s); api.calls.length = 0;
   api.applySellerAlerts([alert({ createdAt: B + DAY })]);   // what a page before 1.9.138 added (and synced) from these rows
   const upd = alert({ stage: "update", createdAt: B + 2 * DAY, shipTo: "New Name" });
-  api.setServer(async (path) => ok({ alerts: path === "/alerts?since=" + (B - 120000) ? [alert({ createdAt: B + DAY }), upd] : [] }));
+  api.setServer(async (path) => ok({ alerts: path === Q + (B - 120000) ? [alert({ createdAt: B + DAY }), upd] : [] }));
   await api.pollSellerAlerts();
-  assert.equal(api.calls[0][0], "/alerts?since=" + (B - 120000), "from the day it began, the first time");
+  assert.equal(api.calls[0][0], Q + (B - 120000), "from the day it began, the first time");
   assert.equal(s.orders[0].shipTo, "New Name");
   assert.deepEqual([s.settings.sellerSince, s.settings.sellerDetSince], [B + 5 * DAY, B + 2 * DAY]);
   api.calls.length = 0; api.setServer(async () => ok({ alerts: [] }));
   await api.pollSellerAlerts();
-  assert.equal(api.calls[0][0], "/alerts?since=" + (B + 2 * DAY - 120000), "then from there");
+  assert.equal(api.calls[0][0], Q + (B + 2 * DAY - 120000), "then from there");
   s.settings.sellerDetSince = B + 9 * DAY; api.calls.length = 0;
   await api.pollSellerAlerts();
-  assert.equal(api.calls[0][0], "/alerts?since=" + (B + 5 * DAY - 120000), "and from sellerSince when that's older");
+  assert.equal(api.calls[0][0], Q + (B + 5 * DAY - 120000), "and from sellerSince when that's older");
   const n = buyer(); n.settings.sellerSince = B - 3 * DAY; api.setS(n); api.calls.length = 0;
   await api.pollSellerAlerts();
-  assert.equal(api.calls[0][0], "/alerts?since=" + (B - 3 * DAY - 120000), "a buyer whose newest is older than that day: from it");
+  assert.equal(api.calls[0][0], Q + (B - 3 * DAY - 120000), "a buyer whose newest is older than that day: from it");
   assert.equal(n.settings.sellerDetSince, B - 3 * DAY);
 });
 
