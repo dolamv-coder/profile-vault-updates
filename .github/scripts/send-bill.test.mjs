@@ -117,7 +117,8 @@ try {
   page.on("pageerror", (e) => errors.push(String(e)));
   await page.goto("https://app.fafoaco.com/");
   await page.click("#lock-local");
-  await page.waitForSelector("#pw1");
+  // Its first focus lands on Master password a moment later: typing before it can lose what was typed (CI once timed out here).
+  await page.waitForFunction(() => document.activeElement && document.activeElement.id === "pw1");
   await page.fill("#pw1", "sample-pass-161"); await page.fill("#pw2", "sample-pass-161"); await page.click("#lock-go");
   await page.waitForSelector('#side [data-id="orders"]', { timeout: 30000 });
   await ev((lic) => window.__t.keepTypedLic(lic), LIC);
