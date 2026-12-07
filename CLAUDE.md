@@ -3452,6 +3452,39 @@ was told to send it back).
   never billing or voiding a line.
 - Orders gain `buyerTrk`, and settings `sellerTrkSince`, which 1.9.112 syncs as they are.
 
+From 1.9.165 the Dashboard can **sort by address** (the owner, 2026-12-07: "Add feature in Dashboard to be able to sort orders by
+addresses"; from a mockup, their choices: "just newest first and address A-Z", "Apartments should count as one", "Allow search bar
+feature to be able to sort out addresses").
+- **Sort** (`.o-sort`, in the toolbar before Delete N canceled; only while orders are shown): chips Newest first (as before, the
+  default; on Delivered, 1.9.163's order) and Address A–Z (`data-act="order-sort"`). The choice is this device's own, as the
+  Showing period is: `S.settings.orderSort` ("newest" or "addr", `orderSortOf`), in `LOCAL_SETTINGS`, so never synced.
+- **An address is its building** (`orderAddrOf`, memoised by the saved `shipAddr` in `ORDER_ADDR_MEMO`, which locking clears):
+  Send to buyer's `shareAddrKey`, so Jig's spellings of one building (Dr and Drive, a unit on a line of its own) and its
+  apartments and suites are one, else the address as written (as the Excel export's `oxKey` falls back; there a unit on line 1
+  of a street with no type, 100 Broadway Apt 3, keeps its own group, as `shareAddrKey` keeps it); none for an order with none.
+- **Address A–Z** (`renderOrders`): after the filters and the usual order, each address's orders together in that order, the
+  addresses A to Z by the street's name, then the house number, then the city, state and ZIP (`orderAddrSortKey`, `natural`:
+  88 Lakeview Ave before 1234 Oak Ridge Dr), the orders with no address last. `ORDERS_SHOWN` is that order, so Shift+click,
+  Select all, Ctrl+A and dragging go by what's shown.
+- **Each address's header** (`orderAddrHeadHTML`, `.o-ahead`): the building as the Excel export writes it (`oxCanon`), without a
+  unit at the end of line 1 where a street type is left before it (`orderAddrLabel`), the way most of its orders in the period,
+  inbox and store write it (so it reads the same whatever the status or search; a store picked can change it); "N orders", their
+  total without the canceled ("(1 canceled not counted)", or "1 canceled" with no total), "To" the names (three at most, then
+  "and N others"), "written N ways" when its orders write it more than one way (apartments count), and **Select N**
+  (`order-sel-addr`, by `ORDER_GROUPS`), which ticks or unticks its orders; `syncOrderSel` keeps it in step. The label is a
+  heading (level 2) for screen readers. Its words are `--ink-2` (`--ink-3` is under 4.5:1 on `--sheet-2`; lowest 5.8:1).
+- **The search box finds addresses** (its placeholder "Search orders or addresses"): an order whose address as written, or its
+  header's words, has what's typed, without case, accents or punctuation (`addrSearchText`: "1234 oak ridge dr austin" finds
+  "1234 Oak Ridge Dr, Austin"), beside what it found before (store, item, order number, name, buyer, card). Typed punctuation
+  alone finds no address.
+- **Tests:** `address-sort.test.mjs` (in CI after the tracking one's) runs the page in Chromium on made-up orders: the Sort row,
+  the groups and every header's words, Jig's spellings and two apartments as one building, the same street in another ZIP, no
+  address last, Shift+click, Select all, Select N and dragging across headers, a status and a store picked, the search (as
+  written, as a header says it, any case, accents, punctuation), an address changed, three names at most, the choice kept across
+  a lock and a reload and never in what sync sends, the addresses forgotten at lock, the words' contrast in all five themes, and
+  phones 375 and 320 px wide. It fails if the newest page has no `orderSortOf`.
+- Settings gain `orderSort`, this device's only.
+
 From 1.9.65, Settings → Web version & sync keeps a vault in step across the
 desktop app, the web version and other computers. The license worker stores
 one copy per license (`/vault`, D1 `vaults` and `vault_chunks`), sealed in the
