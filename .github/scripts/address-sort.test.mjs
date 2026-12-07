@@ -29,7 +29,7 @@ if (!/const orderSortOf = /.test(HTML)) {
 }
 const END = "\ntry { if (window.pvDesktop && window.pvDesktop.appReady) window.pvDesktop.appReady(); } catch(e){}\n})();";
 assert.equal(HTML.split(END).length, 2, "the page ends as the tests expect");
-const PAGE = HTML.replace(END, "\nwindow.__t = {get S(){ return S; }, get UI(){ return UI; }, persist, render, syncPayloadState, orderAddrOf, orderAddrLabel, get ORDER_ADDR_MEMO(){ return ORDER_ADDR_MEMO; }};" + END);
+const PAGE = HTML.replace(END, "\nwindow.__t = {get S(){ return S; }, get UI(){ return UI; }, persist, render, syncPayloadState, orderAddrOf, orderAddrLabel, shareAddrKey, get ORDER_ADDR_MEMO(){ return ORDER_ADDR_MEMO; }};" + END);
 let chromium;
 try { ({ chromium } = createRequire(import.meta.url)("playwright")); }
 catch (e) { console.error("This test needs Playwright: npm install --no-save playwright, then npx playwright install chromium"); process.exit(1); }
@@ -323,8 +323,9 @@ try {
   });
   await ctx.close();
 
-  // The shapes addresses come in (the review of 1.9.165): the header is the building the key reads, never a unit, a company line
-  // or a unit taken for the city; one the key can't read goes by its header; a half number is the house number's.
+  // The shapes addresses come in (the reviews of 1.9.165): the header is the building the key reads, never a unit, a company line
+  // or a unit taken for the city; a state written out is its code, a line that's only a unit isn't part of the building, and a half
+  // number is the house number's.
   await test("every shape of address: the building as its header, apartments and spellings one, in A–Z order", async () => {
     const { ctx, page } = await vault({ width: 1280, height: 900 });
     const A = (id, item, shipAddr, shipTo = "Pat Sample") => ({ id, item, store: "target", at: "2026-12-0" + (1 + (id.length % 7)), stage: "placed", shipTo, shipAddr, total: "$5.00" });
@@ -337,11 +338,11 @@ try {
       A("u1", "Country line apt", "88 Lakeview Ave Apt 4\nTampa, FL 33602\nUnited States"), A("u2", "Lakeview plain", "88 Lakeview Ave\nTampa, FL 33602"),
       A("h1", "Half", "123 1/2 Main St\nAustin, TX 78745"), A("h2", "Whole", "123 Main St\nAustin, TX 78745"), A("h3", "Next", "125 Main St\nAustin, TX 78745"),
       A("b1", "Broadway apt 3", "100 Broadway Apt 3\nNew York, NY 10006"), A("b2", "Broadway apt 5", "100 Broadway Apt 5\nNew York, NY 10006"),
-      // The second review: what the key can't read keeps what tells two buildings apart (a street after a floor line, an
-      // urbanization with the state written out), its apartments still one; a city on the state's line; condominium lines.
+      // The second review: a street after a floor line, an urbanization with the state written out, its apartments one; a city on
+      // the state's line; condominium lines.
       A("f1", "Floor 100 Broadway", "2 Floor\n100 Broadway\nNew York, NY 10006"), A("f2", "Floor 250 Broadway", "2 Floor\n250 Broadway\nNew York, NY 10006"),
       A("p3", "PR spelled Gladiolas", "150 Calle A, Urb Las Gladiolas, San Juan, Puerto Rico 00926"), A("p4", "PR spelled Santa Rita", "150 Calle A, Urb Santa Rita, San Juan, Puerto Rico 00926"),
-      A("a2", "Unreadable apt 2", "150 Calle A\nApt 2\nSan Juan, Puerto Rico 00926"), A("a3", "Unreadable apt 3", "150 Calle A\nApt 3\nSan Juan, Puerto Rico 00926"),
+      A("a2", "Spelled-out apt 2", "150 Calle A\nApt 2\nSan Juan, Puerto Rico 00926"), A("a3", "Spelled-out apt 3", "150 Calle A\nApt 3\nSan Juan, Puerto Rico 00926"),
       A("m1", "Boston apt 4", "One Main St\nApt 4\nBOSTON MA 02110"), A("m2", "Boston apt 5", "One Main St\nApt 5\nBOSTON MA 02110-1234"),
       A("d1", "Condo 1105", "Cond Ashford Apt 1105\n1555 Ave Ashford\nSan Juan, PR 00911"), A("d2", "Condo 902", "1555 Ave Ashford\nCond Ashford Apt 902\nSan Juan, PR 00911"),
       A("d3", "Condo street apt", "1555 Ave Ashford Apt 3\nCond Ashford\nSan Juan, PR 00911"), A("n1", "Urb no city", "150 Calle B\nUrb Villa Sol, PR 00926"),
@@ -354,26 +355,25 @@ try {
       // A condominium line with its apartment, first or second, or the apartment on the street line: one condominium.
       ["1555 Ave Ashford, Cond Ashford, San Juan, PR 00911", "Select 3", ["Condo 1105", "Condo 902", "Condo street apt"]],
       ["77 Birch Ln, Boise, ID 83702", "Select 4", ["Birch apt 1", "Birch apt 12", "Birch plain", "Company line"]],
+      // Two streets after the same floor line: two buildings, and the floor isn't part of either.
+      ["100 Broadway, New York, NY 10006", "Select 1", ["Floor 100 Broadway"]],
+      ["250 Broadway, New York, NY 10006", "Select 1", ["Floor 250 Broadway"]],
       // A street with no type keeps a unit on line 1, as Send to buyer's key does (it can't tell 12000 N RM 620 from a room).
       ["100 Broadway Apt 3, New York, NY 10006", "Select 1", ["Broadway apt 3"]],
       ["100 Broadway Apt 5, New York, NY 10006", "Select 1", ["Broadway apt 5"]],
-      // The state written out: the key can't read it, so its apartments go by the header, and its urbanizations stay apart.
-      ["150 Calle A, San Juan, PUERTO RICO 00926", "Select 2", ["Unreadable apt 2", "Unreadable apt 3"]],
-      ["150 Calle A, Urb Las Gladiolas, San Juan, PR 00926", "Select 1", ["PR Gladiolas"]],
-      ["150 Calle A, Urb Las Gladiolas, San Juan, PUERTO RICO 00926", "Select 1", ["PR spelled Gladiolas"]],
-      ["150 Calle A, Urb Santa Rita, San Juan, PR 00926", "Select 1", ["PR Santa Rita"]],
-      ["150 Calle A, Urb Santa Rita, San Juan, PUERTO RICO 00926", "Select 1", ["PR spelled Santa Rita"]],
+      // Puerto Rico written out is PR: with no urbanization, its street and city alone are read, its apartments one; its
+      // urbanizations stay apart, each with the same building written PR.
+      ["150 Calle A, San Juan, PR 00926", "Select 2", ["Spelled-out apt 2", "Spelled-out apt 3"]],
+      ["150 Calle A, Urb Las Gladiolas, San Juan, PR 00926", "Select 2", ["PR Gladiolas", "PR spelled Gladiolas"]],
+      ["150 Calle A, Urb Santa Rita, San Juan, PR 00926", "Select 2", ["PR Santa Rita", "PR spelled Santa Rita"]],
       ["150 Calle B, Urb Villa Sol, PR 00926", "Select 1", ["Urb no city"]],
-      // Two streets after the same floor line: two buildings.
-      ["2 Floor, 100 Broadway, New York, NY 10006", "Select 1", ["Floor 100 Broadway"]],
-      ["2 Floor, 250 Broadway, New York, NY 10006", "Select 1", ["Floor 250 Broadway"]],
       ["88 Lakeview Ave, Tampa, FL 33602", "Select 2", ["Country line apt", "Lakeview plain"]],
+      // A house number written as a word: read as its number, written as the address writes it, and sorted under Main as 1.
+      ["One Main St, Boston, MA 02110", "Select 2", ["Boston apt 4", "Boston apt 5"]],
       ["123 Main St, Austin, TX 78745", "Select 1", ["Whole"]],
       ["123 1/2 Main St, Austin, TX 78745", "Select 1", ["Half"]],
       ["125 Main St, Austin, TX 78745", "Select 1", ["Next"]],
       ["1234 Oak Ridge Dr, Austin, TX 78745", "Select 3", ["Jig bare 219", "Jig bare 220", "Suite 412"]],
-      // A house number written as a word: the key can't read it; the city on the state's line is the city, the apartments one.
-      ["One Main St, Boston, MA 02110", "Select 2", ["Boston apt 4", "Boston apt 5"]],
       ["501 Pine St, Seattle, WA 98101", "Select 2", ["No comma apt 3", "No comma apt 5"]],
       ["350 S 400 E, Salt Lake City, UT 84111", "Select 2", ["Grid apt 4", "Grid apt 9"]],
     ]);
@@ -381,7 +381,7 @@ try {
     // finds the longer ones it starts (apt 1: Apt 12, Apt 1105) until more is typed after it.
     const find = async (text) => { await search(page, text); return (await titles(page)).slice().sort(); };
     assert.deepEqual(await find("apt 4"), ["Boston apt 4", "Country line apt", "Grid apt 4"]);
-    assert.deepEqual(await find("apt 3"), ["Broadway apt 3", "Condo street apt", "No comma apt 3", "Unreadable apt 3"]);
+    assert.deepEqual(await find("apt 3"), ["Broadway apt 3", "Condo street apt", "No comma apt 3", "Spelled-out apt 3"]);
     assert.deepEqual(await find("apt 1"), ["Birch apt 1", "Birch apt 12", "Condo 1105"]);
     assert.deepEqual(await find("apt 1 boise"), ["Birch apt 1"]);
     assert.deepEqual(await find("219"), ["Jig bare 219"]);
@@ -390,6 +390,84 @@ try {
     assert.deepEqual(await find("urb santa rita"), ["PR Santa Rita", "PR spelled Santa Rita"]);
     assert.deepEqual(await find("cond ashford"), ["Condo 1105", "Condo 902", "Condo street apt"]);
     await search(page, "");
+    assert.deepEqual(errors, []);
+    await ctx.close();
+  });
+
+  // The third review: what the key can't read (a house number after the street, by the kilometre, on its own line, Wisconsin's
+  // grid, no ZIP) goes by its parts as written, never with another house's, and a part that's only a unit isn't one of them; Spanish
+  // unit words, a state written out, D.C., a private mailbox and a number written as a word are read; a Puerto Rico address with
+  // no urbanization is read when it's only its street and city (a line beside them could be an urbanization written without Urb).
+  await test("the third review's shapes: every house apart, every apartment and spelling one, no unit or company in a header", async () => {
+    const { ctx, page } = await vault({ width: 1280, height: 900 });
+    const A = (id, shipAddr) => ({ id, item: id, store: "target", at: "2026-12-05", stage: "placed", shipTo: "Pat Sample", shipAddr, total: "$5.00" });
+    await seed(page, [
+      A("bv12", "Calle Buena Vista #12\nUrb Villa Sol\nSan Juan, PR 00926"), A("bv14", "Calle Buena Vista #14\nUrb Villa Sol\nSan Juan, PR 00926"),
+      A("dv12", "Calle Dr. Veve #12\nBayamon, PR 00961"), A("dv30", "Calle Dr. Veve #30\nBayamon, PR 00961"),
+      A("vm12", "Avenida Vista Del Mar #12\nLaredo, TX 78046"), A("vm48", "Avenida Vista Del Mar #48\nLaredo, TX 78046"),
+      A("bvs", "Calle Bella Vista #12\nApto 3\nUrb Santa Rita\nSan Juan, PR 00926"),
+      A("ns1", "100 North St Apt 4\nAustin, Texas 78701"), A("ns2", "100 North St\nApt 4\nAustin, Texas 78701"), A("ns3", "100 N St\nAustin, Texas 78701"),
+      A("km1", "Carr 2 Km 1.3\nBo Sabana Seca\nToa Baja, PR 00949"), A("km2", "Carr 2 Km 13\nBo Sabana Seca\nToa Baja, PR 00949"),
+      A("hf1", "123½ Main St\nAustin, Texas 78745"), A("hf2", "123 Main St\nAustin, Texas 78745"), A("hf3", "123 1/2 Main St\nAustin, TX 78745"),
+      A("ca1", "1555 Ave Ashford\nCond Ashford Apto 1105\nSan Juan, PR 00911"), A("ca2", "1555 Ave Ashford\nCond Ashford Apto 902\nSan Juan, PR 00911"),
+      A("ca3", "1555 Ave Ashford Apto 5B\nCond Ashford\nSan Juan, PR 00911"), A("ca4", "Cond Ashford Apt 704\n1555 Ave Ashford\nSan Juan, PR 00911"),
+      A("cp1", "Cond Parque Bldg 1 Apt 4\n100 Calle A\nSan Juan, PR 00926"), A("cp2", "Cond Parque Bldg 1\n100 Calle A\nSan Juan, PR 00926"), A("cp3", "Cond Parque Bldg 2\n100 Calle A\nSan Juan, PR 00926"),
+      A("lz1", "1555 Calle Loiza\nApto 1105\nSan Juan, PR 00911"), A("lz2", "1555 Calle Loiza\nEdif 5 Apt 2\nSan Juan, PR 00911"), A("lz3", "1555 Calle Loiza Piso 2\nSan Juan, PR 00911"),
+      A("lz4", "Acme Corp\n1555 Calle Loiza\nSan Juan, PR 00911"),
+      A("as1", "Apt 5\n1555 Ave Ashford\nSan Juan, PR 00907"), A("as2", "1555 Ave Ashford Ste 300\nSan Juan, PR 00907"),
+      A("al1", "150 Calle A\nAlturas de Monte Brisas\nFajardo, PR 00738"), A("al2", "150 Calle A\nMansiones de Monte Brisas\nFajardo, PR 00738"), A("al3", "150 Calle A\nFajardo, PR 00738"),
+      A("om1", "One Main St\nApt 4\nBoston Massachusetts 02110"), A("om2", "One Main St\nBldg 3 Apt 4\nBoston, Massachusetts 02110"), A("om3", "One Main St\nApt 4\nBoston MA"),
+      A("tw1", "Acme Corp\nTwo Oak Ridge Dr Apt 4B\nAustin, Texas 78745"), A("tw2", "Two Oak Ridge Dr\nAustin, TX 78745"),
+      A("bi1", "Beta LLC\n77 Birch Ln\nBoise, Idaho 83702"), A("bi2", "77 Birch Ln\nPMB 45\nBoise, Idaho 83702"), A("bi3", "77 Birch Ln PMB 46\nBoise, ID 83702"),
+      A("bs1", "77 Birch Ln\nSte 4\nBoise ID"), A("bs2", "77 Birch Ln Ste 5\nBoise ID"),
+      A("ck1", "24 Cardinal Ct\nApt 4 B\nSaint Paul, Minnesota 55101"), A("ck2", "24 Cardinal Ct\n2nd Floor\nSt Paul, MN 55101-1234"),
+      A("dc1", "1600 Main St NW\nPMB 45\nWashington, D.C. 20001"), A("dc2", "1600 Main St NW\nWashington, DC 20001"),
+      A("wi1", "N85W16110 Appleton Ave Apt 3\nMenomonee Falls, WI"), A("wi2", "N85W16110 Appleton Ave\nMenomonee Falls, WI"),
+      A("hc1", "HC 1\n#15\nSpringfield, IL 62701"), A("hc2", "HC 1\n#16\nSpringfield, IL 62701"),
+      A("lt1", "Lot 5\nSunset Acres\nSpringfield, IL 62701"), A("lt2", "Lot 7\nSunset Acres\nSpringfield, IL 62701"),
+    ]);
+    await page.click('[data-act="order-period"][data-id="all"]');
+    await sortBy(page, "addr");
+    const got = (await shown(page)).map((g) => [g.label, g.rows.slice().sort().join(" ")]);
+    assert.deepEqual(got, [
+      // Only in Puerto Rico, with no urbanization: a line before the street could be one written without Urb, so it stays.
+      ["Acme Corp, 1555 Calle Loiza, San Juan, PR 00911", "lz4"],
+      // Wisconsin's grid number is the house number's: under Appleton.
+      ["N85W16110 Appleton Ave, Menomonee Falls, WI", "wi1 wi2"],
+      ["1555 Ave Ashford, Cond Ashford, San Juan, PR 00911", "ca1 ca2 ca3 ca4"],
+      ["1555 Ave Ashford, San Juan, PR 00907", "as1 as2"],
+      ["Avenida Vista Del Mar #12, Laredo, TX 78046", "vm12"],
+      ["Avenida Vista Del Mar #48, Laredo, TX 78046", "vm48"],
+      ["77 Birch Ln, Boise ID", "bs1 bs2"],
+      ["77 Birch Ln, Boise, ID 83702", "bi1 bi2 bi3"],
+      ["100 Calle A, Cond Parque, San Juan, PR 00926", "cp1 cp2 cp3"],
+      ["150 Calle A, Alturas de Monte Brisas, Fajardo, PR 00738", "al1"],
+      ["150 Calle A, Fajardo, PR 00738", "al3"],
+      ["150 Calle A, Mansiones de Monte Brisas, Fajardo, PR 00738", "al2"],
+      ["Calle Bella Vista #12, Urb Santa Rita, San Juan, PR 00926", "bvs"],
+      ["Calle Buena Vista #12, Urb Villa Sol, San Juan, PR 00926", "bv12"],
+      ["Calle Buena Vista #14, Urb Villa Sol, San Juan, PR 00926", "bv14"],
+      ["Calle Dr. Veve #12, Bayamon, PR 00961", "dv12"],
+      ["Calle Dr. Veve #30, Bayamon, PR 00961", "dv30"],
+      ["1555 Calle Loiza, San Juan, PR 00911", "lz1 lz2 lz3"],
+      ["24 Cardinal Ct, St Paul, MN 55101", "ck1 ck2"],   // Saint Paul and St Paul, one each: the shorter
+      ["Carr 2 Km 1.3, Bo Sabana Seca, Toa Baja, PR 00949", "km1"],
+      ["Carr 2 Km 13, Bo Sabana Seca, Toa Baja, PR 00949", "km2"],
+      ["HC 1, #15, Springfield, IL 62701", "hc1"],
+      ["HC 1, #16, Springfield, IL 62701", "hc2"],
+      ["Lot 5, Sunset Acres, Springfield, IL 62701", "lt1"],
+      ["Lot 7, Sunset Acres, Springfield, IL 62701", "lt2"],
+      ["One Main St, Boston MA", "om3"],
+      ["One Main St, Boston, MA 02110", "om1 om2"],
+      ["123 Main St, Austin, TX 78745", "hf2"],
+      ["123 1/2 Main St, Austin, TX 78745", "hf1 hf3"],
+      ["1600 Main St NW, Washington, DC 20001", "dc1 dc2"],
+      ["100 N St, Austin, TX 78701", "ns3"],
+      ["100 North St, Austin, TX 78701", "ns1 ns2"],
+      ["Two Oak Ridge Dr, Austin, TX 78745", "tw1 tw2"],
+    ]);
+    // Send to buyer's key is as it was: a Puerto Rico street address with no urbanization still waits there.
+    assert.deepEqual(await page.evaluate(() => [window.__t.shareAddrKey("1555 Calle Loiza\nSan Juan, PR 00911"), window.__t.shareAddrKey("100 North St\nAustin, Texas 78701")]), ["", ""]);
     assert.deepEqual(errors, []);
     await ctx.close();
   });
