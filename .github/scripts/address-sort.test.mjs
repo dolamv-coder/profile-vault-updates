@@ -472,6 +472,95 @@ try {
     await ctx.close();
   });
 
+  // The fourth review: a town, park, mall or company named One, Two or Three is never the street, and a road's # (Hwy #59) or
+  // kilometre is never the house's number, so a park's Lot line stays; #N on its own line stays where no street with its type
+  // starts with a number (2do Piso, 1-A and 7 Seas aren't one); a number before Calle that's the street's name keeps the # after it;
+  // two lines that could each be the street go as written; units the key doesn't read at the end of the street's line (2nd Fl,
+  // Upper, PH 2) come off; and a city named like a state after the street, with no state, stays as written.
+  await test("the fourth review's shapes: no town, park or company taken for the street, every house apart, units on line 1 one", async () => {
+    const { ctx, page } = await vault({ width: 1280, height: 900 });
+    const A = (id, shipAddr) => ({ id, item: id, store: "target", at: "2026-12-05", stage: "placed", shipTo: "Pat Sample", shipAddr, total: "$5.00" });
+    await seed(page, [
+      A("th1", "Box 12\nTwo Harbors, MN 55616"), A("th2", "Box 340\nTwo Harbors, MN 55616"), A("th3", "Lot 5\nSunset Acres\nTwo Harbors, MN 55616"),
+      A("th4", "Spc 9\nPine Haven MHP\nTwo Harbors, MN 55616"), A("th5", "Main St 123\nTwo Harbors, MN 55616"), A("th6", "W1234 County Rd K\nTwo Harbors, MN 55616"),
+      A("th7", "PO Box 12\nTwo Harbors, MN 55616"),
+      A("tp1", "Spc 12, Desert Palms RV Park\nThree Points, AZ 85736"), A("tp2", "Spc 30, Saguaro MHP\nThree Points, AZ 85736"),
+      A("ow1", "One Way Courier\nN85W16110 Appleton Ave\nMenomonee Falls, WI 53051"), A("ow2", "One Way Courier\nW156N8480 Pilgrim Rd\nMenomonee Falls, WI 53051"),
+      A("tr1", "Lot 5\nSunset Acres\nThree Rivers, MI 49093"), A("tr2", "Lot 6\nSunset Acres\nThree Rivers, MI 49093"),
+      A("hw1", "Lot 5, Hwy #59\nLivingston, TX 77351"), A("hw2", "Lot 6, Hwy #59\nLivingston, TX 77351"),
+      A("rv1", "Lot 5\nTwo Rivers MHP\nLivingston, TX 77351"), A("rv2", "Lot 6\nTwo Rivers MHP\nLivingston, TX 77351"),
+      A("pi1", "Calle Luna\n#12, 2do Piso\nSan Juan, PR 00926"), A("pi2", "Calle Luna\n#14, 2do Piso\nSan Juan, PR 00926"),
+      A("ia1", "Calle Luna\n#12, 1-A\nSan Juan, PR 00926"), A("ia2", "Calle Luna\n#14, 1-A\nSan Juan, PR 00926"),
+      A("dc1", "2da Calle #12\nUrb Villa Sol\nSan Juan, PR 00926"), A("dc2", "2da Calle #14\nUrb Villa Sol\nSan Juan, PR 00926"),
+      A("in1", "65 Infanteria Avenida #12\nSan Juan, PR 00926"), A("in2", "65 Infanteria Avenida #14\nSan Juan, PR 00926"),
+      A("nc1", "513 N Calle A Fl 2\nUrb Las Gladiolas\nSan Juan, PR 00926"), A("nc2", "513 N Calle A\nUrb Las Gladiolas\nSan Juan, PR 00926"),
+      A("cu1", "3 Rivers Credit Union\n456 Oak Ave\nFort Wayne, IN 46802"), A("cu2", "3 Rivers Credit Union\n789 Elm St\nFort Wayne, IN 46802"),
+      A("sl1", "7 Seas Logistics\nOne Ocean Ter\nKansas City, MO 64105"), A("sl2", "7 Seas Logistics\nThree Mockingbird Cir\nKansas City, MO 64105"),
+      A("el1", "45 Elm St 2nd Fl\nBoston, MA 02127"), A("el2", "45 Elm St 3rd Fl\nBoston, MA 02127"), A("el3", "45 Elm St\n2nd Fl\nBoston, MA 02127"),
+      A("el4", "45 Elm St Apt 4 B\nBoston, MA 02127"), A("el5", "45 Elm St PH 2\nBoston, MA 02127"),
+      A("bu1", "123 Main St Upper\nBuffalo, NY 14201"), A("bu2", "123 Main St Lower\nBuffalo, NY 14201"), A("bu3", "123 Main St\nBuffalo, NY 14201"),
+      A("wa1", "1600 Pennsylvania Ave NW\nWashington 20500"),
+      A("ak1", "1234 Oak Ridge Dr\nAustin, TX 78745"), A("ak2", "1234-A Oak Ridge Dr\nAustin, TX 78745"), A("ak3", "9 Ash Ct\nBoise, ID 83702"),
+    ]);
+    await page.click('[data-act="order-period"][data-id="all"]');
+    await sortBy(page, "addr");
+    const got = (await shown(page)).map((g) => [g.label, g.rows.slice().sort().join(" ")]);
+    assert.deepEqual(got, [
+      // A number before Calle that's the street's name (an ordinal, a name's) keeps the house's # after it.
+      ["2da Calle #12, Urb Villa Sol, San Juan, PR 00926", "dc1"],
+      ["2da Calle #14, Urb Villa Sol, San Juan, PR 00926", "dc2"],
+      // Two Harbors is the town, never the street: each of its houses the key can't read stays as written.
+      ["9 Ash Ct, Boise, ID 83702", "ak3"],
+      ["Box 12, Two Harbors, MN 55616", "th1"],
+      ["Box 340, Two Harbors, MN 55616", "th2"],
+      // #N on a line of its own is the house's beside 1-A or 2do Piso (2do Fl), which don't start a street.
+      ["Calle Luna, #12, 1-A, San Juan, PR 00926", "ia1"],
+      ["Calle Luna, #12, 2do Fl, San Juan, PR 00926", "pi1"],
+      ["Calle Luna, #14, 1-A, San Juan, PR 00926", "ia2"],
+      ["Calle Luna, #14, 2do Fl, San Juan, PR 00926", "pi2"],
+      // Units at the end of the street's line that the key doesn't read come off: one building.
+      ["45 Elm St, Boston, MA 02127", "el1 el2 el3 el4 el5"],
+      ["65 Infanteria Avenida #12, San Juan, PR 00926", "in1"],
+      ["65 Infanteria Avenida #14, San Juan, PR 00926", "in2"],
+      // A park's Lot line stays: a road's # (Hwy #59), a town's or a park's name (Three Rivers, Two Rivers MHP) isn't a house number.
+      ["Lot 5, Hwy #59, Livingston, TX 77351", "hw1"],
+      ["Lot 5, Sunset Acres, Three Rivers, MI 49093", "tr1"],
+      ["Lot 5, Sunset Acres, Two Harbors, MN 55616", "th3"],
+      ["Lot 5, Two Rivers MHP, Livingston, TX 77351", "rv1"],
+      ["Lot 6, Hwy #59, Livingston, TX 77351", "hw2"],
+      ["Lot 6, Sunset Acres, Three Rivers, MI 49093", "tr2"],
+      ["Lot 6, Two Rivers MHP, Livingston, TX 77351", "rv2"],
+      ["123 Main St, Buffalo, NY 14201", "bu1 bu2 bu3"],   // Upper and Lower: one two-family house
+      ["Main St 123, Two Harbors, MN 55616", "th5"],
+      ["513 N Calle A, Urb Las Gladiolas, San Juan, PR 00926", "nc1 nc2"],   // a direction before Calle: Fl 2 is a unit
+      // 1234-A is under Oak, after 1234: the key doesn't read it, so it's its own.
+      ["1234 Oak Ridge Dr, Austin, TX 78745", "ak1"],
+      ["1234-A Oak Ridge Dr, Austin, TX 78745", "ak2"],
+      // A city named like a state after the street, with no state, stays as written.
+      ["1600 Pennsylvania Ave NW, Washington 20500", "wa1"],
+      ["PO Box 12, Two Harbors, MN 55616", "th7"],   // the town stays in its header
+      // Two lines that could each be the street (a company's 3 Rivers Credit Union, 7 Seas Logistics): as written, each house apart.
+      ["3 Rivers Credit Union, 456 Oak Ave, Fort Wayne, IN 46802", "cu1"],
+      ["3 Rivers Credit Union, 789 Elm St, Fort Wayne, IN 46802", "cu2"],
+      ["7 Seas Logistics, One Ocean Ter, Kansas City, MO 64105", "sl1"],
+      ["7 Seas Logistics, Three Mockingbird Cir, Kansas City, MO 64105", "sl2"],
+      ["Spc 9, Pine Haven MHP, Two Harbors, MN 55616", "th4"],
+      ["Spc 12, Desert Palms RV Park, Three Points, AZ 85736", "tp1"],
+      ["Spc 30, Saguaro MHP, Three Points, AZ 85736", "tp2"],
+      ["W1234 County Rd K, Two Harbors, MN 55616", "th6"],
+      // One Way Courier is a company over a street with its own number: as written.
+      ["One Way Courier, N85W16110 Appleton Ave, Menomonee Falls, WI 53051", "ow1"],
+      ["One Way Courier, W156N8480 Pilgrim Rd, Menomonee Falls, WI 53051", "ow2"],
+    ]);
+    // An address made to be read slowly (an order email's, 158 characters, which took hours; 10,000 spaces; 20,000 characters)
+    // is read at once.
+    const ms = await page.evaluate(() => ["Sam Sample, Fl1" + "-Fl1".repeat(36) + "., TX 78745", "12" + " ".repeat(10000) + "Main St Apt 4\nAustin, TX 78745",
+      "Apt 1" + "-".repeat(20000) + "\nAustin, TX 78745"].map((a) => { window.__t.ORDER_ADDR_MEMO.clear(); const t0 = performance.now(); window.__t.orderAddrOf(a); return performance.now() - t0; }));
+    assert.ok(ms.every((t) => t < 200), ms.join(", "));
+    assert.deepEqual(errors, []);
+    await ctx.close();
+  });
+
   await test("a phone: the Sort row and every header fit the screen, nothing scrolls sideways", async () => {
     for (const width of [375, 320]) {
       const { ctx, page } = await vault({ width, height: 740 }, { isMobile: true, hasTouch: true });

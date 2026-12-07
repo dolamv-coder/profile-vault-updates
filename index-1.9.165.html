@@ -12394,64 +12394,114 @@ const ORDER_ADDR_MEMO = new Map();   // shipAddr as saved → {k, label}: render
 // A state written out before its ZIP at the end (Austin, Texas 78701; New York, New York 10001), the longest names first.
 const ORDER_STATE_RE = new RegExp("(^|[\\s,])(" + US_STATES.map(x => x[1]).sort((a, b) => b.length - a.length)
   .map(n => n.replace(/[.*+?^${}()|[\]\\]/g, "\\$&").replace(/\s+/g, "\\s+")).join("|") + ")\\.?,?\\s+(\\d{5})$", "i");
-// A part of an address that's only a unit or two (Apt 4, Apt 4 B, Ste 200, Unit C, Bldg 3 Apt 4, 2nd Floor, 2 Fl, PH 2, Rear), and
-// one that's only #N, which can also be a house number on a line of its own (Calle Luna, #12).
-const ORDER_UNIT_ONE = "(?:(?:apt|apartment|unit|ste|suite|spc|space|bldg|building|ofc|office|dept|department|fl|flr|floor|rm|room|lot|trlr|trailer|ph|penthouse|twr|tower|wing)\\.?\\s*(?:#|no\\.?)?\\s*(?:[a-z-]*\\d[a-z0-9-]*(?:\\s+[a-z](?![a-z]))?|[a-z](?![a-z]))|\\d+(?:st|nd|rd|th)?\\s+(?:fl|flr|floor)\\.?|rear|front|upper|lower|bsmt|basement|lbby|lobby|side|penthouse|ph)";
+// A part of an address that's only a unit or two (Apt 4, Apt 4 B, Ste 200, Unit C, Bldg 3 Apt 4, 2nd Floor, 2do Piso, 2 Fl, PH 2,
+// Rear), and one that's only #N, which can also be a house number on a line of its own (Calle Luna, #12).
+const ORDER_UNIT_ID = "(?:apt|apartment|unit|ste|suite|spc|space|bldg|building|ofc|office|dept|department|fl|flr|floor|rm|room|lot|trlr|trailer|ph|penthouse|twr|tower|wing)\\.?\\s*(?:#|no\\.?)?\\s*(?:[a-z-]*\\d[a-z0-9-]*(?:\\s+[a-z](?![a-z]))?|[a-z](?![a-z]))|\\d+(?:st|nd|rd|th|ro|do|er|to|mo|vo|no)?\\s+(?:fl|flr|floor)\\.?";
+const ORDER_UNIT_ONE = `(?:${ORDER_UNIT_ID}|rear|front|upper|lower|bsmt|basement|lbby|lobby|side|penthouse|ph)`;
 const ORDER_UNIT_PART = new RegExp(`^${ORDER_UNIT_ONE}(?:[\\s/&-]+${ORDER_UNIT_ONE})*$`, "i");
 const ORDER_HASH_PART = /^#\s*[a-z-]*\d[a-z0-9-]*$/i;
+// Only a part as short as a unit line is (Building 12 Apartment 1105 Rear is 31) is tested: the separators and the ids overlap, so a
+// long run like Fl1-Fl1-…-Fl1. backtracks for hours (the fourth review of 1.9.165, from an order email's 160-character address).
+const orderUnitPart = (x) => x.length <= 40 && (ORDER_UNIT_PART.test(x) || ORDER_HASH_PART.test(x));
+// A unit at the end of a street's line that the key doesn't take off itself (45 Elm St 2nd Fl, 123 Main St Upper, Apt 4 B, PH 2):
+// not Front or Side, which can end a street's name.
+const ORDER_UNIT_END = new RegExp(`\\s+(?:${ORDER_UNIT_ID}|rear|upper|lower|bsmt|basement|lbby|lobby|penthouse|ph)$`, "i");
+// A park's lot or space, which can be the home itself (Lot 5, Sunset Acres).
+const ORDER_PARK_UNIT = /\b(?:lot|spc|space|trlr|trailer)\b/i;
 // The house numbers written as words (One Main St, Two Penn Plaza): no further, as streets are named Seven Mile Rd and Ten Eyck St.
 const ORDER_NUM_WORDS = ["one", "two", "three"];
-// What can start a part with its house number: digits, Wisconsin's grid (N85W16110 Appleton Ave), or a word (One Main St).
+const ORDER_WORD_LEAD = new RegExp(`^(?:${ORDER_NUM_WORDS.join("|")})\\s`, "i");
+// What can start a street's line: digits, Wisconsin's grid (N85W16110 Appleton Ave), or a word (One Main St).
 const ORDER_LEAD = new RegExp(`^(?:\\d|[nsew]\\d+[nsew]\\d+\\s|(?:${ORDER_NUM_WORDS.join("|")})\\s)`, "i");
+// A house number in digits at the start of a part: 12, 12B, 12-14, 1234-A, 123 1/2, or Wisconsin's grid. Not an ordinal (2nd St,
+// 2da Calle), an apartment's id on a line of its own (1-A, 4B), or a name glued to a number (7-Eleven).
+const ORDER_HOUSE = /^(?:\d+[a-z]?(?:[-/](?:\d+[a-z]?|[a-z]))?|[nsew]\d+[nsew]\d+)\s/i;
 const ORDER_ST_ZIP = /^[a-z]{2}\.?\s+\d{5}$/i;   // TX 78745 (FL 33602 isn't Floor 33602)
+const ORDER_ST_LAST = /^[a-z]{2}\.?(?:\s+\d{5})?$/i;   // a state of its own at the end, with its ZIP or none: the part before is the city
 // A street word in Spanish (Puerto Rico's 150 Calle A Apt 4), which the key doesn't take for a street type, so it keeps a unit at the
-// end of line 1 there as it does on 100 Broadway Apt 3; after Calle, a unit word or # can only be a unit, so the Dashboard takes it off.
+// end of line 1 there as it does on 100 Broadway Apt 3. A unit word or # after it is a unit only where the house number comes right
+// before the street word or its direction (ORDER_CALLE_LEAD: 150 Calle A Apt 4, 513 N Calle A Fl 2), so the Dashboard takes it off
+// there; not in 2da Calle #12, 65 Infanteria Avenida #12 or 12 de Octubre Calle #5, where the number before is the street's name and
+// the # is the house's.
 const ORDER_CALLE = /\b(?:calle|avenida|camino|carretera|carr)\b/i;
-// The address as the Dashboard reads it (the third review of 1.9.165): ½ as 1/2 (the house number's), unit words as USPS writes
-// them (Apto and Apartamento as Apt, Edif and Edificio as Bldg, Piso as Fl, Oficina as Ofc, PMB as #), a state written out as its
-// code (Texas as TX, D.C. as DC), no ZIP+4, a comma before the state, and no part that's only a unit where another part has the
-// house number (one that's only #N, only where another part starts with it: Calle Luna, #12's number is the house's). None of
-// these changes which building an address is: the key can read more of them, and two buildings stay two. A house number written
+const ORDER_CALLE_LEAD = /^\d+[a-z]?\s+(?:(?:[nsew]|north|south|east|west)\.?\s+)?(?:calle|avenida|camino|carretera|carr)\b/i;
+// A street in Spanish with its house number after it: Calle Luna 12, Calle Luna #12, Calle 5 #12 (not Calle 5's own number).
+const ORDER_CALLE_NO = /^(?:calle|avenida|camino|paseo)\s+(?:(?!\d)\S.*\s\d+[a-z]?|\S.*#\s*\d+[a-z]?)$/i;
+// The address as the Dashboard reads it (the third and fourth reviews of 1.9.165): ½ as 1/2 (the house number's), unit words as USPS
+// writes them (Apto and Apartamento as Apt, Edif and Edificio as Bldg, Piso as Fl, Oficina as Ofc, PMB as #), a state written out
+// as its code (Texas as TX, D.C. as DC; not a city named like a state after the street, with no state: Washington 20500), no ZIP+4,
+// a comma before the state, no part that's only a unit where another part has the house number (one that's only #N, only where a
+// street with its type starts with it: Calle Luna, #12's number is the house's), and no unit at the end of the street's line. None
+// of these changes which building an address is: the key can read more of them, and two buildings stay two. A house number written
 // as a word (One Main St) is written in digits too (p) on the only part that could be the street, for the key; p0 keeps it.
 function orderAddrPrep(a){
   const s = a.replace(/(\d)\s*([¼½¾])/g, (m, d, f) => d + " " + {"¼": "1/4", "½": "1/2", "¾": "3/4"}[f])
     .replace(/\b(?:apto|apartamento)\b\.?/gi, "Apt").replace(/\bedif(?:icio)?\b\.?/gi, "Bldg").replace(/\bpiso\b\.?/gi, "Fl")
     .replace(/\bofic(?:ina)?\b\.?/gi, "Ofc").replace(/\bpmb\b\.?\s*#?\s*/gi, "#")
     .replace(/(\s\d{5})-?\d{4}$/, "$1").replace(/\bD\.\s*C\.?(?=,?\s+\d{5}$)/i, "DC")
-    .replace(ORDER_STATE_RE, (m, pre, name, zip) => pre + stateCode(name, "US") + " " + zip)
+    .replace(ORDER_STATE_RE, (m, pre, name, zip, at, str) => ORDER_LEAD.test(str.slice(0, at + pre.length).replace(/[\s,]+$/, "").split(/\s*,\s*/).pop()) ? m : pre + stateCode(name, "US") + " " + zip)
     .replace(/([^,\s])\s+([A-Za-z]{2})\.?\s+(\d{5})$/, "$1, $2 $3");
-  const ps = s.split(/\s*,\s*/).filter(Boolean), last = ps.length - 1;
-  const unit = (x, i) => i < last && !ORDER_ST_ZIP.test(x) && (ORDER_UNIT_PART.test(x) || ORDER_HASH_PART.test(x));
-  const lead = (x) => ORDER_LEAD.test(x);
+  const ps = s.split(/\s*,\s*/).filter(Boolean), last = ps.length - 1, city = ps.length >= 3 && ORDER_ST_LAST.test(ps[last]) ? last - 1 : -1;
+  const unit = (x, i) => i < last && !ORDER_ST_ZIP.test(x) && orderUnitPart(x);
   const other = (test) => ps.some((x, i) => i < last && !ORDER_ST_ZIP.test(x) && !unit(x, i) && test(x));
-  // A house number: at the start, after #, by the kilometre (Carr 2 Km 1.3), or last after a street word in Spanish and a name
-  // (Calle Luna 12; not Calle 5's or Carr 2's own number, nor Route 9's).
-  const anyNum = other(x => lead(x) || /#\s*\d|\bkm\.?\s*\d/i.test(x) || (/^(?:calle|avenida|camino|paseo)\s+(?!\d)/i.test(x) && /\s\d+[a-z]?$/i.test(x))), leadNum = other(lead);
-  const kept = ps.filter((x, i) => !unit(x, i) || !(ORDER_HASH_PART.test(x) ? leadNum : anyNum)).map(x => lead(x) && ORDER_CALLE.test(x) ? orderUnitOff(x) : x), p0 = kept.join(", ");
-  // The word as digits only where no part starts with digits and one part alone starts with a word and has a street type (not One
-  // Park Pl Corp beside 100 Broadway, which the key would take for the street).
-  const end = kept.length - 1, words = kept.map((x, i) => i < end && orderTyped(x) && new RegExp(`^(?:${ORDER_NUM_WORDS.join("|")})\\s`, "i").test(x) ? i : -1).filter(i => i >= 0);
-  if (words.length !== 1 || kept.some((x, i) => i < end && /^\d/.test(x))) return {p: p0, p0, word: ""};
-  const i = words[0], word = kept[i].split(/\s/)[0];
-  kept[i] = (ORDER_NUM_WORDS.indexOf(word.toLowerCase()) + 1) + kept[i].slice(word.length);
-  return {p: kept.join(", "), p0, word};
+  // The word as digits only on the one part that starts with it and has a street type, never the city (Two Harbors, Three Lakes), and
+  // only where no other part has a number that could be the house's (N85W16110 Appleton Ave, Box 12, Hwy 59, Calle Luna #12, a
+  // company's 7 Seas, a park's Lot 5) beside units like Apt 4: One Way Courier or Three Rivers Mall over a street stays as written.
+  const cand = ps.map((x, i) => i < last && i !== city && !unit(x, i) && ORDER_WORD_LEAD.test(x) && orderTyped(x) ? i : -1).filter(i => i >= 0);
+  const wi = cand.length === 1 && !ps.some((x, i) => i < last && i !== cand[0] && (unit(x, i) ? ORDER_PARK_UNIT.test(x) || ORDER_HASH_PART.test(x) : /\d/.test(x))) ? cand[0] : -1;
+  // A house number: digits at the start of a part, that word, or after a street word in Spanish (Calle Luna 12, Calle Luna #12), never
+  // a road's (Hwy #59, Carr 2 Km 1.3) or a town's, park's or company's name (Three Rivers, Two Rivers MHP). A unit that's a part of its
+  // own goes where another part has one; #N only where a part starts with one and has a street type (not 1-A, 2do Piso or 7 Seas).
+  const anyNum = wi >= 0 || other(x => ORDER_HOUSE.test(x) || ORDER_CALLE_NO.test(x)), leadNum = wi >= 0 || other(x => ORDER_HOUSE.test(x) && orderTyped(x));
+  const kept = [];
+  ps.forEach((x, i) => {
+    if (unit(x, i) && (ORDER_HASH_PART.test(x) ? leadNum : anyNum)) return;
+    const street = i < last && i !== city && (ORDER_HOUSE.test(x) || i === wi) && (!ORDER_CALLE.test(x) || ORDER_CALLE_LEAD.test(x));
+    kept.push({x: street ? orderUnitsOff(x) : x, i});
+  });
+  const p0 = kept.map(k => k.x).join(", "), w = kept.find(k => k.i === wi);
+  if (!w) return {p: p0, p0, word: ""};
+  const word = w.x.split(/\s/)[0], n = ORDER_NUM_WORDS.indexOf(word.toLowerCase()) + 1;
+  return {p: kept.map(k => k === w ? n + k.x.slice(word.length) : k.x).join(", "), p0, word};
 }
 // The words a key is made of: no accents, case or punctuation, but a decimal point or a fraction's slash between two digits
 // stays (Km 1.3 isn't Km 13).
-const orderAddrText = (s) => String(s || "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase()
-  .replace(/(\d)([./])(?=\d)/g, (m, d, c) => d + (c === "." ? "\u2024" : "\u2044")).replace(/[^a-z0-9\u2024\u2044]+/g, " ").trim();
-// A unit at the end of a part that starts with its house number, where a street type (or a street word in Spanish) is left before it.
-const orderUnitOff = (x) => { for (let n = 0; n < 2 && SHARE_UNIT_AT_END.test(x) && orderTyped(x.replace(SHARE_UNIT_AT_END, "")); n++) x = x.replace(SHARE_UNIT_AT_END, ""); return x.replace(/\s*#\s*$/, ""); };
+const orderAddrText = (s) => String(s || "").normalize("NFD").replace(/[̀-ͯ]/g, "").toLowerCase()
+  .replace(/(\d)([./])(?=\d)/g, (m, d, c) => d + (c === "." ? "․" : "⁄")).replace(/[^a-z0-9․⁄]+/g, " ").trim();
+// Units at the end of a street's line (Apt 4, #4, 2nd Fl, Upper, Bldg 3 Apt 4), while a street type (or a street word in Spanish) is
+// left before them.
+const orderUnitsOff = (x) => {
+  for (let n = 0; n < 3; n++){
+    const y = x.replace(SHARE_UNIT_AT_END.test(x) ? SHARE_UNIT_AT_END : ORDER_UNIT_END, "");
+    if (y === x || !orderTyped(y)) break;
+    x = y;
+  }
+  return x.replace(/\s*#\s*$/, "");
+};
 const orderTyped = (x) => ORDER_CALLE.test(x.replace(SHARE_UNIT_AT_END, "")) || x.replace(SHARE_UNIT_AT_END, "").replace(/\./g, "").replace(/([A-Za-z])-(?=[A-Za-z])/g, "$1 ").toUpperCase().split(/\s+/).filter(Boolean).slice(1).some(y => SHARE_TYPE.has(y));
+// The key takes the first part that starts with a house number and has a street type for the street, else the only one that starts
+// with a number: the Dashboard goes by it only while no other part could be the street (the fourth review of 1.9.165: 3 Rivers Credit
+// Union over 456 Oak Ave, or 7 Seas Logistics over One Ocean Ter or Calle Luna, #12, made one group of every address under that
+// company's name).
+function orderAddrDoubt(p){
+  const ps = p.split(/\s*,\s*/).filter(Boolean), last = ps.length - 1;
+  const body = ps.slice(0, ps.length >= 3 && ORDER_ST_LAST.test(ps[last]) ? last - 1 : last).filter(x => !orderUnitPart(x));
+  const num = body.filter(x => ORDER_HOUSE.test(x)), typed = num.filter(orderTyped);
+  return typed.length > 1 || (!typed.length && num.length > 0 && body.some(x => !ORDER_HOUSE.test(x) && orderTyped(x)));
+}
 function orderAddrOf(shipAddr){
   const raw = String(shipAddr || "");
   let m = ORDER_ADDR_MEMO.get(raw); if (m) return m;
-  // A country line after the state and ZIP (United States) isn't part of the building.
-  const a = csvAddr(raw).replace(/,\s*(?:us|usa|u\.s\.(?:a\.)?|united states(?: of america)?)$/i, "");
+  // A country line after the state and ZIP (United States) isn't part of the building. Runs of spaces are one: the patterns that
+  // find a unit at a line's end start with spaces, and a long run of them would be read over and over.
+  const a = csvAddr(raw).replace(/\s+/g, " ").replace(/,\s*(?:us|usa|u\.s\.(?:a\.)?|united states(?: of america)?)$/i, "");
   if (!a) m = {k: "", label: ""};
+  // Longer than any address (an order email's is at most 160 characters): its own group, by its text as written.
+  else if (a.length > 300) m = {k: "a:" + orderAddrText(a), label: a};
   else {
     const {p, p0, word} = orderAddrPrep(a), at = {};
     let k = shareAddrKey(p, at, {noUrb: true});
+    if (k && orderAddrDoubt(p)) k = "";
     // An urbanization or condominium line with a unit at its end (Cond Ashford Apt 1105, Cond Parque Bldg 1 Apt 4): the building is
     // the condominium, so its units come off, as many as it has.
     if (k && at.urb && SHARE_UNIT_AT_END.test(at.urb)){
@@ -12477,19 +12527,20 @@ function orderAddrLabel(at){
   const i = c.indexOf(", ");
   return i < 0 ? c + ", " + at.urb : c.slice(0, i) + ", " + at.urb.replace(/\s+/g, " ").trim() + c.slice(i);
 }
-// The building of an address the key can't read (its house number in words or after the street, no ZIP, a Puerto Rico address with
-// no urbanization and more than its street and city): its parts as orderAddrPrep left them, written as they are, but for a unit at
-// the end of one that starts with its house number where a street type is left before it, which the key would take off too.
-// Nothing else is taken off or rewritten, as it could be what tells two buildings apart (Calle Buena Vista #12, Carr 2 Km 1.3),
-// so a company line stays, and a unit on a line that doesn't start with the house number.
+// The building of an address the key can't read, or whose street it can't tell (its house number in words or after the street, no
+// ZIP, a Puerto Rico address with no urbanization and more than its street and city, two lines that could each be the street): its
+// parts as orderAddrPrep left them (without the street's units), written as they are. Nothing else is taken off or rewritten, as it
+// could be what tells two buildings apart (Calle Buena Vista #12, Carr 2 Km 1.3, Lot 5), so a company line stays, and a unit on a
+// line that doesn't start with the house number.
 function orderAddrRest(p){
-  return p.split(/\s*,\s*/).filter(Boolean).map(x => ORDER_LEAD.test(x) ? orderUnitOff(x) : x).join(", ").replace(/\s+/g, " ");
+  return p.split(/\s*,\s*/).filter(Boolean).join(", ").replace(/\s+/g, " ");
 }
 // A to Z by the street's name, then its house number, then the city, state and ZIP: 88 Lakeview Ave before 1234 Oak Ridge Dr. A half
 // number (123 1/2, 123½) is the house number's, after the whole one: 123, 123 1/2, then 125 Main St. So is a grid one (N85W16110
-// Appleton Ave, under Appleton) and one written as a word (One Main St, under Main, as 1).
+// Appleton Ave, under Appleton), one with a letter after a hyphen (1234-A Oak Ridge Dr, under Oak, after 1234) and one written as a
+// word (One Main St, under Main, as 1).
 const orderAddrSortKey = (label) => { const ps = String(label || "").split(", "), l1 = ps[0].replace(new RegExp(`^(?:${ORDER_NUM_WORDS.join("|")})(?=\\s)`, "i"), (w) => String(ORDER_NUM_WORDS.indexOf(w.toLowerCase()) + 1)),
-  m = /^(\d+[¼½¾]?[A-Za-z]?(?:[-/]\d+[A-Za-z]?)?|[NSEW]\d+[NSEW]\d+)(?:\s+(\d+\/\d+|[¼½¾]))?\s+(.+)$/i.exec(l1);
+  m = /^(\d+[¼½¾]?[A-Za-z]?(?:[-/](?:\d+[A-Za-z]?|[A-Za-z]))?|[NSEW]\d+[NSEW]\d+)(?:\s+(\d+\/\d+|[¼½¾]))?\s+(.+)$/i.exec(l1);
   return (m ? m[3] + " " + m[1] : ps[0]) + (ps.length > 1 ? " " + ps.slice(1).join(" ") : "") + (m && m[2] ? " " + m[2] : ""); };
 // Text the search box finds an address by: letters and digits, without accents, case or punctuation, so "1234 oak ridge dr
 // austin" finds "1234 Oak Ridge Dr, Austin".

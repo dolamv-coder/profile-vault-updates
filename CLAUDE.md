@@ -3464,17 +3464,27 @@ feature to be able to sort out addresses").
   Send to buyer's `shareAddrKey` of it as `orderAddrPrep` writes it, without a country line after the state and ZIP (United
   States), so Jig's spellings of one building (Dr and Drive, a unit on a line of its own, Jig for Pokémon Center's bare number) and
   its apartments and suites are one. None for an order with no address.
-  - `orderAddrPrep` writes what the key would miss, none of it changing which building an address is: ½ as 1/2; unit words as
-    USPS writes them (Apto and Apartamento as Apt, Edif as Bldg, Piso as Fl, Oficina as Ofc, PMB as #); a state written out as
-    its code (Texas as TX, D.C. as DC); no ZIP+4; a comma before the state. A part that's only a unit (Apt 4, Apt 4 B, Bldg 3 Apt
-    4, 2nd Floor, PH 2, Rear) goes when another part has a house number, and one that's only #N when another starts with one
-    (Calle Luna, #12's number is the house's, as Lot 5's is in Lot 5, Sunset Acres). A house number there is one at the start,
-    after #, by the kilometre, or last after a street word in Spanish and a name (Calle Luna 12), never a road's own (Carr 2,
-    Route 9), so Lot 5 beside Carr 2 stays. A unit at the end of a part that starts with its house number and has a street word
-    in Spanish (`ORDER_CALLE`: 150 Calle A Apt 4) comes off, as the key takes one off after a street type. A house number written
-    as a word (One, Two or Three: no further, as streets are named Seven Mile Rd and Ten Eyck St) is read as digits on the only
-    part that could be the street (no part starts with digits, one alone starts with a word and has a street type), and the
-    header writes the word back.
+  - `orderAddrPrep` writes what the key would miss, none of it changing which building an address is: runs of spaces as one; ½ as
+    1/2; unit words as USPS writes them (Apto and Apartamento as Apt, Edif as Bldg, Piso as Fl, Oficina as Ofc, PMB as #); a state
+    written out as its code (Texas as TX, D.C. as DC; not a city named like a state right after the street with no state written,
+    1600 Pennsylvania Ave NW, Washington 20500, which stays as written); no ZIP+4; a comma before the state.
+  - A part that's only a unit (Apt 4, Apt 4 B, Bldg 3 Apt 4, 2nd Floor, 2do Piso, PH 2, Rear; `orderUnitPart`, only for a part of
+    40 characters at most, as its pattern backtracks for hours on a long run like Fl1-Fl1-…-Fl1.) goes when another part has a
+    house number: digits at the start (`ORDER_HOUSE`: 12, 12B, 12-14, 1234-A or a grid number, never an ordinal, 1-A or 7-Eleven),
+    the street's number written as a word (below), or after a street word in Spanish and a name (`ORDER_CALLE_NO`: Calle Luna 12,
+    Calle Luna #12); never a road's # or kilometre (Hwy #59, Carr 2 Km 1.3) or a town's, park's or company's name (Three Rivers,
+    Two Rivers MHP), so a park's Lot 5 beside them stays. One that's only #N goes only where a part starts with a house number and
+    has a street type (Calle Luna, #12's number is the house's; so it is beside 1-A, 2do Piso or 7 Seas Logistics).
+  - Units at the end of the street's line come off (`orderUnitsOff`: the key's own, and `ORDER_UNIT_END`'s 2nd Fl, Upper, Lower,
+    Rear, Bsmt, PH 2, Apt 4 B, Flr 3; not Front or Side, which can end a street's name), from a part that starts with a house
+    number, while a street type is left before them; after a street word in Spanish only where the house number comes right
+    before it or its direction (`ORDER_CALLE_LEAD`: 150 Calle A Apt 4, 513 N Calle A Fl 2; not 2da Calle #12, 65 Infanteria
+    Avenida #12 or 12 de Octubre Calle #5, where the number before is the street's name and the # is the house's).
+  - A house number written as a word (One, Two or Three: no further, as streets are named Seven Mile Rd and Ten Eyck St) is read as
+    digits on the one part that starts with one and has a street type, never the city (the part before a state of its own: Two
+    Harbors, Three Lakes), and only where no other part has a number (N85W16110 Appleton Ave, Box 12, Hwy 59, Calle Luna #12, 7
+    Seas Logistics) and no unit line is a park's Lot or Space or a #N line; the header writes the word back.
+  - An address longer than 300 characters isn't read: it's its own group, by its text.
   - A Puerto Rico street address with no urbanization is read when it's only its street and city (`shareAddrKey`'s third
     argument, `{noUrb:true}`, the Dashboard's only): the same street and number in two urbanizations, written without one, read
     alike anyway, and a line beside them could be an urbanization written without Urb (Alturas de Monte Brisas), so with one it
@@ -3483,21 +3493,31 @@ feature to be able to sort out addresses").
     condominium: its key is taken again without them, as many as it has.
   - A unit on line 1 of a street with no type (100 Broadway Apt 3) keeps its own group, as `shareAddrKey` keeps it (it can't tell
     12000 N RM 620 from a room).
-  - **What the key still can't read** (a house number after the street, Calle Buena Vista #12; by the kilometre, Carr 2 Km 1.3;
-    on a line of its own, HC 1, #15; a grid number, N85W16110 Appleton Ave; no ZIP; Puerto Rico with no urbanization and more
-    than its street and city) goes by its parts as `orderAddrPrep` left them, written as they are (`orderAddrRest`), but for a
-    unit at the end of a part that starts with its house number (digits, a grid number or a word) where a street type is left
-    before it. Nothing else comes off or is rewritten, as it could be what tells two houses apart, so a company line stays
-    there, and a line that's only a unit where no part has a house number the Dashboard can tell (Four Main St, Apt 4). Its key
-    is those words (`orderAddrText`: no case, accents or punctuation, but a decimal point or a fraction's slash between digits
-    stays: Km 1.3 isn't Km 13). The third review found 3ef28f5's version of this merging Calle Buena Vista #12
-    and #14 (it took the house number for a unit), Km 1.3 and 13, and 123½ and 123, and splitting and naming apartments.
+  - The key takes the first part that starts with a house number and has a street type for the street, else the only one that
+    starts with a number. The Dashboard goes by it only while no other part could be the street (`orderAddrDoubt`): two parts
+    that start with a house number and have a street type (3 Rivers Credit Union over 456 Oak Ave), or one with no type beside a
+    part with one (7 Seas Logistics over One Ocean Ter or Calle Luna) go as written (below).
+  - **What the key still can't read**, or whose street it can't tell (a house number after the street, Calle Buena Vista #12; by
+    the kilometre, Carr 2 Km 1.3; on a line of its own, HC 1, #15; a grid number, N85W16110 Appleton Ave; a letter after a hyphen,
+    1234-A Oak Ridge Dr; no ZIP; Puerto Rico with no urbanization and more than its street and city; two lines that could each be
+    the street) goes by its parts as `orderAddrPrep` left them, the street's units off, written as they are (`orderAddrRest`).
+    Nothing else comes off or is rewritten, as it could be what tells two houses apart, so a company line stays there, and a line
+    that's only a unit where no part has a house number the Dashboard can tell (Four Main St, Apt 4). Its key is those words
+    (`orderAddrText`: no case, accents or punctuation, but a decimal point or a fraction's slash between digits stays: Km 1.3 isn't
+    Km 13). The third review found 3ef28f5's version of this merging Calle Buena Vista #12 and #14 (it took the house number for a
+    unit), Km 1.3 and 13, and 123½ and 123, and splitting and naming apartments. The fourth found 020736c's reading One, Two or
+    Three on a town (Two Harbors, MN: every Box, Lot and rural number there one group), a mall's or a company's line, dropping a
+    park's Lot line beside a town or road named so (or Hwy #59), a #N line beside 2do Piso or 1-A, and the # after 2da Calle; taking
+    a company's numbered line for the street; splitting 2nd Fl or Upper on the street's line from its building; and a pattern
+    that backtracked for hours.
   - Fuzzes: 700 made-up buildings written 12 ways each (units, Jig's spellings, company lines, capitals, ZIP+4, United States
     lines, a state written out; with two generators of random numbers) and the third review's 2,456 hostile writings (Puerto
     Rico's addresses street first and by the kilometre, #N lines, house numbers in words, grid numbers, condominiums, North St,
-    halves) put no two buildings in one group, and split only house numbers written as words past Three. Every writing in them
+    halves) put no two buildings in one group, and split only house numbers written as words past Three and One, Two or Three
+    with a #N line of its own (One Main St, # 5: a #N line can be the house's, so the word isn't read there). Every writing in them
     has its city: one building written with and without its city line (88 Lakeview Ave, FL 33602) is two groups, as the city is
-    in the key.
+    in the key. 20,000 random address-like strings and crafted ones (that run of Fl1-, 10,000 spaces, 20,000 hyphens) each take a
+    few milliseconds at most.
   - `shareAddrKey(addr, at, opts)` takes an optional object it fills with what it read, as written (`line1` without what the key
     leaves out, `urb`, `city`, `st`, `zip`), and the Dashboard's `opts`; without `opts` its return value is unchanged (6,871
     made-up addresses gave the same keys as 1.9.164's, with and without the object), so Send to buyer, forwarding and the Excel
@@ -3505,8 +3525,8 @@ feature to be able to sort out addresses").
 - **Address A–Z** (`renderOrders`): after the filters and the usual order, each address's orders together in that order, the
   addresses A to Z by the street's name, then the house number, then the city, state and ZIP (`orderAddrSortKey`, `natural`:
   88 Lakeview Ave before 1234 Oak Ridge Dr; a half number is the house number's: 123, 123 1/2, then 125 Main St; so are a grid
-  number, under Appleton for N85W16110 Appleton Ave, and a word, under Main as 1 for One Main St), the orders with no address
-  last. `ORDERS_SHOWN` is that order, so Shift+click, Select all, Ctrl+A and dragging go by what's shown.
+  number, under Appleton for N85W16110 Appleton Ave, a letter after a hyphen, under Oak after 1234 for 1234-A Oak Ridge Dr, and a
+  word, under Main as 1 for One Main St), the orders with no address last. `ORDERS_SHOWN` is that order, so Shift+click, Select all, Ctrl+A and dragging go by what's shown.
 - **Each address's header** (`orderAddrHeadHTML`, `.o-ahead`): the building as its key read it (`orderAddrLabel`: `at`'s line 1,
   then the urbanization, city, state and 5-digit ZIP, written as the Excel export writes an address, `oxCanon`), so a company
   line before the street, a unit, a bare number or a unit taken for the city (501 Pine St, Apt 3, SEATTLE WA 98101) never
@@ -3540,7 +3560,12 @@ feature to be able to sort out addresses").
   Apt 12; and the third review's: houses written street first, by the kilometre, on a line of their own or by Wisconsin's grid,
   half numbers, North St and N St, unit words in Spanish, condominium lines with two units, private mailboxes, D.C., no ZIP,
   house numbers in words beside a company line, Puerto Rico with no urbanization (with a company line, and urbanizations written
-  without Urb), and Send to buyer's key as it was. It fails if the newest page has no `orderSortOf`.
+  without Urb), and Send to buyer's key as it was; and the fourth review's: towns named Two Harbors, Three Points and Three Rivers
+  (a Box, a Lot or Space in a park, a house number after the street, a rural number), a company named One Way Courier over grid
+  addresses, a park's Lot beside Hwy #59 or Two Rivers MHP, #N lines beside 2do Piso and 1-A, 2da Calle #12 and 65 Infanteria
+  Avenida #12, 513 N Calle A Fl 2, two companies' numbered lines, 2nd Fl, Apt 4 B and PH 2 on the street's line, a two-family
+  house's Upper and Lower, a city named like a state, 1234-A's place, and crafted addresses read at once. It fails if the newest
+  page has no `orderSortOf`.
 - The release note says apartments and spellings "usually" count as one: streets with no type keep their line-1 apartments apart.
 - Settings gain `orderSort`, this device's only.
 
