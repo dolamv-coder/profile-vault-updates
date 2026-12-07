@@ -1,10 +1,10 @@
 {
-  "version": "1.9.163",
-  "url": "index-1.9.163.html",
-  "sha256": "11768aa15f2c198c4c4adcba04f6f4ce7b5fc18ca964b19cf4d652fa00ff5633",
-  "signature": "PpHX2Jzs6a3Ge9LGBxIC27A9/kbNk1lkOF5XSQZp73EQHIoz5WfNJBywTjHmAEXXOR8cE2oYuI4TS5HmOPahCw==",
+  "version": "1.9.164",
+  "url": "index-1.9.164.html",
+  "sha256": "0963ebe9bf13e7600259c0feaf2d9b63dd8e2e90e6a3d12b9a6de66bf014f5ef",
+  "signature": "tTDJQEpHfxbznXok6ENjaCIAgBYjCCjhPMIvA1s7BMC6oHRp7aZil+OQnEBsQOmfjh7DBa3+xMqHBjK2q/nQBQ==",
   "minAppVersion": "0",
-  "notes": "On the Dashboard, picking Delivered now lists your orders by when they were delivered, the most recent first, so the packages that just arrived are at the top. When you change an order to Delivered yourself, it counts as delivered that day, unless the store's email already gave a delivery day.",
+  "notes": "When your seller checks out on an account they gave you, its tracking number now shows on the order in your Dashboard once it ships, as it does for orders your seller sends you.",
   "installerUrl": "",
-  "publishedAt": "2026-12-06T02:59:58.606Z"
+  "publishedAt": "2026-12-07T09:33:25.605Z"
 }
