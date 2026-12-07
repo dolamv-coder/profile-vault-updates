@@ -12628,7 +12628,11 @@ async function reportOrderAlerts(){
       // The order itself, then where it is now (a step it skipped, like out for delivery, isn't sent).
       const due = ["placed", step].filter((s, i, a) => a.indexOf(s) === i && !(o.buyerTold && o.buyerTold[s]));
       // sub: the amount before tax, which the buyer's checkout is priced by (1.9.154; the worker bills by it, never keeps it).
-      due.forEach(s => { events.push(Object.assign({}, base, {stage:s}, fresh ? {tracking:trk} : {})); marks.push([o, s, fresh ? sig : null]); });
+      // Its numbers go with a step only when they're news for this copy (o.buyerTrk): numbers it already sent may be another
+      // computer's older ones by now (the second review of 1.9.164), and a step without tracking leaves the worker's as they are.
+      // A step that went without them notes "[]" when nothing was noted, so the numbers then go as a change, whatever its age.
+      const news = fresh && (o.buyerTrk || "[]") !== sig;
+      due.forEach(s => { events.push(Object.assign({}, base, {stage:s}, news ? {tracking:trk} : {})); marks.push([o, s, news ? sig : o.buyerTrk === undefined ? "[]" : null]); });
       // Only its tracking changed: its step as trackOnly, which the worker writes no step, Discord post or invoice line for: any
       // change after numbers went, and numbers that went nowhere yet for an order with something in the last ALERT_TRK_DAYS.
       if (fresh && !due.length && (o.buyerTrk || "[]") !== sig && (o.buyerTrk !== undefined || alertLastDay(o) >= trkFrom)){
@@ -13733,7 +13737,11 @@ async function pollSellerAlerts(){
     // sending orders to buyers began, the first time), and a step seen again changes nothing.
     const was = +S.settings.sellerSince || 0, all = [];
     const det = S.settings.sellerDetSince != null ? +S.settings.sellerDetSince || 0 : Math.min(was, SELLER_DET_FROM);
-    let since = Math.min(was, det);
+    // From 1.9.164 also from the newest seen by a page that asks for an alert's tracking (trk=1; settings.sellerTrkSince): a page
+    // before it reads those rows without it and moves both cursors past them (the review of 1.9.164), so this one asks again from
+    // where it last read (from the day the worker began keeping it, the first time).
+    const trkC = S.settings.sellerTrkSince != null ? +S.settings.sellerTrkSince || 0 : Math.min(was, SELLER_TRK_FROM);
+    let since = Math.min(was, det, trkC);
     const from = since;
     for (let page = 0; page < 5; page++){
       // trk=1: this page takes the tracking order alerts carry (1.9.164), with no ship-to of their own (sellerDetailsApply).
@@ -13754,6 +13762,7 @@ async function pollSellerAlerts(){
     let moved = false;
     if (since > was){ S.settings.sellerSince = Math.max(since, +S.settings.sellerSince || 0); moved = true; }
     if (since > from || S.settings.sellerDetSince == null){ S.settings.sellerDetSince = Math.max(since, +S.settings.sellerDetSince || 0); moved = true; }
+    if (since > from || S.settings.sellerTrkSince == null){ S.settings.sellerTrkSince = Math.max(since, +S.settings.sellerTrkSince || 0); moved = true; }
     if (moved || news.length || news.changed) persist();
     if (!news.length){ if (news.changed) syncRender(); return; }   // only a ship-to or tracking that changed (1.9.138)
     syncRender(); autoPicturesSoon();   // the product's picture for a new one (1.9.113)
@@ -13765,6 +13774,7 @@ async function pollSellerAlerts(){
   } catch(e){} finally { sellerBusy = false; }
 }
 const SELLER_DET_FROM = Date.UTC(2026, 10, 6);   // the day the license worker began taking orders the seller sends a buyer
+const SELLER_TRK_FROM = Date.UTC(2026, 11, 7);   // the day it began keeping order alerts' tracking (1.9.164)
 // Adds or moves along the orders the alerts are about. Returns [order, alert] for each new order or new
 // step. Times come from the worker, so every device of the buyer's ends up with the same order.
 // From 1.9.138 an alert of an order the seller sent this buyer themselves has its ship-to name and address and tracking

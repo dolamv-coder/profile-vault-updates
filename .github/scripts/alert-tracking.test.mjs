@@ -63,17 +63,21 @@ async function run(api, orders) {
 }
 
 console.log(`Tracking on order alerts in ${file.split(/[\\/]/).pop()}`);
-await test("each step carries the order's tracking numbers (five at most, just number and carrier), and what was sent is noted", async () => {
+await test("a step carries the order's tracking numbers when they're news (five at most, just number and carrier), and what was sent is noted", async () => {
   const api = sellerSide();
   const six = Array.from({ length: 6 }, (_, i) => ({ number: "1ZSAMPLE00000000" + i, carrier: "ups" }));
   const o1 = order({ orderNo: "5000000001", stage: "shipped", tracking: [UPS] }), o2 = order({ orderNo: "5000000002", tracking: six }), o3 = order({ orderNo: "5000000003" });
   api.setS({ settings: { orderAlerts: { on: true, since: Date.now() - 30 * DAY } }, orders: [o1, o2, o3] });
   const ev = await run(api);
-  assert.deepEqual(ev.map((e) => [e.orderNo, e.stage, e.tracking.length, e.trackOnly]), [["5000000001", "placed", 1, undefined], ["5000000001", "shipped", 1, undefined],
-    ["5000000002", "placed", 5, undefined], ["5000000003", "placed", 0, undefined]]);
+  assert.deepEqual(ev.map((e) => [e.orderNo, e.stage, e.tracking && e.tracking.length, e.trackOnly]), [["5000000001", "placed", 1, undefined], ["5000000001", "shipped", 1, undefined],
+    ["5000000002", "placed", 5, undefined], ["5000000003", "placed", undefined, undefined]], "an order with none sends none");
   assert.deepEqual(ev[1].tracking, [{ number: "1Z999AA10123456784", carrier: "ups" }], "no manual flag or anything else");
   assert.deepEqual([o1.buyerTold, o1.buyerTrk, o3.buyerTrk], [{ placed: 1, shipped: 1 }, JSON.stringify([["1Z999AA10123456784", "ups"]]), "[]"]);
   assert.deepEqual(await run(api), [], "nothing new: nothing sent");
+  // The next step with the same numbers: they went already, so the step goes without them (the worker keeps the order's as they
+  // are: another computer of the seller's may have changed them since; the second review of 1.9.164).
+  o1.stage = "delivered";
+  assert.deepEqual((await run(api)).map((e) => [e.stage, "tracking" in e, e.trackOnly]), [["delivered", false, undefined]]);
 });
 await test("only the tracking changed: its current step goes once as trackOnly; the same numbers send nothing; a number taken off goes too", async () => {
   const api = sellerSide();
@@ -113,13 +117,21 @@ await test("a copy behind the online one sends its steps without tracking and no
   let ev = await run(api);
   assert.deepEqual(ev.map((e) => [e.orderNo, e.stage, "tracking" in e, e.trackOnly]), [["5000000051", "placed", false, undefined], ["5000000051", "shipped", false, undefined]],
     "its steps, without tracking (the worker leaves the order's alone); no trackOnly");
-  assert.deepEqual([a.buyerTold, a.buyerTrk, b.buyerTrk], [{ placed: 1, shipped: 1 }, undefined, JSON.stringify([[UPS.number, "ups"]])]);
+  assert.deepEqual([a.buyerTold, a.buyerTrk, b.buyerTrk], [{ placed: 1, shipped: 1 }, "[]", JSON.stringify([[UPS.number, "ups"]])], "steps that went without numbers note none sent");
   assert.deepEqual([api.OALERT.trkWant, api.W.soon], [true, 1], "a sync round asked for, and the run wanted again once caught up");
   api.W.caught = true;
   ev = await run(api);
   assert.deepEqual(ev.map((e) => [e.orderNo, e.stage, e.trackOnly, e.tracking.length]), [["5000000051", "shipped", true, 1], ["5000000052", "shipped", true, 2]]);
   assert.deepEqual(await run(api), []);
   assert.match(HTML, /sellerAlertsSynced\(\); sharedOrdersSynced\(\); forwardSynced\(\); alertTrkSynced\(\);/, "syncExclusive runs it again once a round has caught up");
+  // A preorder placed 70 days ago, set to Shipped by hand with its number (no date of its own), whose step went from a copy behind:
+  // caught up, its number still goes, as a change.
+  const pre = order({ orderNo: "5000000053", stage: "shipped", at: day(70), tracking: [UPS], buyerTold: { placed: 1 } });
+  api.setS({ settings: { orderAlerts: { on: true, since: Date.now() - 200 * DAY } }, orders: [pre] });
+  api.W.caught = false;
+  assert.deepEqual((await run(api)).map((e) => [e.stage, "tracking" in e]), [["shipped", false]]);
+  api.W.caught = true;
+  assert.deepEqual((await run(api)).map((e) => [e.stage, e.trackOnly, e.tracking.length]), [["shipped", true, 1]]);
 });
 await test("orders alerted before 1.9.164 (no buyerTrk) get their numbers once, back 60 days; one with none, or older, sends nothing", async () => {
   const api = sellerSide();

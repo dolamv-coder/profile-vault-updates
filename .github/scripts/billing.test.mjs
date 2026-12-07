@@ -89,8 +89,8 @@ async function alertEventsTest() {
   await api.reportOrderAlerts();
   const ev = api.posts.filter((p) => p[0] === "/alerts").flatMap((p) => p[1].events);
   assert.deepEqual(ev.map((e) => [e.orderNo, e.sub, e.total]), [["4000000001", "59.98", "64.93"], ["4000000002", "59.98", "64.93"], ["4000000003", "", "64.93"], ["4000000004", "1234.56", "1,336.41"], ["4000000005", "159.98", "165.83"], ["4000000006", "", "53.48"]]);
-  assert.deepEqual(ev[0], Object.assign({ account: "acct.one@example.com", store: "target", storeName: "Target", orderNo: "4000000001", item: "Sample Booster Bundle", qty: "2", total: "64.93", sub: "59.98", stage: "placed", at: "2026-11-15" },
-    TRK ? { tracking: [] } : {}));
+  // From 1.9.164 an order with tracking numbers sends them too (alert-tracking.test.mjs); these have none, so the events are as before.
+  assert.deepEqual(ev[0], { account: "acct.one@example.com", store: "target", storeName: "Target", orderNo: "4000000001", item: "Sample Booster Bundle", qty: "2", total: "64.93", sub: "59.98", stage: "placed", at: "2026-11-15" });
 }
 
 // ---- The pretend license worker ----
