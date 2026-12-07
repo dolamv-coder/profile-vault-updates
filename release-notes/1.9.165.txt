@@ -1,0 +1,1 @@
+The Dashboard can now sort your orders by address: pick Address A–Z next to Sort to see each address's orders together, with how many went there and their total. Apartments of one building, and the different ways its address is written, usually count as one. Select on an address ticks all of its orders, and the search box finds orders by their address too.

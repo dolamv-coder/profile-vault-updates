@@ -114,18 +114,16 @@ async function session(name, opts) {
     ctx, page,
     ev: (fn, arg) => page.evaluate(fn, arg),
     // As it reads: the stores' marks are pictures (Costco's C isn't read).
-    text: (sel) => page.$eval(sel, readText),
+    text: (sel) => readIn(page, sel),
     toasts: () => page.evaluate(() => window.__toasts.slice()),
     clearToasts: () => page.evaluate(() => { window.__toasts.length = 0; document.querySelectorAll(".toast").forEach((t) => t.remove()); }),
     // Asks the worker now, as Submit does every minute.
     refresh: () => page.evaluate(() => window.__t.refreshSlotAllow(true)),
     async submit() { await page.click('#side [data-id="submit"]'); await page.waitForSelector("#main .sub-act"); },
     // Each store section, as it reads: [name, the line under it, its count, the tools' words, Select all off].
-    stores: () => page.$$eval("#main .sub-store", (ss) => ss.map((x) => [x.querySelector(".store-title").textContent.trim(), x.querySelector(".sub-ttl .item-sub").innerText.replace(/\s+/g, " ").trim(),
-      x.querySelector(".store-count").innerText.replace(/\s+/g, " ").trim(), (x.querySelector(".store-tools .item-sub") || {}).textContent || "", !!(x.querySelector('[data-act="sel-store"]') || {}).disabled,
-      (x.querySelector(".sub-full") || {}).textContent || ""])),
+    stores: () => page.evaluate(`(${storesOf})([...document.querySelectorAll("#main .sub-store")])`),
     // The panel's line as it reads (the stores' marks are pictures: Costco's C isn't read).
-    allow: () => page.$eval("#main .sub-allow", readText),
+    allow: () => readIn(page, "#main .sub-allow"),
     selected: (k) => page.evaluate((k) => (window.__t.S.slots || []).filter((x) => x.endsWith("@" + k)).length, k),
     setSlots: (list) => page.evaluate((list) => { const T = window.__t; T.S.slots = list.map(([p, k]) => T.slotKey(p, k)); T.persist(); T.render(); }, list),
     until: async (cond, what, ms = 10000) => { for (const t0 = Date.now(); !(await cond());) { if (Date.now() - t0 > ms) throw new Error("waited too long for " + what); await new Promise((r) => setTimeout(r, 25)); } },
@@ -134,6 +132,22 @@ async function session(name, opts) {
   return s;
 }
 const P = "#layers .panel";
+// Request more slots, open with its first focus landed: openLayer puts the cursor in the Target box 60 ms after the window
+// opens, and typing in another box before that landed the text in Target's under load ("2520" for 25 typed at Pokémon Center).
+async function openRequest(s) {
+  await s.page.click('#main .sub-allow [data-act="slot-request"]');
+  await s.page.waitForFunction(() => document.activeElement && document.activeElement.id === "sr-n-target");
+}
+// Found and read in one evaluation: Submit asks the worker as it's drawn, and an answer coming in draws #main again, which
+// between $eval's two steps (finding the element, then reading it) left the panel read detached, as its raw text with
+// Costco's C ("per store:Target 20Pokémon Center 20CCostco 20…"): CI on 1.9.165, and 1 run in 12 here under load.
+const readIn = (page, sel) => page.evaluate(`(${readText})(document.querySelector(${JSON.stringify(sel)}))`);
+// Each store section, as it reads: [name, the line under it, its count, the tools' words, Select all off, the full note].
+function storesOf(ss) {
+  return ss.map((x) => [x.querySelector(".store-title").textContent.trim(), x.querySelector(".sub-ttl .item-sub").innerText.replace(/\s+/g, " ").trim(),
+    x.querySelector(".store-count").innerText.replace(/\s+/g, " ").trim(), (x.querySelector(".store-tools .item-sub") || {}).textContent || "", !!(x.querySelector('[data-act="sel-store"]') || {}).disabled,
+    (x.querySelector(".sub-full") || {}).textContent || ""]);
+}
 // An element's text as it reads: the stores' marks are pictures (Costco's C isn't read), hidden for the moment it's read.
 function readText(e) {
   const marks = [...e.querySelectorAll(".smark")];
@@ -176,7 +190,7 @@ try {
     assert.deepEqual([await s.selected("target"), await s.selected("pokemoncenter"), await s.selected("costco")], [20, 4, 3]);
     const st = await s.stores();
     assert.deepEqual(st.map((x) => [x[2], x[4], x[5]]), [["3 / 20 selected", false, ""], ["4 / 20 selected", false, ""], ["20 / 20 selected", true, "Limit reached"]]);
-    assert.equal(await s.page.$eval("#main .p-kpis", (e) => e.innerText.replace(/\s+/g, " ").trim()), "31 profiles 27 selected");
+    assert.equal(await s.text("#main .p-kpis"), "31 profiles 27 selected");
     assert.match(await s.text("#main .sub-act-ttl"), /^27 new picks ready to send$/, "27 on, over 20 across stores, is fine");
     assert.ok(!(await s.toasts()).some((t) => /limit/.test(t)), "no toast about a limit");
   });
@@ -237,8 +251,7 @@ try {
   await test("the request window: a row for Target, Pokémon Center and Costco, each with Now and a box at its limit", async () => {
     W.limit = perStore(20, 20, 20);
     await s.refresh();
-    await s.page.click('#main .sub-allow [data-act="slot-request"]');
-    await s.page.waitForSelector(`${P} #sr-n-target`);
+    await openRequest(s);
     assert.equal(await s.text(`${P} .panel-head h2`), "Request more slots");
     assert.match(await s.text(`${P} .panel-body`), /^Each store has its own slot limit\. Put the number you need at each store; the seller gets your request and can approve it\. Store Your limit You need Target Now 20 Pokémon Center Now 20 Costco Now 20 Leave a store at its number to keep it as it is\. Your name Note \(optional\)$/i);
     assert.deepEqual(await ROWS(s), [["target", "Target", "Now 20", "20"], ["pokemoncenter", "Pokémon Center", "Now 20", "20"], ["costco", "Costco", "Now 20", "20"]]);
@@ -322,8 +335,7 @@ try {
     await s.refresh();
     await s.until(async () => (await s.toasts()).includes("You can now use 31 slots at Target, 26 at Pokémon Center and 41 at Costco"), "the toast");
     // The window starts at the new limits.
-    await s.page.click('#main .sub-allow [data-act="slot-request"]');
-    await s.page.waitForSelector(`${P} #sr-n-target`);
+    await openRequest(s);
     assert.deepEqual((await ROWS(s)).map((r) => [r[2], r[3]]), [["Now 31", "31"], ["Now 26", "26"], ["Now 41", "41"]]);
     await s.page.fill(`${P} #sr-n-target`, "30");
     await s.page.click(`${P} #sr-go`);
@@ -390,8 +402,7 @@ try {
     await s.refresh();
     W.limit = perStore(30, 20, 20);
     W.answer = real({ target: 30, pokemoncenter: 20, costco: 20 });
-    await s.page.click('#main .sub-allow [data-act="slot-request"]');
-    await s.page.waitForSelector(`${P} #sr-n-target`);
+    await openRequest(s);
     assert.deepEqual((await ROWS(s)).map((r) => r[2]), ["Now 20", "Now 20", "Now 20"], "the page's numbers, from before");
     await s.page.fill(`${P} #sr-n-pokemoncenter`, "25");
     let [req] = await Promise.all([s.page.waitForRequest((r) => new URL(r.url()).pathname === "/slots/request"), s.page.click(`${P} #sr-go`)]);
@@ -403,8 +414,7 @@ try {
     await s.refresh();
     W.limit = perStore(20, 20, 20);
     W.answer = real({ target: 20, pokemoncenter: 20, costco: 20 });
-    await s.page.click('#main .sub-allow [data-act="slot-request"]');
-    await s.page.waitForSelector(`${P} #sr-n-target`);
+    await openRequest(s);
     assert.deepEqual((await ROWS(s)).map((r) => r[2]), ["Now 30", "Now 20", "Now 20"]);
     await s.page.fill(`${P} #sr-n-pokemoncenter`, "25");
     await s.clearToasts();
@@ -417,8 +427,7 @@ try {
     W.limit = perStore(20, 20, 20);
     await s.refresh();
     W.answer = real({ target: 30, pokemoncenter: 20, costco: 20 });
-    await s.page.click('#main .sub-allow [data-act="slot-request"]');
-    await s.page.waitForSelector(`${P} #sr-n-target`);
+    await openRequest(s);
     await s.page.fill(`${P} #sr-n-target`, "25");
     await s.page.click(`${P} #sr-go`);
     await s.page.waitForFunction(() => document.querySelector("#sr-err").textContent);
@@ -431,8 +440,7 @@ try {
     W.limit = perStore(20, 20, 20);
     await s.refresh();
     W.answer = acceptRequest({ target: 20, pokemoncenter: 20, costco: 20 });
-    await s.page.click('#main .sub-allow [data-act="slot-request"]');
-    await s.page.waitForSelector(`${P} #sr-n-target`);
+    await openRequest(s);
     await s.page.waitForFunction(() => document.querySelector("#layers .panel").contains(document.activeElement));
     const n = W.requests.length;
     await s.page.fill(`${P} #sr-note`, "Line one");
@@ -462,7 +470,7 @@ try {
   await test("the worker answering a request already waiting, and its 400 and 429 words, shown in the window", async () => {
     W.limit = perStore(20, 20, 20);
     await s.refresh();
-    const open = async () => { await s.page.click('#main .sub-allow [data-act="slot-request"]'); await s.page.waitForSelector(`${P} #sr-n-target`); };
+    const open = () => openRequest(s);
     await open();
     W.answer = () => [400, { error: "Ask for a number above your limit at one store at least." }];
     await s.page.fill(`${P} #sr-n-target`, "22");
@@ -562,8 +570,7 @@ try {
     const wide = () => s.ev(() => ({ doc: document.documentElement.scrollWidth, win: window.innerWidth }));
     let w = await wide();
     assert.ok(w.doc <= w.win, JSON.stringify(w));
-    await s.page.click('#main .sub-allow [data-act="slot-request"]');
-    await s.page.waitForSelector(`${P} #sr-n-target`);
+    await openRequest(s);
     const fit = await s.ev(() => {
       const panel = document.querySelector("#layers .panel"), body = panel.querySelector(".panel-body") || panel, pr = body.getBoundingClientRect();
       const ins = [...panel.querySelectorAll(".sr-in, .sr-st, .sr-now")].map((e) => e.getBoundingClientRect());

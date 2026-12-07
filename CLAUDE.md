@@ -3139,7 +3139,9 @@ From 1.9.158 **each store has its own slot limit** and **a Target store login do
     request window's rows and checks, the exact body (only the stores changed), a limit the seller changed meanwhile, Enter,
     the line while it waits, approved and declined, a request for a total, the worker's answers, a stale cap click, the
     owner's Send accounts, an older worker's answer and the monthly plan's (1.9.157's Submit), and phones at 375, 360 and
-    320 px wide.
+    320 px wide. It reads Submit's panel in one evaluation (`readIn`: an answer coming in draws `#main` again, which detached
+    the panel between `$eval`'s two steps, so it read as raw text: CI on 1.9.165) and types in the request window only once
+    its first focus has landed (`openRequest`: under load, 25 typed at Pokémon Center went into the Target box).
   - `target-inbox`: the editor at Target, Costco and Pokémon Center (the tag and line, Save with no inbox, a password typed,
     a saved inbox typed by hand or ticked by the account's email, dropping an inbox), Store logins in all three layouts
     (Add inbox, the counts, the warning, the filter, the sidebar's and phone's light), Submit's window and files (no
@@ -3451,6 +3453,121 @@ was told to send it back).
   dates kept (for every page), an event without tracking changing none, the purge after 60 days, and (payments on) trackOnly
   never billing or voiding a line.
 - Orders gain `buyerTrk`, and settings `sellerTrkSince`, which 1.9.112 syncs as they are.
+
+From 1.9.165 the Dashboard can **sort by address** (the owner, 2026-12-07: "Add feature in Dashboard to be able to sort orders by
+addresses"; from a mockup, their choices: "just newest first and address A-Z", "Apartments should count as one", "Allow search bar
+feature to be able to sort out addresses").
+- **Sort** (`.o-sort`, in the toolbar before Delete N canceled; only while orders are shown): chips Newest first (as before, the
+  default; on Delivered, 1.9.163's order) and Address A–Z (`data-act="order-sort"`). The choice is this device's own, as the
+  Showing period is: `S.settings.orderSort` ("newest" or "addr", `orderSortOf`), in `LOCAL_SETTINGS`, so never synced.
+- **An address is its building** (`orderAddrOf`, memoised by the saved `shipAddr` in `ORDER_ADDR_MEMO`, which locking clears):
+  Send to buyer's `shareAddrKey` of it as `orderAddrPrep` writes it, without a country line after the state and ZIP (United
+  States), so Jig's spellings of one building (Dr and Drive, a unit on a line of its own, Jig for Pokémon Center's bare number) and
+  its apartments and suites are one. None for an order with no address.
+  - `orderAddrPrep` writes what the key would miss, none of it changing which building an address is: runs of spaces as one; ½ as
+    1/2; unit words as USPS writes them (Apto and Apartamento as Apt, Edif as Bldg, Piso as Fl, Oficina as Ofc, PMB as #); a state
+    written out as its code (Texas as TX, D.C. as DC; not a city named like a state right after the street with no state written,
+    1600 Pennsylvania Ave NW, Washington 20500, which stays as written); no ZIP+4; a comma before the state.
+  - A part that's only a unit (Apt 4, Apt 4 B, Bldg 3 Apt 4, 2nd Floor, 2do Piso, PH 2, Rear; `orderUnitPart`, only for a part of
+    40 characters at most, as its pattern backtracks for hours on a long run like Fl1-Fl1-…-Fl1.) goes when another part has a
+    house number: digits at the start (`ORDER_HOUSE`: 12, 12B, 12-14, 1234-A or a grid number, never an ordinal, 1-A or 7-Eleven),
+    the street's number written as a word (below), or after a street word in Spanish and a name (`ORDER_CALLE_NO`: Calle Luna 12,
+    Calle Luna #12); never a road's # or kilometre (Hwy #59, Carr 2 Km 1.3) or a town's, park's or company's name (Three Rivers,
+    Two Rivers MHP), so a park's Lot 5 beside them stays. One that's only #N goes only where a part starts with a house number and
+    has a street type (Calle Luna, #12's number is the house's; so it is beside 1-A, 2do Piso or 7 Seas Logistics).
+  - Units at the end of the street's line come off (`orderUnitsOff`: the key's own, and `ORDER_UNIT_END`'s 2nd Fl, Upper, Lower,
+    Rear, Bsmt, PH 2, Apt 4 B, Flr 3; not Front or Side, which can end a street's name), from a part that starts with a house
+    number, while a street type is left before them; after a street word in Spanish only where the house number comes right
+    before it or its direction (`ORDER_CALLE_LEAD`: 150 Calle A Apt 4, 513 N Calle A Fl 2; not 2da Calle #12, 65 Infanteria
+    Avenida #12 or 12 de Octubre Calle #5, where the number before is the street's name and the # is the house's).
+  - A house number written as a word (One, Two or Three: no further, as streets are named Seven Mile Rd and Ten Eyck St) is read as
+    digits on the one part that starts with one and has a street type, never the city (the part before a state of its own: Two
+    Harbors, Three Lakes), and only where no other part has a number (N85W16110 Appleton Ave, Box 12, Hwy 59, Calle Luna #12, 7
+    Seas Logistics) and no unit line is a park's Lot or Space or a #N line; the header writes the word back.
+  - An address longer than 300 characters isn't read: it's its own group, by its text.
+  - A Puerto Rico street address with no urbanization is read when it's only its street and city (`shareAddrKey`'s third
+    argument, `{noUrb:true}`, the Dashboard's only): the same street and number in two urbanizations, written without one, read
+    alike anyway, and a line beside them could be an urbanization written without Urb (Alturas de Monte Brisas), so with one it
+    goes as written (below), a company line too.
+  - A condominium or urbanization line with units at its end (Cond Ashford Apt 1105, Cond Parque Bldg 1 Apt 4) is the
+    condominium: its key is taken again without them, as many as it has.
+  - A unit on line 1 of a street with no type (100 Broadway Apt 3) keeps its own group, as `shareAddrKey` keeps it (it can't tell
+    12000 N RM 620 from a room).
+  - The key takes the first part that starts with a house number and has a street type for the street, else the only one that
+    starts with a number. The Dashboard goes by it only while no other part could be the street (`orderAddrDoubt`): two parts
+    that start with a house number and have a street type (3 Rivers Credit Union over 456 Oak Ave), or one with no type beside a
+    part with one (7 Seas Logistics over One Ocean Ter or Calle Luna) go as written (below).
+  - **What the key still can't read**, or whose street it can't tell (a house number after the street, Calle Buena Vista #12; by
+    the kilometre, Carr 2 Km 1.3; on a line of its own, HC 1, #15; a grid number, N85W16110 Appleton Ave; a letter after a hyphen,
+    1234-A Oak Ridge Dr; no ZIP; Puerto Rico with no urbanization and more than its street and city; two lines that could each be
+    the street) goes by its parts as `orderAddrPrep` left them, the street's units off, written as they are (`orderAddrRest`).
+    Nothing else comes off or is rewritten, as it could be what tells two houses apart, so a company line stays there, and a line
+    that's only a unit where no part has a house number the Dashboard can tell (Four Main St, Apt 4). Its key is those words
+    (`orderAddrText`: no case, accents or punctuation, but a decimal point or a fraction's slash between digits stays: Km 1.3 isn't
+    Km 13). The third review found 3ef28f5's version of this merging Calle Buena Vista #12 and #14 (it took the house number for a
+    unit), Km 1.3 and 13, and 123½ and 123, and splitting and naming apartments. The fourth found 020736c's reading One, Two or
+    Three on a town (Two Harbors, MN: every Box, Lot and rural number there one group), a mall's or a company's line, dropping a
+    park's Lot line beside a town or road named so (or Hwy #59), a #N line beside 2do Piso or 1-A, and the # after 2da Calle; taking
+    a company's numbered line for the street; splitting 2nd Fl or Upper on the street's line from its building; and a pattern
+    that backtracked for hours.
+  - Fuzzes: 700 made-up buildings written 12 ways each (units, Jig's spellings, company lines, capitals, ZIP+4, United States
+    lines, a state written out; with two generators of random numbers) and the third review's 2,456 hostile writings (Puerto
+    Rico's addresses street first and by the kilometre, #N lines, house numbers in words, grid numbers, condominiums, North St,
+    halves) put no two buildings in one group, and split only house numbers written as words past Three and One, Two or Three
+    with a #N line of its own (One Main St, # 5: a #N line can be the house's, so the word isn't read there). Every writing in them
+    has its city: one building written with and without its city line (88 Lakeview Ave, FL 33602) is two groups, as the city is
+    in the key. 20,000 random address-like strings and crafted ones (that run of Fl1-, 10,000 spaces, 20,000 hyphens) each take a
+    few milliseconds at most.
+  - `shareAddrKey(addr, at, opts)` takes an optional object it fills with what it read, as written (`line1` without what the key
+    leaves out, `urb`, `city`, `st`, `zip`), and the Dashboard's `opts`; without `opts` its return value is unchanged (6,871
+    made-up addresses gave the same keys as 1.9.164's, with and without the object), so Send to buyer, forwarding and the Excel
+    export are as before.
+- **Address A–Z** (`renderOrders`): after the filters and the usual order, each address's orders together in that order, the
+  addresses A to Z by the street's name, then the house number, then the city, state and ZIP (`orderAddrSortKey`, `natural`:
+  88 Lakeview Ave before 1234 Oak Ridge Dr; a half number is the house number's: 123, 123 1/2, then 125 Main St; so are a grid
+  number, under Appleton for N85W16110 Appleton Ave, a letter after a hyphen, under Oak after 1234 for 1234-A Oak Ridge Dr, and a
+  word, under Main as 1 for One Main St), the orders with no address last. `ORDERS_SHOWN` is that order, so Shift+click, Select all, Ctrl+A and dragging go by what's shown.
+- **Each address's header** (`orderAddrHeadHTML`, `.o-ahead`): the building as its key read it (`orderAddrLabel`: `at`'s line 1,
+  then the urbanization, city, state and 5-digit ZIP, written as the Excel export writes an address, `oxCanon`), so a company
+  line before the street, a unit, a bare number or a unit taken for the city (501 Pine St, Apt 3, SEATTLE WA 98101) never
+  stands in for the building, and Puerto Rico's urbanizations stay apart (one with no city line after it isn't written twice). For
+  an address the key can't read, its parts as `orderAddrRest` writes them (above): a company line there (before a Puerto Rico
+  street with no urbanization, or beside Four Main St), or a unit with no house number the Dashboard can tell, can show.
+  The header shows the way most of its orders in the period, inbox and
+  store write it (so it reads the same whatever the status or search; a store picked can change it); "N orders", their
+  total without the canceled ("(1 canceled not counted)", or "1 canceled" with no total), "To" the names (three at most, then
+  "and N others"), "written N ways" when its orders write it more than one way (apartments count), and **Select N**
+  (`order-sel-addr`, by `ORDER_GROUPS`), which ticks or unticks its orders; `syncOrderSel` keeps it in step. The label is a
+  heading (level 2) for screen readers, and Select N's name starts with what it shows ("Select 3 orders to …", WCAG's label in
+  name). Its words are `--ink-2` (`--ink-3` is under 4.5:1 on `--sheet-2`; lowest 5.8:1).
+- **The search box finds addresses** (its placeholder "Search orders or addresses"): an order whose address as written, or its
+  header's words, has what's typed from the start of one of its words, without case, accents or punctuation (`addrSearchText`:
+  "1234 oak ridge dr austin" finds "1234 Oak Ridge Dr, Austin", "aus" finds Austin, "tin" doesn't: a row doesn't show its
+  address, so a match inside a word would look random), beside what it found before (store, item, order number, name, buyer,
+  card). Typed punctuation alone finds no address, and searching one apartment doesn't bring in the rest of its building (its
+  header doesn't name it), though a number typed last also finds the longer ones it starts (apt 1 finds Apt 12 and Apt 1105
+  until more is typed after it, as in apt 1 boise).
+- **Tests:** `address-sort.test.mjs` (in CI after the tracking one's) runs the page in Chromium on made-up orders: the Sort row,
+  the groups and every header's words, Jig's spellings and two apartments as one building, the same street in another ZIP, no
+  address last, Shift+click, Select all, Select N and dragging across headers, a status and a store picked, the search (as
+  written, as a header says it, any case, accents, punctuation), an address changed, three names at most, the choice kept across
+  a lock and a reload and never in what sync sends, the addresses forgotten at lock, the words' contrast in all five themes, and
+  phones 375 and 320 px wide; and the shapes the review found: a grid address and Jig for Pokémon Center's bare numbers with their
+  units, "City ST ZIP" with no comma and a unit on its own line, a company line, Puerto Rico's urbanizations, a United States
+  line, half numbers, streets with no type, and searching one apartment; and the second review's: two streets after one floor
+  line, Puerto Rico's urbanizations with the state written out, an unreadable address's apartments, a city on the state's line,
+  condominium lines (first, second, or the apartment on the street line), an urbanization with no city line, and apt 1 finding
+  Apt 12; and the third review's: houses written street first, by the kilometre, on a line of their own or by Wisconsin's grid,
+  half numbers, North St and N St, unit words in Spanish, condominium lines with two units, private mailboxes, D.C., no ZIP,
+  house numbers in words beside a company line, Puerto Rico with no urbanization (with a company line, and urbanizations written
+  without Urb), and Send to buyer's key as it was; and the fourth review's: towns named Two Harbors, Three Points and Three Rivers
+  (a Box, a Lot or Space in a park, a house number after the street, a rural number), a company named One Way Courier over grid
+  addresses, a park's Lot beside Hwy #59 or Two Rivers MHP, #N lines beside 2do Piso and 1-A, 2da Calle #12 and 65 Infanteria
+  Avenida #12, 513 N Calle A Fl 2, two companies' numbered lines, 2nd Fl, Apt 4 B and PH 2 on the street's line, a two-family
+  house's Upper and Lower, a city named like a state, 1234-A's place, and crafted addresses read at once. It fails if the newest
+  page has no `orderSortOf`.
+- The release note says apartments and spellings "usually" count as one: streets with no type keep their line-1 apartments apart.
+- Settings gain `orderSort`, this device's only.
 
 From 1.9.65, Settings → Web version & sync keeps a vault in step across the
 desktop app, the web version and other computers. The license worker stores
