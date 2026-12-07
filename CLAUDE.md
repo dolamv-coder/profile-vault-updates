@@ -3415,9 +3415,10 @@ was told to send it back).
   `alertLastDay`, the newest of its date, `statusAt` and its steps' dates). A request that fails marks nothing.
 - **Only from a caught-up copy** (the review of 1.9.164: two seller computers, one behind on sync, sent its older list and put
   back a number taken off on the other, for good): as Send to buyer's `shareWait`, with sync on the numbers go only while
-  `sellerCaughtUp()` and no round runs. Behind, the steps go without `tracking` (the worker leaves the order's alone),
-  `buyerTrk` isn't noted and no trackOnly goes; `OALERT.trkWant` asks for a round (`syncSoon`), and `alertTrkSynced`, from
-  `syncExclusive` with the others, runs it again once one has caught up, which sends the numbers as trackOnly. Within the
+  `sellerCaughtUp()` and no round runs. Behind, the steps go without `tracking` (the worker leaves the order's alone), a
+  `buyerTrk` that was unset becomes `"[]"` (one noted stays) and no trackOnly goes; `OALERT.trkWant` asks for a round
+  (`syncSoon`), and `alertTrkSynced`, from `syncExclusive` with the others, runs it again once one has caught up, which sends
+  the numbers as trackOnly, whatever the order's age. Within the
   30 seconds `sellerCaughtUp` allows, both computers changing the numbers differently is left: the merge then keeps one side's.
 - **What the buyer sees:** the page asks `GET /alerts?trk=1&since=` (the worker gives an alert's tracking only to pages that
   ask), from the oldest of `sellerSince`, `sellerDetSince` and its own synced `sellerTrkSince` (from `SELLER_TRK_FROM`,

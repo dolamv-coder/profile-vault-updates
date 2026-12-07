@@ -3,11 +3,12 @@
 // them"). Send to buyer sent them from 1.9.138; an order on an account the seller gave a buyer (order alerts, POST /alerts)
 // brought its steps only. Now:
 // - the seller's FAFO (reportOrderAlerts, the desktop app's: its own code runs here, outside the browser, as billing.test.mjs
-//   runs it) sends the order's numbers (alertTracking: five at most) with each step, and again as trackOnly when only they
-//   changed (o.buyerTrk is what was sent); numbers that went nowhere yet (an order alerted before 1.9.164) only for an order with
-//   something in the last ALERT_TRK_DAYS (alertLastDay); only from a copy caught up with the online one, as Send to buyer's
-//   (the review of 1.9.164: a seller's other computer, behind, undid a number taken off), else the steps go without them and a
-//   caught-up run sends them; a request that fails marks nothing;
+//   runs it) sends the order's numbers (alertTracking: five at most) with a step when they're news for this copy (o.buyerTrk is
+//   what was sent), and as trackOnly when only they changed after something was noted; numbers that went nowhere yet (an order
+//   alerted before 1.9.164) only for an order with something in the last ALERT_TRK_DAYS (alertLastDay); only from a copy caught
+//   up with the online one, as Send to buyer's (the review of 1.9.164: a seller's other computer, behind, undid a number taken
+//   off), else the steps go without them, noting "[]", and a caught-up run sends them as trackOnly whatever the order's age; a
+//   request that fails marks nothing;
 // - the buyer's FAFO asks with trk=1 (the worker gives an alert's tracking only to pages that ask) and puts the numbers on the
 //   order from rows with tracking only (applySellerAlerts, sellerDetailsApply: a missing ship-to leaves what the seller sent
 //   before, or the buyer typed), and shows them on the Dashboard.

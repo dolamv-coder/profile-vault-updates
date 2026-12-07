@@ -12554,10 +12554,11 @@ function scheduleAlerts(){
 // with the vault's license key (sellerLic), as it sends slots; until then only the desktop app asked.
 const ALERT_STEPS = ["placed", "shipped", "arriving", "delivered", "canceled"];
 // Tracking numbers on order alerts (1.9.164; the owner, 2026-12-07: "Add feature to where all Buyer's can see tracking number if
-// they got a checkout or if I send it to them"): each event carries the order's numbers (five at most, as Send to buyer's), which
-// the worker keeps with the order's details and the buyer's FAFO shows (sellerDetailsApply, from 1.9.138). One whose numbers
-// changed after they went is sent again as trackOnly; one whose numbers went nowhere yet (o.buyerTrk unset: alerted before 1.9.164,
-// or while this copy was behind) only while something happened to it in the last ALERT_TRK_DAYS (the worker keeps alerts 60).
+// they got a checkout or if I send it to them"): a step carries the order's numbers (five at most, as Send to buyer's) when they're
+// news for this copy (o.buyerTrk), which the worker keeps with the order's details and the buyer's FAFO shows (sellerDetailsApply,
+// from 1.9.138). Numbers that changed after something was noted (a step that went without them notes "[]", also while this copy
+// was behind) go as trackOnly whatever the order's age; ones that went nowhere yet (o.buyerTrk unset: alerted before 1.9.164) only
+// while something happened to the order in the last ALERT_TRK_DAYS (the worker keeps alerts 60).
 const ALERT_TRK_DAYS = 60;
 const alertTracking = (o) => (o.tracking || []).filter(t => t && t.number).slice(0, 5).map(t => ({number:String(t.number), carrier:String(t.carrier || "other")}));
 // The newest day anything happened to an order: placed, a step's email, its status.
@@ -12609,8 +12610,8 @@ async function reportOrderAlerts(){
     const trkFrom = new Date(Date.now() - ALERT_TRK_DAYS * 86400000).toISOString().slice(0, 10);
     // Tracking goes only from a copy that has caught up with the online one, as Send to buyer's does (shareWait; the review of
     // 1.9.164: a seller's other computer, behind on sync, sent its older list and undid a number taken off here). Behind, the
-    // steps go without it and buyerTrk isn't noted, so a caught-up run sends the numbers as trackOnly: a round is asked for, and
-    // alertTrkSynced runs this again from syncExclusive once it has caught up.
+    // steps go without it and an unset buyerTrk becomes "[]" (one noted stays), so a caught-up run sends the numbers as trackOnly
+    // whatever the order's age: a round is asked for, and alertTrkSynced runs this again from syncExclusive once it has caught up.
     const fresh = !syncOn() || (!SYNC.busy && sellerCaughtUp());
     if (!fresh){
       OALERT.trkWant = true;
@@ -12622,7 +12623,8 @@ async function reportOrderAlerts(){
       const acct = [o.sentTo, o.inbox].map(x => String(x || "").toLowerCase()).find(x => OALERT.accounts.has(x));
       if (!acct || !OALERT.accounts.get(acct).has(storeKeyOf(o))) continue;
       const step = ALERT_STEPS.includes(o.stage) ? o.stage : "placed";
-      // Its tracking numbers go with each step (1.9.164), and on their own when only they changed: o.buyerTrk is what was sent.
+      // Its tracking numbers go with a step when they're news (1.9.164), and on their own when only they changed: o.buyerTrk is
+      // what was sent.
       const trk = alertTracking(o), sig = JSON.stringify(trk.map(t => [t.number, t.carrier]));
       const base = {account:acct, store:storeKeyOf(o), storeName:orderStoreLabel(o), orderNo:o.orderNo, item:o.item || "", qty:String(o.qty || "1"), total:o.total || "", sub:orderSubBeforeTax(o), at:o.at || ""};
       // The order itself, then where it is now (a step it skipped, like out for delivery, isn't sent).
