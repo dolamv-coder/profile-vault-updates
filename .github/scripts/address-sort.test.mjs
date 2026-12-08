@@ -23,6 +23,7 @@ const cmp = (a, b) => { const x = a.split(".").map(Number), y = b.split(".").map
 const newest = readdirSync(root).map((f) => /^index-(\d+\.\d+\.\d+)\.html$/.exec(f)).filter(Boolean).map((m) => m[1]).sort(cmp).pop();
 const file = process.argv[2] || join(root, `index-${newest}.html`);
 const HTML = readFileSync(file, "utf8");
+if (!process.argv[2] && cmp(newest, "1.9.166") >= 0 && !/const orderStreetish = /.test(HTML)) { console.error(`${file} has no orderStreetish (1.9.166's address rules): update this test if that's on purpose`); process.exit(1); }
 if (!/const orderSortOf = /.test(HTML)) {
   if (!process.argv[2]) { console.error(`${file} has no orderSortOf: update this test if that's on purpose`); process.exit(1); }
   console.log(`${file}: no address sort, skipped`); process.exit(0);
@@ -557,6 +558,109 @@ try {
     const ms = await page.evaluate(() => ["Sam Sample, Fl1" + "-Fl1".repeat(36) + "., TX 78745", "12" + " ".repeat(10000) + "Main St Apt 4\nAustin, TX 78745",
       "Apt 1" + "-".repeat(20000) + "\nAustin, TX 78745"].map((a) => { window.__t.ORDER_ADDR_MEMO.clear(); const t0 = performance.now(); window.__t.orderAddrOf(a); return performance.now() - t0; }));
     assert.ok(ms.every((t) => t < 200), ms.join(", "));
+    assert.deepEqual(errors, []);
+    await ctx.close();
+  });
+
+  // The fifth review (after 1.9.165 shipped): El Camino Real's apartments, a name or company line beside a street with no type, a
+  // state written out after a town named One, Two or Three, Jig's dotted units and #fl, parks named with digits, a company's line over
+  // any street the key can't tell from it, #N after a number that names the street, towns written with digits, and 2 Flr. From
+  // 1.9.166 (orderStreetish): 1.9.165 is skipped.
+  if (!/const orderStreetish = /.test(HTML)) console.log("  --  the fifth review's shapes: skipped, a page before 1.9.166");
+  else await test("the fifth review's shapes: apartments one, every house apart, no town or park taken for the street", async () => {
+    const { ctx, page } = await vault({ width: 1280, height: 900 });
+    const A = (id, shipAddr) => ({ id, item: id, store: "target", at: "2026-12-05", stage: "placed", shipTo: "Pat Sample", shipAddr, total: "$5.00" });
+    await seed(page, [
+      A("ec1", "1234 El Camino Real Apt 5\nPalo Alto, CA 94306"), A("ec2", "1234 El Camino Real Apt 12\nPalo Alto, CA 94306"),
+      A("ec3", "1234 El Camino Real\nApt 5\nPalo Alto, CA 94306"), A("ec4", "1234 El Camino Real Ste 200, Palo Alto, CA 94306"),
+      A("ec5", "1234 El Camino Real #7\nPalo Alto, CA 94306"), A("cp1", "7408 SW Calle Primera Apt 2\nMiami, FL 33143"),
+      A("cp2", "7408 SW Calle Primera #2\nMiami, FL 33143"), A("if1", "65 Infanteria Avenida #12 Apt 3\nSan Juan, PR 00926"),
+      A("if2", "65 Infanteria Avenida #14 Apt 3\nSan Juan, PR 00926"), A("if3", "65 Infanteria Avenida\n#12\nLaredo, TX 78046"),
+      A("if4", "65 Infanteria Avenida\n#14\nLaredo, TX 78046"), A("ac1", "2a Calle #12\nUrb Villa Sol\nSan Juan, PR 00926"),
+      A("ac2", "2a Calle\n#14\nUrb Villa Sol\nSan Juan, PR 00926"), A("bw1", "Lakeview Medical Center\n100 Broadway\nNew York, NY 10006"),
+      A("bw2", "100 Broadway\nApt 9\nNew York, NY 10006"), A("bw3", "Pat Park\n100 Broadway\nApt 5\nNew York, NY 10006"),
+      A("bw4", "100 Broadway\n#4\nNew York, NY 10006"), A("sg1", "350 S 400 E\nLiberty Park Apartments\nSalt Lake City, UT 84111"),
+      A("sg2", "350 S 400 E\nApt 4\nSalt Lake City, UT 84111"), A("st1", "45 Elm St\nTwo Harbors, Minnesota 55616"),
+      A("st2", "45 Elm St\nTwo Harbors, MN 55616"), A("st3", "88 Lakeview Ave Austin, Texas 78745"),
+      A("st4", "88 Lakeview Ave Austin, TX 78745"), A("up1", "123 Main St Upper\nBuffalo, NY 14201"),
+      A("up2", "123 Main St Uppe.r\nBuffalo, NY 14201"), A("tp1", "Two Penn Plaza\nNew York, NY 10121"),
+      A("tp2", "Two Penn Plaza\n#fl5\nNew York, NY 10121"), A("tp3", "Two Penn Plaza\nSpc 19\nNew York, NY 10121"),
+      A("pk1", "Lot 12\n4 Seasons MHP\nLivingston, TX 77351"), A("pk2", "Lot 30\n4 Seasons MHP\nLivingston, TX 77351"),
+      A("pk3", "Three Oaks RV Park Lot 5\nLivingston, TX 77351"), A("pk4", "Three Oaks RV Park Lot 6\nLivingston, TX 77351"),
+      A("pk5", "Unit 5\nThree Oaks RV Park\nLivingston, TX 77351"), A("cu1", "3 Rivers Credit Union\n100 Broadway\nNew York, NY 10006"),
+      A("cu2", "3 Rivers Credit Union\n200 Broadway\nNew York, NY 10006"), A("cu3", "3 Rivers Credit Union\nMain St 123\nFort Wayne, IN 46802"),
+      A("cu4", "3 Rivers Credit Union\n456 Oak Ave Fort Wayne, IN 46802"), A("cu5", "3 Rivers Credit Union\n789 Elm St Fort Wayne, IN 46802"),
+      A("gs1", "7 Seas Logistics\nN85W16110 Appleton Ave\nMenomonee Falls, WI 53051"), A("gs2", "7 Seas Logistics\nW156N8480 Pilgrim Rd\nMenomonee Falls, WI 53051"),
+      A("cl1", "3 Rivers Credit Union\nCalle Luna\n#12\nSan Juan, PR 00926"), A("cl2", "3 Rivers Credit Union\nCalle Luna\n#14\nSan Juan, PR 00926"),
+      A("dt1", "Box 12\n2 Harbors, MN 55616"), A("dt2", "Box 14\n2 Harbors, MN 55616"),
+      A("dt3", "Lot 5\nSunset Acres\n2 Harbors, MN 55616"), A("dt4", "Lot 6\nSunset Acres\n2 Harbors, MN 55616"),
+      A("dt5", "Spc 12\nDesert Palms RV Park\n29 Palms, California 92277"), A("dt6", "Spc 30\nDesert Palms RV Park\n29 Palms, CA 92277"),
+      A("dt7", "123 Main St\n2 Harbors, MN 55616"), A("dt8", "123 Main Street\nApt 4\n2 Harbors, MN 55616"),
+      A("fl1", "Main St 123\n2 Flr\nAustin, TX 78745"), A("fl2", "Main St 125\n2 Flr\nAustin, TX 78745"),
+      A("nm1", "Drew Garcia\n5900 Fox Run Dr Tulsa, OK 74113"), A("nm2", "5900 Fox Run Dr Tulsa, OK 74113"),
+      A("sr1", "100 Main St\nSunset Ridge Apt 12\nAustin, TX 78745"), A("sr2", "100 Main St\nAustin, TX 78745"),
+    ]);
+    await page.click('[data-act="order-period"][data-id="all"]');
+    await sortBy(page, "addr");
+    const got = (await shown(page)).map((g) => [g.label, g.rows.slice().sort().join(" ")]);
+    assert.deepEqual(got, [
+      // A town written with digits is never the street: each box, lot or space there stays as written, and a house's header names it.
+      ["Box 12, 2 Harbors, MN 55616", "dt1"],
+      ["Box 14, 2 Harbors, MN 55616", "dt2"],
+      // A name, a company's or a complex's line with a street word beside a street with no type isn't a second street.
+      ["100 Broadway, New York, NY 10006", "bw1 bw2 bw3 bw4"],
+      // 2a is an ordinal (segunda): the # after Calle is the house's, on its line or its own.
+      ["2a Calle #12, Urb Villa Sol, San Juan, PR 00926", "ac1"],
+      ["2a Calle, #14, Urb Villa Sol, San Juan, PR 00926", "ac2"],
+      // El Camino Real's apartments are one, also #7: the number before El Camino is the house's.
+      ["1234 El Camino Real, Palo Alto, CA 94306", "ec1 ec2 ec3 ec4 ec5"],
+      // A state written out is read when the ZIP is that state's.
+      ["45 Elm St, Two Harbors, MN 55616", "st1 st2"],
+      ["5900 Fox Run Dr Tulsa, OK 74113", "nm1 nm2"],
+      // A number that names the street before Avenida (or Calle at the line's end): its # is the house's, its Apt a unit.
+      ["65 Infanteria Avenida #12, San Juan, PR 00926", "if1"],
+      ["65 Infanteria Avenida #14, San Juan, PR 00926", "if2"],
+      ["65 Infanteria Avenida, #12, Laredo, TX 78046", "if3"],
+      ["65 Infanteria Avenida, #14, Laredo, TX 78046", "if4"],
+      ["88 Lakeview Ave Austin, TX 78745", "st3 st4"],
+      ["Lot 5, Sunset Acres, 2 Harbors, MN 55616", "dt3"],
+      ["Lot 6, Sunset Acres, 2 Harbors, MN 55616", "dt4"],
+      // A park's name with digits isn't a house number: its lots stay apart.
+      ["Lot 12, 4 Seasons MHP, Livingston, TX 77351", "pk1"],
+      ["Lot 30, 4 Seasons MHP, Livingston, TX 77351", "pk2"],
+      ["100 Main St, Austin, TX 78745", "sr1 sr2"],
+      ["Main St 123, 2 Flr, Austin, TX 78745", "fl1"],
+      ["123 Main St, 2 Harbors, MN 55616", "dt7 dt8"],
+      // Jig's dotted Uppe.r is Upper.
+      ["123 Main St, Buffalo, NY 14201", "up1 up2"],
+      ["Main St 125, 2 Flr, Austin, TX 78745", "fl2"],
+      ["Three Oaks RV Park Lot 5, Livingston, TX 77351", "pk3"],
+      ["Three Oaks RV Park Lot 6, Livingston, TX 77351", "pk4"],
+      // Jig for Pokémon Center's #fl5 is a unit; its Spc beside a street numbered in words could be a park's space, so it stays.
+      ["Two Penn Plaza, New York, NY 10121", "tp1 tp2"],
+      ["Two Penn Plaza, Spc 19, New York, NY 10121", "tp3"],
+      // A company's line beside any street the key can't tell from it (no type, the city on its line, after the street, Calle Luna, #12):
+      // as written, each house apart.
+      ["3 Rivers Credit Union, 100 Broadway, New York, NY 10006", "cu1"],
+      ["3 Rivers Credit Union, 200 Broadway, New York, NY 10006", "cu2"],
+      ["3 Rivers Credit Union, 456 Oak Ave Fort Wayne, IN 46802", "cu4"],
+      ["3 Rivers Credit Union, 789 Elm St Fort Wayne, IN 46802", "cu5"],
+      ["3 Rivers Credit Union, Calle Luna, #12, San Juan, PR 00926", "cl1"],
+      ["3 Rivers Credit Union, Calle Luna, #14, San Juan, PR 00926", "cl2"],
+      ["3 Rivers Credit Union, Main St 123, Fort Wayne, IN 46802", "cu3"],
+      ["350 S 400 E, Salt Lake City, UT 84111", "sg1 sg2"],
+      // Wisconsin's grid streets beside a company: as written.
+      ["7 Seas Logistics, N85W16110 Appleton Ave, Menomonee Falls, WI 53051", "gs1"],
+      ["7 Seas Logistics, W156N8480 Pilgrim Rd, Menomonee Falls, WI 53051", "gs2"],
+      ["Spc 12, Desert Palms RV Park, 29 Palms, CA 92277", "dt5"],
+      ["Spc 30, Desert Palms RV Park, 29 Palms, CA 92277", "dt6"],
+      ["7408 SW Calle Primera, Miami, FL 33143", "cp1 cp2"],
+      ["Unit 5, Three Oaks RV Park, Livingston, TX 77351", "pk5"],
+    ]);
+    // Send to buyer's key is as it was.
+    assert.deepEqual(await page.evaluate(() => ["1234 El Camino Real Apt 5\nPalo Alto, CA 94306", "3 Rivers Credit Union\n100 Broadway\nNew York, NY 10006",
+      "45 Elm St\nTwo Harbors, Minnesota 55616", "Box 12\n2 Harbors, MN 55616"].map((a) => window.__t.shareAddrKey(a))),
+      ["1234 EL CAMINO REAL APT 5 PALO ALTO|94306", "3 RIVERS CREDIT UN 100 BROADWAY NEW YORK|10006", "", ""]);   // 1.9.165's
     assert.deepEqual(errors, []);
     await ctx.close();
   });
