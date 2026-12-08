@@ -798,36 +798,23 @@ alerts (above), on the desktop or the web.
 ## Target drawing wins
 
 From FAFO 1.9.167, **Target Raffle** lists the Target drawings ("You were selected in the drawing!") that a FAFO's inboxes
-won (the desktop app's v1.9.167 download looks for them). A win on an account you gave a buyer reaches that buyer too, the
-way order alerts do:
+won (the desktop app's v1.9.167 download looks for them). Each win stays in the FAFO whose inboxes found it.
 
-1. It needs **Order alerts for buyers** (above): the FAFO that sends order alerts is the one that passes wins on. After it
-   checks its inboxes, it sends this worker the wins it found on the accounts given out at Target (`POST /raffles`), each
-   with the account it went to.
-2. This worker keeps each one for the buyer whose Target slot has **that exact address**, given out and sent (as
-   `GET /alerts/accounts` lists it: another dot or +tag version of the same mailbox isn't that account), and their FAFO picks
-   it up (`GET /raffles`) for their Target Raffle, as "Won on an account your seller gave you".
-
-- **What reaches the buyer:** the product, when it was won, the deadline to buy it (in the time zone Target wrote it in) and
-  their profile on that slot. **Never the account's email** or the email itself: the account is kept here only as a hash, a
-  product name that carries it is refused, and the id the buyer gets is random.
-- **What doesn't:** a win on one of your own slots' accounts (`own`), on an account no buyer has at Target (`unknown`), from
-  before the account was given out (`before`), or from over 60 days ago (`old`). One already kept isn't sent twice
-  (`already`: the same email, or another email about the same win); a newer FAFO that reads the email better sends it again,
-  and the buyer's copy is updated under the same id (`updated`). A win stays with the buyer it was kept for.
-- **Kept 60 days** after the win, in the `raffle_wins` table, which `npm run db:init` (and the deploy Action) adds. Nothing
-  is billed, and nothing goes to your channel.
+- **None go to buyers** (from 2026-12-08, the owner: "Keep Target Raffle separate from buyer's link accounts"). Until then a
+  win on an account you gave a buyer was passed on to that buyer's FAFO (`POST /raffles`, `GET /raffles`); those were taken
+  back. `POST /raffles` (from FAFO 1.9.167) now answers each win `kept` and keeps nothing, `GET /raffles` answers none, and
+  the `raffle_wins` table, which nothing writes any more, is emptied by the hourly purge. FAFO 1.9.168 deletes the wins a
+  buyer's FAFO already had.
+- Nothing is billed, and nothing goes to your channel.
 
 ### Posting wins to Discord
 
 Each license sets its own (the owner: "Everyone sets their own"): in **Settings → Target Raffle**, any FAFO with a license
 can save a Discord webhook link (Discord's links only; it gets a test post when it's saved, and it's kept here and only ever
-shown masked). Each new win posts there once, whichever of that license's computers sends it, as an embed "🎉 Target drawing
-won" with the **Product**, **Won by** and **Buy by** (the deadline, and how long until it, in each reader's own time). Won by
-is the email that won, for a win found in that FAFO's own inboxes, or **"An account your seller gave you"** for a win its
-seller passed on, which never names the account. A win passed on posts as soon as it's kept, or later through the buyer's
-own FAFO when they save their link after it (`POST /raffles/mine`). A win whose deadline has passed, or with none that was
-won over 2 days ago, doesn't post.
+shown masked). Each new win posts there once, whichever of that license's computers sends it (`POST /raffles/mine`), as an
+embed "🎉 Target drawing won" with the **Product**, **Won by** (the email that won) and **Buy by** (the deadline, and how long
+until it, in each reader's own time). A win whose deadline has passed, or with none that was won over 2 days ago, doesn't
+post.
 
 - **Send test** posts a sample win, 10 a day per license.
 - At most 200 wins post a day per license; the rest wait for the next day. One Discord refuses is tried again by the next run.
@@ -839,7 +826,7 @@ won over 2 days ago, doesn't post.
   only) in `raffle_posts`.
 
 ```
-# Target drawing wins: how many each buyer got and how many are open, and the webhooks (never a product or account)
+# Target drawing wins: the webhooks for them (how many are set, the wins they posted, how many failed last)
 curl.exe -H "Authorization: Bearer YOUR_ADMIN_TOKEN" https://orbit-license.orbit-app.workers.dev/admin/raffles
 ```
 
@@ -1362,10 +1349,9 @@ total from an older FAFO, which gets the smallest store's limit, requests from b
 Approve and Deny pressed at once, the accounts a license can be given),
 submissions and collecting keys (Costco's as AYCD and Hayha, from FAFO with an AYCD list and without, and its logins
 with their inbox access, from FAFO 1.9.159 and from older ones with or without their Costco inbox access), pulled slots,
-Target drawing wins (only the order alerts' sender passes them on, to the buyer whose Target slot has that exact address,
-never the account, each answer per win, a newer parser's reading, 60 days, each license's webhook, Send test and its daily
-limit, a win posted once whichever computer sends it, a refused post tried again, 200 posts a day, and 503 for a key made by
-hand while GitHub's list can't be read), the Interests list (its pictures, the
+Target drawing wins (none kept for buyers: each `kept`, none served and the old rows purged; each license's webhook, Send
+test and its daily limit, a win posted once whichever computer sends it, a refused post tried again, 200 posts a day, and
+503 for a key made by hand while GitHub's list can't be read), the Interests list (its pictures, the
 products added to it once, the SKUs a batch carries, and picks sent on their own: the message and files, the same
 picks again, the daily limit, also sent at once, and a failed post), product pictures
 (against a stand-in catalog: exact names only, never a case, another edition or two that fit),

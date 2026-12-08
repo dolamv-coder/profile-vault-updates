@@ -456,45 +456,40 @@ alone (every store's rows of one account) from reading the whole table. Only
   below). A row Send to buyer wrote goes to every page as before. The buyer's Discord posts carry no tracking, as before. The review page
   (`/alerts/review/:id`) says the alerts carry the tracking numbers.
   Since 2026-12-07 (the owner: "make a new tab before 'settings' labeled Target Raffle… check what emails in each inbox won the
-  raffle from Target", wins on accounts the seller gave a buyer reaching that buyer with the product and the deadline only, then
-  "Can you add a webhook function in Target Raffle that also send winnings to a discord server using API link?", "Everyone sets
-  their own", "Product, deadline, email") the worker passes on **Target drawing wins** and posts wins to each license's own
-  Discord webhook (page 1.9.167, desktop 16):
-  - **`POST /raffles {wins:[{mail, account, store, product, cut, wonAt, due, tz, pv}]}`** (the alert sender only, 1 to 200, the
-    body at most 300,000 characters, read with a cap): a win on a Target slot row given out and sent with that exact address
-    (`email_norm`, never folded: accounts given out are often dot versions of one mailbox) is kept in D1 `raffle_wins` for that
-    buyer: the product (`raffleText`, 200 code points, `""` allowed; refused when it carries the account, `raffleLeaks`), when it
-    was won, the deadline (within 30 days of the win, else none) and its zone (CT, ET, MT or PT), their profile; never the
-    account (`acct` is a hash) or the email's id (`mail`, a hash of its Message-ID). The id buyers get (`wid`) is random. A
-    `store` or `pv` that's null counts as left out. Per win `sent`, `updated` (a higher `pv`, a newer page's reading, rewrites
-    it under the same id), `already` (the same email, or another about the same win: that buyer, account and product, with the
-    same deadline, or with none won within 2 days), `unknown`, `own` (the sender's own slot), `before` (won before `assigned_at`,
-    exactly), `old` (over 60 days) or `bad`, and `to` (`{id, profile}`, never the account). A win kept stays with its buyer.
-    Three reads and one D1 batch. `created_at`, which the buyer's cursor goes by, is now plus its place in the request, or one
-    after that buyer's newest row when that's later (an update moves it on too), so a buyer's rows never tie or go back and a
-    cursor can't pass a row it hadn't read.
-  - **`GET /raffles?since=`** (any license; 503 while GitHub's list can't be read): its wins newer than the cursor and won in the
-    last 60 days, 200 at a time (`{wins:[{id, store, storeName, profile, product, cut, wonAt, due, tz, createdAt}], now}`); rows
-    go 60 days after the win (purged by POST, GET and the webhook test at most hourly; `RAFFLE_PURGE_MS` is for `e2e.mjs`,
-    which checks `wrangler.toml` doesn't set it).
+  raffle from Target", then "Can you add a webhook function in Target Raffle that also send winnings to a discord server using
+  API link?", "Everyone sets their own", "Product, deadline, email") the worker posts **Target drawing wins** to each license's
+  own Discord webhook (page 1.9.167, desktop 16). Until 2026-12-08 it also passed a win on an account the owner gave a buyer on
+  to that buyer's FAFO, with the product and the deadline only; then the owner, with screenshots of wins marked "Passed on to the
+  buyer who has it": "Keep Target Raffle separate from buyer's link accounts", and asked, took back the 18 wins already passed
+  on (to 2 buyers; neither had a webhook, so none reached their Discord). Since then **no win goes to a buyer** (page 1.9.168):
+  - **`POST /raffles`** (the alert sender only, from pages 1.9.167; 1 to 200 wins, the body at most 300,000 characters, read with
+    a cap; 401, 403, 400 and 413 as before) answers each win `kept` (`{ok, kept, res, to}`, `to` all null), which such a page
+    stores in `raffleTold` and never sends again, nor shows as passed on, and writes and posts nothing.
+  - **`GET /raffles?since=`** (any license; 503 while GitHub's list can't be read) answers `{wins:[], now}`: none, for a buyer's
+    page 1.9.167.
+  - D1 `raffle_wins` (the wins kept for buyers until then) is written by nothing, and `rafflePurge` (at most hourly, on POST and
+    GET /raffles, /raffles/mine and the webhook test; `RAFFLE_PURGE_MS` is for `e2e.mjs`, which checks `wrangler.toml` doesn't
+    set it) deletes every row it still has, whatever its age. `raffleLeaks` (a product that carried the account), `raffleWid`,
+    `raffleOut` and the posts to a buyer's webhook as a win was kept are gone.
   - **`GET`/`PUT /raffles/webhook`** (each license's own: Discord's links only, a test post first, one change per 5 seconds,
     `masked` never the link), **`POST /raffles/webhook/test`** (a sample post to the link given or the saved one, 10 a UTC day,
-    D1 `raffle_tests`), **`POST /raffles/mine {wins, passed}`** (50 of each: a license's own open wins, with their account, and the
-    ids of open wins passed to it), each posted once as an embed "🎉 Target drawing won" with Product, Won by (the account, or "An
-    account your seller gave you") and Buy by (the deadline in its zone, and Discord's countdown); a win is open while its
-    deadline is ahead, or with none for 2 days after it was won (`raffleOpen`). `raffle_posts` by license, email id and account
-    hash; 200 posts a day; embeds go 10 to a message, under 5,500 characters (`raffleChunks`: Discord takes 6,000). Each claim
-    is a lease held until Discord accepts its message (`raffle_posts.sent`, in the table from the start; the review of
-    1.9.167: a request cut off between claiming and posting, by a D1 error, its client going or `waitUntil`'s 30 seconds,
-    left wins that never posted): a win another request holds answers "failed", one whose request stopped is taken over after
-    15 minutes (`RAFFLE_CLAIM_STALE_MS`; it may post twice if Discord took it just before the stop), and a refused post gives
-    back only its own call's claims, so the next run tries it again. The day's 200 count only the rows a call adds: a win whose
-    row the day already has (sent, or a claim never sent) takes no room, so a cut-off call's claims are taken over at the cap
-    too, while a new win waits (the second review), and each claim checks the day's 200 again in the claim batch's own
-    transaction, so two calls at once never pass them together (the third review: they could post 210). A buyer's `sent` win also posts to their webhook at once.
-    Nothing is billed or posted to the owner's channel.
-  - `/admin/raffles` (each buyer's wins and open ones, the webhooks; never a product or an account); the order alerts' review
-    page says the drawings' wins go on too. Tests: `e2e.mjs`'s Target drawing wins section.
+    D1 `raffle_tests`), **`POST /raffles/mine {wins, passed}`** (50 of each: a license's own open wins, with their account; a page
+    1.9.167's `passed` ids of the wins passed on to it, each `unknown`, or `bad` when not an id), each own win posted once as an
+    embed "🎉 Target drawing won" with Product, Won by (the account) and Buy by (the deadline in its zone, and Discord's
+    countdown); a win is open while its deadline is ahead, or with none for 2 days after it was won (`raffleOpen`).
+    `raffle_posts` by license, email id and account hash; 200 posts a day; embeds go 10 to a message, under 5,500 characters
+    (`raffleChunks`: Discord takes 6,000). Each claim is a lease held until Discord accepts its message (`raffle_posts.sent`, in
+    the table from the start; the review of 1.9.167: a request cut off between claiming and posting, by a D1 error, its client
+    going or `waitUntil`'s 30 seconds, left wins that never posted): a win another request holds answers "failed", one whose
+    request stopped is taken over after 15 minutes (`RAFFLE_CLAIM_STALE_MS`; it may post twice if Discord took it just before
+    the stop), and a refused post gives back only its own call's claims, so the next run tries it again. The day's 200 count
+    only the rows a call adds: a win whose row the day already has (sent, or a claim never sent) takes no room, so a cut-off
+    call's claims are taken over at the cap too, while a new win waits (the second review), and each claim checks the day's 200
+    again in the claim batch's own transaction, so two calls at once never pass them together (the third review: they could
+    post 210). Nothing is billed or posted to the owner's channel.
+  - `/admin/raffles` answers the webhooks only (`{hooks: {set, posted, failing}}`); the order alerts' review page no longer
+    names the drawings. Tests: `e2e.mjs`'s Target drawing wins section (every win `kept` and nothing written, read or posted;
+    rows from before served to no one and purged; a passed id `unknown`).
   Since 2026-11-06 (the owner's request, with a screenshot of two Target orders shipping to a buyer: "a function to share
   this a specific buyer that has FAFO… I want to send this to his Order page"; their choices: its updates too, the ship-to name
   and address with the tracking, remembering the address for future orders, never billed) the sender can also send any order
@@ -3679,7 +3674,7 @@ and a buyer sees the account only for wins in their own inboxes), right before S
   entries and 60 days never change (more goes under a new key); tidy (`raffleTidy`) deletes only by those and never rewrites
   what it doesn't know (`raffleV1` is only for acting); a new kind of entry, or a new reason not to pass a win on or post it,
   takes a new `src` or `v`, never a new flag on a v1 entry; `raffleTold`'s keys are `raffleWins`'; `raffleChecked`'s values are
-  numbers.
+  numbers. (1.9.168 deletes the seller's v1 entries, which nothing can bring back: below.)
 - **Multi-device:** checks, the seller's report, the buyer's poll and Discord posts run only from a copy that has caught up
   (`raffleCaughtUp`, `raffleWait`, `raffleSynced` in `syncExclusive`'s finally; the automatic check asks again before each
   mailbox, as an email sync meanwhile holds merges back, and Check inboxes waits at most 20 seconds at its start, then goes
@@ -3725,6 +3720,45 @@ and a buyer sees the account only for wins in their own inboxes), right before S
   offered or moved, with Clear all of Spam on and off.
 - Settings gain `raffleWins`, `raffleTold`, `raffleChecked` and `raffleSince` (which 1.9.112 syncs as they are), `raffleView`
   (this device only), and inboxes `raffleOk` (per device).
+
+
+From 1.9.168 Target Raffle is **kept apart from buyers**, and has **minimized sections** and **Date and Product pickers** (the
+owner, 2026-12-08, with screenshots of wins marked "Passed on to the buyer who has it · …" and a By product list of 126 wins:
+"Keep Target Raffle separate from buyer's link accounts", "Enable a feature to minimize product category so I don't have to
+scroll all the way down", "enable a way to filter date+product, not all products in that date", then "give option for buyer to
+minimize/maximize one section at a time and then an option to minimize/maximize ALL"; asked, they took back the wins already
+passed on, and approved the mockups as drawn).
+- **Kept apart:** the owner's FAFO no longer reports wins (`reportRaffleWins`, `raffleToReport` and `raffleSig` are gone) and a
+  buyer's no longer asks for them (`pollSellerRaffle`, `raffleMergeSeller`, `raffleBack` and its listeners are gone; the worker
+  keeps none and serves none, above). Rows show own wins only (`raffleRows`, `raffleCounts` and so the sidebar's count, and the
+  Discord posts, `raffleHookItems`, which sends no `passed`): no "Passed on to the buyer who has it" line, no Sent to buyers,
+  Seller's accounts or Your accounts count, the owner's note "Wins stay in your FAFO: none go to a buyer's FAFO, even on an
+  account you gave them." (a buyer's has no sentence about sellers), and Settings → Order alerts for buyers and Settings →
+  Target Raffle no longer mention them (its second sample post is an own win). `raffleLeaks` is gone from the page and the
+  worker.
+- **Taken back:** a buyer's FAFO deletes the seller's v1 wins (`raffleSellerKeys`, in the pure block; `raffleDropSeller`,
+  through `raffleWrite`, so their `raffleTold` entries go too) only from a copy that has caught up (`raffleCaughtUp`, `raffleWait`
+  "drop", `raffleSynced`): 10 seconds after unlock, and from `raffleTick` while one is there, as a device before 1.9.168 can sync
+  one in later. It's an exception to tidy deleting only by 600 entries and 60 days: nothing can bring one back, as the worker
+  serves none. `raffleTold` and `raffleSince` stay in the data, written by nothing.
+- **Minimize and maximize:** each section's header (`raffleHeadHTML`) has an arrow (`.rf-fold`, `aria-expanded`, "Minimize
+  <day or product>" or "Maximize …") and minimizes or maximizes it anywhere on it (`data-act="raffle-fold"` on the header too);
+  a minimized one keeps its counts, adds "· minimized" and shows no rows. Minimize all and Maximize all (`raffle-fold-all`, at the
+  bar's right) act on the sections shown, each off by `aria-disabled` when there's nothing to do, so a keyboard's focus stays on
+  it. What's minimized is this device's own, per view (`raffleMin` {date:[day keys], product:[product keys]}, 500 each, the
+  newest last, in `LOCAL_SETTINGS`, so never synced), kept across a lock; a new day or product shows maximized.
+- **Date and Product pickers** (`#rf-day`, `#rf-prod`, `.rf-pick`, as the Dashboard's inbox picker): each day with its wins
+  (newest first) and each product by name, counted after the search and the other picker (`raffleRows`' `days`, `products`,
+  `dayAll`, `prodAll`); together they narrow the list in either view (`RAFFLE.day`, `RAFFLE.pk`, cleared at unlock by
+  `raffleReset`), with "Showing N of M wins: <day> · <product>" and **Show all wins** (`raffle-unfilter`, which puts the focus on
+  the Date picker); the strip's counts never follow the pickers. A pick a search hides stays, at 0, with "No wins match … and
+  these picks." and both ways back; one whose wins have all gone is let go. A picker changed from the keyboard keeps the focus
+  (`raffleFocusOf`, by its `data-act`). On a phone (900px or less) the pickers share a row and the buttons take the next.
+- **Tests:** `raffle.test.mjs` (the rows with the pickers and `raffleSellerKeys` in node; in the web version the sections, the
+  pickers, the keyboard, the seller's wins hidden and deleted, with sync on only once caught up and again after an older
+  device syncs one in, and no GET /raffles; the owner's desktop FAFO sending no POST /raffles; the new words' contrast in all five
+  themes; phones) and the worker's `e2e.mjs`.
+- Settings gain `raffleMin` (this device only); nothing synced gains a field.
 
 From 1.9.65, Settings → Web version & sync keeps a vault in step across the
 desktop app, the web version and other computers. The license worker stores

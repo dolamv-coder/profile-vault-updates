@@ -418,7 +418,8 @@ CREATE TABLE IF NOT EXISTS alert_webhooks (
 -- Target drawing wins (page 1.9.167, desktop 16; the owner, 2026-12-07): a win the owner's FAFO found in its own inboxes on an
 -- account it gave a buyer, kept for the buyer whose Target slot has that account: the product, when it was won and the deadline,
 -- never the account. mail is the win email's id and acct a hash of the account, so the owner's computers report each once; wid
--- is random (what buyers get); pv is the page's parser version. Kept 60 days after the win.
+-- is random (what buyers get); pv is the page's parser version. Kept 60 days after the win. Unused since 2026-12-08 (the owner:
+-- "Keep Target Raffle separate from buyer's link accounts"): nothing writes it, and the worker's purge empties it.
 CREATE TABLE IF NOT EXISTS raffle_wins (
   mail TEXT NOT NULL, acct TEXT NOT NULL, wid TEXT NOT NULL, key_hash TEXT NOT NULL, store TEXT NOT NULL,
   profile TEXT NOT NULL DEFAULT '', product TEXT NOT NULL DEFAULT '', cut INTEGER NOT NULL DEFAULT 0,

@@ -3561,8 +3561,9 @@ try {
     assert.equal((await (await getAuth("/alerts/sender", frankKey)).json()).status, "pending");
     const reviewPage = await (await fetch(senderLink)).text();
     assert.match(reviewPage, /Only allow it if you turned it on/);
-    assert.ok(reviewPage.includes("Allowing it lets this FAFO tell buyers about orders placed on the accounts you assigned them: the store, their profile, the item, the total, the status and its tracking numbers, and about the Target drawings those accounts win: the product and the deadline to buy it. Never the account's email or password. One FAFO sends them at a time."),
-      "it names the Target drawings too (page 1.9.167)");
+    assert.ok(reviewPage.includes("Allowing it lets this FAFO tell buyers about orders placed on the accounts you assigned them: the store, their profile, the item, the total, the status and its tracking numbers. Never the account's email or password. One FAFO sends them at a time."),
+      "orders only: no Target drawings (none go to buyers since 2026-12-08)");
+    assert.ok(!/drawing/i.test(reviewPage), "the Target drawings aren't named");
     assert.equal((await fetch(senderLink.replace(/t=[^&]+/, "t=wrong"))).status, 404);
   });
   await test("allowing it makes that license the sender, and the channel message says so", async () => {
@@ -3920,15 +3921,14 @@ try {
     assert.equal(dbRows("SELECT COUNT(*) AS n FROM alert_details WHERE order_no = 'TRK-S'")[0].n, 1, "a newer one stays");
   });
 
-  console.log("\nTarget drawing wins (page 1.9.167, desktop 16)");
-  // The owner: "make a new tab before 'settings' labeled Target Raffle", wins on accounts given to a buyer reaching them with the
-  // product and the deadline only, and a Discord webhook of each license's own ("Everyone sets their own"). Bob's FAFO sends
-  // order alerts (above), so it's the owner's and passes the wins on; Gina (ginaAcct) and Rosa (rosaNew) hold Target accounts,
-  // Frank holds none. Sample data only.
+  console.log("\nTarget drawing wins (page 1.9.167, desktop 16; kept apart from buyers, 1.9.168)");
+  // The owner: "make a new tab before 'settings' labeled Target Raffle" and a Discord webhook of each license's own ("Everyone
+  // sets their own"); then, 2026-12-08, "Keep Target Raffle separate from buyer's link accounts": no win goes to a buyer any more,
+  // and the ones passed on before are taken back. Bob's FAFO sends order alerts (above), so it's the owner's, the one a page
+  // 1.9.167 sent its wins from; Gina (ginaAcct) and Rosa (rosaNew) hold Target accounts, Frank holds none. Sample data only.
   let rafN = 0;
   const rafMail = () => crypto.randomUUID().replace(/-/g, "").slice(0, 24);
-  // Each call a win of its own (its deadline a few ms from any other), unless the test gives the same one. Won a second ago:
-  // the accounts were given out minutes ago in this run, and a win from before that stays with the owner (before).
+  // Each call a win of its own (its deadline a few ms from any other), unless the test gives the same one, as a page 1.9.167 sends it.
   const rafWin = (o) => ({ mail: rafMail(), account: ginaAcct.email.toUpperCase(), store: "target", product: "Sample Collection: Night",
     cut: false, wonAt: Date.now() - 1000, due: Date.now() + 5 * 3600e3 + rafN++, tz: "CT", pv: 1, ...o });
   // Through fetchOnce: the database reads between requests can leave wrangler's idle connections closed.
@@ -3942,14 +3942,12 @@ try {
   };
   const rafPost = (wins, key = bobKey) => rafCall("POST", "/raffles", key, { wins });
   const rafGet = (key, since = 0) => rafCall("GET", "/raffles?since=" + since, key);
-  const rafAll = async (key) => { const all = []; for (let since = 0; ;) { const p = (await rafGet(key, since)).body.wins; all.push(...p); if (p.length < 200) return all; since = p.at(-1).createdAt; } };
-  const rafLast = async (key) => Math.max(0, ...(await rafAll(key)).map((w) => w.createdAt));
   const rafMine = (key, body) => rafCall("POST", "/raffles/mine", key, body);
   const rafHook = (key, url) => rafCall("PUT", "/raffles/webhook", key, { url });
   const rafHookGet = (key) => rafCall("GET", "/raffles/webhook", key);
   const rafTest = (key, body = {}) => rafCall("POST", "/raffles/webhook/test", key, body);
   // In each answer the counts are the tally of its results.
-  const rafTally = (b, names = ["sent", "updated", "already", "unknown", "own", "before", "old", "bad"], res = b.res) => {
+  const rafTally = (b, names, res) => {
     for (const k of names) assert.equal(b[k], res.filter((r) => r === k).length, k + ": " + JSON.stringify(res));
     assert.equal(names.reduce((s, k) => s + b[k], 0), res.length, "every result counted");
   };
@@ -3959,9 +3957,10 @@ try {
   const masked = (u) => u.replace(/[^/]+$/, (t) => String.fromCharCode(0x2022).repeat(8) + t.slice(-4));
   const rafHookUrl = (who, part = "") => `http://127.0.0.1:${DISCORD_PORT}/buyerhook/${part}987654321/tok_${who}_raffle_abcdefghijklmnopqrstuvwx`;
   const pause = (ms) => new Promise((ok) => setTimeout(ok, ms));
-  let gHash, gEmail, rosaEmail, rafFirst, rafTo;
-  await test("Target drawing wins: only the order alerts' sender passes them on; any license reads its own; never cached", async () => {
-    gHash = await keyHash(ginaKey); gEmail = ginaAcct.email.toLowerCase(); rosaEmail = rosaNew.toLowerCase();
+  const ginaHook = rafHookUrl("gina", "flaky/");   // answers 500 while buyerHookDown
+  let gHash, gEmail;
+  await test("Target drawing wins: only the order alerts' sender may send them; any license may ask; never cached", async () => {
+    gHash = await keyHash(ginaKey); gEmail = ginaAcct.email.toLowerCase();
     for (const k of [frankKey, ginaKey]) {
       const r = await rafPost([rafWin()], k);
       assert.deepEqual([r.status, r.body, r.cc], [403, { error: "not the alert sender" }, "no-store"]);
@@ -3983,137 +3982,45 @@ try {
     assert.ok(Math.abs(g.body.now - Date.now()) < 60e3);
     assert.ok(!/^\s*RAFFLE_PURGE_MS\s*=/m.test(readFileSync(join(root, "wrangler.toml"), "utf8")), "the purges' test setting isn't in wrangler.toml");
   });
-  await test("a batch of six: a win reaches only the buyer whose Target slot has that exact address, never with the account", async () => {
-    // A Pokémon Center slot's row only (a reuse of the one list's account), with no Target row: no one's at Target.
-    const pcOnly = "raf.pc.only@example.com";
-    sqlRun(`INSERT INTO accounts (store, email, email_norm, password, added_at, offer_id, key_hash, key_last4, batch, store_name, profile, assigned_at, sent_at)
-      VALUES ('pokemoncenter', '${pcOnly}', '${pcOnly}', 'Sample-Pw-1', 1, 'reuse:*', '${gHash}', '${ginaKey.slice(-4)}', 'raf-pc', 'Pokémon Center', 'Gina PC', 1, 1)`);
-    try {
-      const g0 = dbRows(`SELECT profile FROM accounts WHERE store = 'target' AND email_norm = '${gEmail}'`)[0];
-      const counts = () => dbRows("SELECT (SELECT COUNT(*) FROM alerts) AS alerts, (SELECT COUNT(*) FROM billing_lines) AS bills")[0];
-      const c0 = counts(), posts0 = webhookPosts.length, hooks0 = buyerHookPosts.length;
-      const wins = [rafWin(), rafWin({ account: "nobody.sample@example.com" }), rafWin({ account: bobAcct.email }), rafWin({ account: rosaOld }),
-        rafWin({ account: pcOnly }), rafWin({ wonAt: Date.now() - 61 * 86400000, due: null })];
-      const r = await rafPost(wins);
-      assert.deepEqual([r.status, r.cc], [200, "no-store"], r.text);
-      assert.deepEqual(r.body.res, ["sent", "unknown", "own", "unknown", "unknown", "old"], "Gina's; nobody's; the owner's own slot; Rosa's old one; at Pokémon Center only; 61 days old");
-      rafTally(r.body);
-      rafFirst = wins[0]; rafTo = { id: ginaId, profile: g0.profile };
-      assert.ok(g0.profile, "her slot's profile");
-      assert.deepEqual(r.body.to, [rafTo, null, null, null, null, null]);
-      const g = await rafGet(ginaKey);
-      assert.equal(g.body.wins.length, 1);
-      const w = g.body.wins[0];
-      assert.equal(Object.keys(w).sort().join(), "createdAt,cut,due,id,product,profile,store,storeName,tz,wonAt");
-      assert.deepEqual({ ...w, id: "", createdAt: 0 }, { id: "", createdAt: 0, store: "target", storeName: "Target", profile: g0.profile, product: "Sample Collection: Night",
-        cut: false, wonAt: wins[0].wonAt, due: wins[0].due, tz: "CT" });
-      assert.ok(/^[0-9a-f]{20}$/.test(w.id) && w.createdAt > 0);
-      assert.ok(!g.text.includes("@") && !g.text.toLowerCase().includes(gEmail) && !g.text.includes(wins[0].mail), "never the account or the email's id");
-      const acct = await rafAcct(gEmail);
-      assert.notEqual(w.id, (await sha(`${gHash}|${wins[0].mail}|${acct}`)).slice(0, 20), "random, not a hash of the win");
-      assert.deepEqual(dbRows(`SELECT acct, key_hash, store, pv FROM raffle_wins WHERE mail = '${wins[0].mail}'`), [{ acct, key_hash: gHash, store: "target", pv: 1 }], "the account kept as a hash");
-      for (const k of [bobKey, rosaKey]) assert.deepEqual((await rafGet(k)).body.wins, [], "nothing for anyone else");
-      await pause(500);
-      assert.deepEqual([counts(), webhookPosts.length, buyerHookPosts.length], [c0, posts0, hooks0], "no order alert, nothing in the channel or a buyer's order alerts webhook, nothing billed");
-    } finally { sqlRun(`DELETE FROM accounts WHERE store = 'pokemoncenter' AND email_norm = '${pcOnly}'`); }
-  });
-  await test("a win is kept once: sent again, by two requests at once, as another email about it, or twice in one request", async () => {
-    const created = (mail) => dbRows(`SELECT created_at FROM raffle_wins WHERE mail = '${mail}'`).map((x) => x.created_at);
-    const c0 = created(rafFirst.mail);
-    const again = await rafPost([rafFirst]);
-    assert.deepEqual([again.body.res, again.body.to], [["already"], [rafTo]]);
-    rafTally(again.body);
-    assert.deepEqual(created(rafFirst.mail), c0, "created_at unchanged: the buyer doesn't read it again");
-    const both = rafWin({ product: "Sample Collection: Twice" });
-    const [a, b] = await Promise.all([rafPost([both]), rafPost([both])]);
-    assert.deepEqual([a.body.res[0], b.body.res[0]].sort(), ["already", "sent"], "two requests at once: kept once");
-    assert.deepEqual([a.body.to, b.body.to], [[rafTo], [rafTo]]);
-    const other = await rafPost([{ ...rafFirst, mail: rafMail() }]);
-    assert.deepEqual([other.body.res, other.body.to], [["already"], [rafTo]], "another email about the same win: the same account, product and deadline");
-    const w3 = rafWin({ product: "Sample Collection: Repeat" });
-    const rep = await rafPost([w3, { ...w3 }]);
-    assert.deepEqual([rep.body.res, rep.body.to], [["sent", "already"], [rafTo, rafTo]]);
-    rafTally(rep.body);
-    const due = Date.now() + 8 * 3600e3;
-    const dn = await rafPost([rafWin({ product: "Sample Collection: Day", due }), rafWin({ product: "Sample Collection: Night", due })]);
-    assert.deepEqual(dn.body.res, ["sent", "sent"], "Day and Night with one deadline are two wins");
-    const nd = await rafPost([rafWin({ product: "Sample Tin", due: null }), rafWin({ product: "Sample Tin", due: null, wonAt: Date.now() + 20 * 3600e3 })]);
-    assert.deepEqual(nd.body.res, ["sent", "already"], "with no deadline, the same product won within 2 days is the same win");
-    assert.deepEqual((await rafGet(ginaKey)).body.wins.map((w) => w.product), ["Sample Collection: Night", "Sample Collection: Twice", "Sample Collection: Repeat",
-      "Sample Collection: Day", "Sample Collection: Night", "Sample Tin"]);
-  });
-  await test("a newer parser's reading (a higher pv) rewrites the win under the same id, read again; an older or equal one doesn't", async () => {
-    const before = (await rafGet(ginaKey)).body.wins[0];
-    assert.equal(before.due, rafFirst.due, "the oldest is the batch's");
-    const up = await rafPost([{ ...rafFirst, pv: 2, product: "Sample Collection: Night (fixed)", cut: true }]);
-    assert.deepEqual([up.body.res, up.body.to], [["updated"], [rafTo]]);
-    rafTally(up.body);
-    const after = (await rafGet(ginaKey, before.createdAt)).body.wins.filter((w) => w.id === before.id);
-    assert.equal(after.length, 1, "read again under the same id");
-    assert.deepEqual([after[0].product, after[0].cut], ["Sample Collection: Night (fixed)", true]);
-    assert.ok(after[0].createdAt > before.createdAt, "with a later createdAt");
-    for (const w of [{ ...rafFirst, pv: 1 }, { ...rafFirst, pv: 2, product: "Other" }]) assert.deepEqual((await rafPost([w])).body.res, ["already"], "pv " + w.pv + " " + w.product);
-    assert.equal((await rafAll(ginaKey)).find((w) => w.id === before.id).product, "Sample Collection: Night (fixed)");
-  });
-  await test("a win from before the account was given out stays with the owner; one at that moment is passed on", async () => {
-    const row = dbRows(`SELECT profile, assigned_at FROM accounts WHERE store = 'target' AND email_norm = '${rosaEmail}'`)[0];
-    assert.ok(row && row.assigned_at > 0 && row.profile === "Rosa A", JSON.stringify(row));
-    const r = await rafPost([rafWin({ account: rosaNew, wonAt: row.assigned_at - 1, product: "Sample Bundle" }), rafWin({ account: rosaNew, wonAt: row.assigned_at, product: "Sample Bundle" })]);
-    assert.deepEqual([r.body.res, r.body.to], [["before", "sent"], [null, { id: rosaId, profile: "Rosa A" }]]);
-    rafTally(r.body);
-    assert.deepEqual((await rafGet(rosaKey)).body.wins.map((w) => [w.product, w.profile, w.wonAt]), [["Sample Bundle", "Rosa A", row.assigned_at]]);
-  });
-  await test("a held Target row with no profile passes the win on with an empty one, and the request's other wins go through", async () => {
-    const p0 = dbRows(`SELECT profile FROM accounts WHERE store = 'target' AND email_norm = '${gEmail}'`)[0].profile;
-    sqlRun(`UPDATE accounts SET profile = NULL WHERE store = 'target' AND email_norm = '${gEmail}'`);
-    try {
-      const r = await rafPost([rafWin({ product: "Sample Mini Tin" }), rafWin({ account: rosaNew, product: "Sample Mini Tin" })]);
-      assert.deepEqual([r.body.res, r.body.to], [["sent", "sent"], [{ id: ginaId, profile: "" }, { id: rosaId, profile: "Rosa A" }]]);
-      assert.equal((await rafAll(ginaKey)).find((w) => w.product === "Sample Mini Tin").profile, "");
-    } finally { sqlRun(`UPDATE accounts SET profile = ${p0 == null ? "NULL" : `'${String(p0).replace(/'/g, "''")}'`} WHERE store = 'target' AND email_norm = '${gEmail}'`); }
-  });
-  await test("a deadline or zone that can't be read is kept as none; a product is cut to its first 200 code points, and an empty one is kept", async () => {
-    const t0 = await rafLast(ginaKey), emoji = String.fromCodePoint(0x1F600);
-    const wins = [rafWin({ product: "Sample Pack A", due: undefined }), rafWin({ product: "Sample Pack B", due: Date.now() + 400 * 86400000 }), rafWin({ product: "Sample Pack C", due: "Dec 8" }),
-      rafWin({ product: "Sample Pack D", tz: "XT" }), rafWin({ product: "Sample Pack E", tz: "ET" }), rafWin({ product: "a".repeat(199) + emoji + "b".repeat(50) }), rafWin({ product: "" })];
+  await test("POST /raffles (a page 1.9.167) keeps every win with the owner: each answers kept, nothing is written or posted, no one reads one", async () => {
+    // Gina's own webhook for wins, set: still nothing of the owner's wins reaches it.
+    assert.deepEqual((await rafHook(ginaKey, ginaHook)).body, { set: true, masked: masked(ginaHook) });
+    const counts = () => dbRows(`SELECT (SELECT COUNT(*) FROM alerts) AS alerts, (SELECT COUNT(*) FROM billing_lines) AS bills,
+      (SELECT COUNT(*) FROM raffle_wins) AS wins, (SELECT COUNT(*) FROM raffle_posts) AS posts`)[0];
+    const c0 = counts(), posts0 = webhookPosts.length, hooks0 = buyerHookPosts.length;
+    assert.equal(c0.wins, 0);
+    // Gina's account, nobody's, the owner's own slot's, Rosa's, one 61 days old, and ones that aren't wins: all the same.
+    const wins = [rafWin(), rafWin({ account: "nobody.sample@example.com" }), rafWin({ account: bobAcct.email }), rafWin({ account: rosaNew }),
+      rafWin({ wonAt: Date.now() - 61 * 86400000, due: null }), rafWin({ product: "Sample Box for " + ginaAcct.email }), { mail: "x" }, null];
     const r = await rafPost(wins);
-    assert.deepEqual(r.body.res, wins.map(() => "sent"));
-    rafTally(r.body);
-    assert.deepEqual((await rafGet(ginaKey, t0)).body.wins.map((w) => [w.product, w.due, w.tz]), [["Sample Pack A", null, ""], ["Sample Pack B", null, ""], ["Sample Pack C", null, ""],
-      ["Sample Pack D", wins[3].due, ""], ["Sample Pack E", wins[4].due, "ET"], ["a".repeat(199) + emoji, wins[5].due, "CT"], ["", wins[6].due, "CT"]]);
+    assert.deepEqual([r.status, r.cc], [200, "no-store"], r.text);
+    assert.deepEqual(r.body, { ok: true, kept: wins.length, res: wins.map(() => "kept"), to: wins.map(() => null) });
+    assert.ok(!r.text.includes("@"), "never an account back");
+    for (const k of [ginaKey, rosaKey, bobKey, frankKey]) assert.deepEqual((await rafGet(k)).body.wins, [], "none for anyone");
+    // Sent again (another of the owner's computers on 1.9.167), and two requests at once: the same.
+    assert.deepEqual((await rafPost([wins[0]])).body.res, ["kept"]);
+    const [x, y] = await Promise.all([rafPost([rafWin()]), rafPost([rafWin()])]);
+    assert.deepEqual([x.body.res, y.body.res], [["kept"], ["kept"]]);
+    await pause(700);
+    assert.deepEqual([counts(), webhookPosts.length, buyerHookPosts.length], [c0, posts0, hooks0], "nothing written, posted, claimed or billed");
   });
-  await test("a win that isn't one, or whose product carries the account, is refused as bad, and nothing is written", async () => {
-    const n0 = dbRows("SELECT COUNT(*) AS n FROM raffle_wins")[0].n;
-    const wins = [rafWin({ account: "not-an-email" }), rafWin({ account: 42 }), rafWin({ product: 123 }), rafWin({ product: "Box for pat.sample@example.com" }),
-      rafWin({ product: "Box pat%40example.com" }), rafWin({ product: "Sample Box " + ginaAcct.email }), rafWin({ account: "samsample@gmail.com", product: "Sample Box for s.a.m.sample" }),
-      rafWin({ account: "pat.sample+raffle@example.com", product: "Pat.Sample Box" }), rafWin({ mail: "not-hex" }), rafWin({ mail: "A".repeat(24) }), rafWin({ store: "pokemoncenter" }),
-      rafWin({ wonAt: Date.now() + 2 * 86400000 }), rafWin({ wonAt: String(Date.now()) }), rafWin({ pv: 0 }), rafWin({ pv: 1.5 }), null, [], "win"];
-    const r = await rafPost(wins);
-    assert.deepEqual([r.status, r.body.res, r.body.to], [200, wins.map(() => "bad"), wins.map(() => null)]);
-    rafTally(r.body);
-    assert.equal(dbRows("SELECT COUNT(*) AS n FROM raffle_wins")[0].n, n0, "nothing written");
-  });
-  await test("a license reads its wins 200 at a time, oldest first, each with an id of its own", async () => {
-    const t0 = await rafLast(ginaKey);
-    const many = Array.from({ length: 203 }, (_, i) => rafWin({ product: "Sample Card " + (i + 1) }));
-    const a = await rafPost(many.slice(0, 200)), b = await rafPost(many.slice(200));
-    assert.deepEqual([a.body.sent, b.body.sent], [200, 3]);
-    rafTally(a.body);
-    const p1 = (await rafGet(ginaKey, t0)).body.wins, p2 = (await rafGet(ginaKey, p1.at(-1).createdAt)).body.wins;
-    assert.deepEqual([p1.length, p2.length], [200, 3]);
-    assert.deepEqual([...p1, ...p2].map((w) => w.product), many.map((w) => w.product), "oldest first");
-    assert.equal(new Set([...p1, ...p2].map((w) => w.id)).size, 203);
-  });
-  await test("kept 60 days after the win: an older one isn't read even before a purge took it, the request's purge takes it, and it can't be sent again", async () => {
-    const t0 = await rafLast(ginaKey), mail = rafMail(), wonAt = Date.now() - 61 * 86400000;
+  await test("the wins kept for buyers before 2026-12-08 are taken back: GET /raffles serves none, and a request's purge deletes every row", async () => {
+    const acct = await rafAcct(gEmail), now = Date.now();
+    const row = (mail, wonAt, due) => `('${mail}', '${acct}', '${rafMail().slice(0, 20)}', '${gHash}', 'target', 'Gina T1', 'Sample Old Night', 0, ${wonAt}, ${due}, 'CT', 1, ${now})`;
     sqlRun(`INSERT INTO raffle_wins (mail, acct, wid, key_hash, store, profile, product, cut, won_at, due_at, tz, pv, created_at)
-      VALUES ('${mail}', '${await rafAcct(gEmail)}', '${rafMail().slice(0, 20)}', '${gHash}', 'target', '', 'Sample Old Box', 0, ${wonAt}, NULL, '', 1, ${Date.now()})`);
-    const kept = () => dbRows(`SELECT COUNT(*) AS n FROM raffle_wins WHERE mail = '${mail}'`)[0].n;
-    assert.equal(kept(), 1);
-    assert.deepEqual((await rafGet(ginaKey, t0)).body.wins.map((w) => w.product), [], "not read, though no request has purged it yet");
+      VALUES ${row(rafMail(), now - 3600e3, now + 3600e3)}, ${row(rafMail(), now - 86400e3, "NULL")}, ${row(rafMail(), now - 30 * 86400e3, now - 29 * 86400e3)}`);
+    assert.equal(dbRows("SELECT COUNT(*) AS n FROM raffle_wins")[0].n, 3);
+    const ids = dbRows("SELECT wid FROM raffle_wins").map((x) => x.wid);
+    const g = await rafGet(ginaKey, 0);
+    assert.deepEqual([g.status, g.body.wins, g.cc], [200, [], "no-store"], "not served, open or not");
     await pause(500);
-    assert.equal(kept(), 0, "the GET's purge took it");
-    assert.deepEqual((await rafPost([rafWin({ mail, product: "Sample Old Box", wonAt, due: null })])).body.res, ["old"]);
+    assert.equal(dbRows("SELECT COUNT(*) AS n FROM raffle_wins")[0].n, 0, "the GET's purge deleted them all, whatever their age");
+    // Her FAFO on 1.9.167 asking to post one to her own webhook: unknown, nothing posted.
+    const h0 = buyerHookPosts.length;
+    const m = await rafMine(ginaKey, { passed: [ids[0], "not-an-id"] });
+    assert.deepEqual([m.status, m.body.res, m.body.passedRes], [200, [], ["unknown", "bad"]]);
+    mineTally(m.body);
+    assert.equal(buyerHookPosts.length, h0, "nothing posted");
   });
   await test("each license sets its own Discord webhook for its wins: Discord's links only, a test post first, never the link back", async () => {
     const u = rafHookUrl("frank");
@@ -4177,44 +4084,7 @@ try {
     assert.deepEqual(dbRows(`SELECT posted, last_ok, last_error FROM raffle_webhooks WHERE key_hash = '${fh}'`), [{ posted: 7, last_ok: 123, last_error: "Discord answered 500" }]);
     assert.deepEqual(dbRows(`SELECT n FROM raffle_tests WHERE key_hash = '${fh}'`), [{ n: 10 }]);
   });
-  const ginaHook = rafHookUrl("gina", "flaky/");   // answers 500 while buyerHookDown
-  let rafPassed;
-  await test("a win passed on posts at once to the buyer's own webhook, once, as an account the seller gave them: never the account", async () => {
-    assert.deepEqual((await rafHook(ginaKey, ginaHook)).body, { set: true, masked: masked(ginaHook) });
-    const before = buyerHookPosts.length;
-    const w = rafWin({ product: "Sample Premium Collection" });
-    assert.deepEqual((await rafPost([w])).body.res, ["sent"]);
-    await pause(700);
-    const got = buyerHookPosts.slice(before);
-    assert.equal(got.length, 1, JSON.stringify(got).slice(0, 300));
-    const { path, ...m } = got[0];
-    assert.equal(path, new URL(ginaHook).pathname);
-    assert.deepEqual([m.username, m.embeds.length, "flags" in m, m.allowed_mentions], ["FAFO Raffle", 1, false, { parse: [] }]);
-    assert.deepEqual(m.embeds[0].fields.map((f) => f.name), ["Product", "Won by", "Buy by"]);
-    assert.deepEqual(m.embeds[0].fields.slice(0, 2).map((f) => f.value), ["Sample Premium Collection", "An account your seller gave you"]);
-    assert.ok(m.embeds[0].fields[2].value.endsWith(` · <t:${Math.floor(w.due / 1000)}:R>`), m.embeds[0].fields[2].value);
-    assert.ok(!JSON.stringify(m).includes("@"), "no @ anywhere in the message");
-    // Sent again (already), or read by a newer parser (updated): no second post. One whose deadline has passed: none.
-    assert.deepEqual((await rafPost([w])).body.res, ["already"]);
-    assert.deepEqual((await rafPost([{ ...w, pv: 2, product: "Sample Premium Collection (fixed)" }])).body.res, ["updated"]);
-    assert.deepEqual((await rafPost([rafWin({ product: "Sample Closed Box", due: Date.now() - 3600e3 })])).body.res, ["sent"]);
-    await pause(700);
-    assert.equal(buyerHookPosts.length, before + 1, "nothing more posted");
-    const h = (await rafHookGet(ginaKey)).body;
-    assert.deepEqual([h.posted, h.lastError], [1, null]);
-    rafPassed = (await rafAll(ginaKey)).find((x) => x.product === "Sample Premium Collection (fixed)");
-    assert.ok(rafPassed);
-    // Discord refusing it: the claim goes back, for her own FAFO to post it (below).
-    buyerHookDown = true;
-    try {
-      assert.deepEqual((await rafPost([rafWin({ product: "Sample Flaky Box" })])).body.res, ["sent"]);
-      await pause(700);
-    } finally { buyerHookDown = false; }
-    assert.equal(buyerHookPosts.length, before + 1, "not posted");
-    assert.deepEqual((await rafHookGet(ginaKey)).body.lastError, "Discord answered 500");
-    assert.equal(dbRows(`SELECT COUNT(*) AS n FROM raffle_posts WHERE key_hash = '${gHash}'`)[0].n, 1, "its claim went back");
-  });
-  await test("POST /raffles/mine posts a license's own open wins with their account, and the ones passed on to it, each once", async () => {
+  await test("POST /raffles/mine posts a license's own open wins with their account, each once; a passed id (a page 1.9.167) is unknown", async () => {
     const own = (o) => ({ mail: rafMail(), account: "Pat.Sample@Example.com", product: "Sample Own Box", cut: false, wonAt: Date.now() - 3600e3,
       due: Date.now() + 5 * 3600e3 + rafN++, tz: "CT", ...o });
     // Rosa has no webhook for wins (her order alerts' one is another): everything off.
@@ -4257,24 +4127,15 @@ try {
     } finally { buyerHookDown = false; }
     assert.deepEqual((await rafMine(ginaKey, { wins: [d] })).body.res, ["posted"]);
     assert.equal((await rafHookGet(ginaKey)).body.lastError, null);
-    // Passed on to Gina: one kept before her link, and the one Discord refused as it was kept, post once, as an account her
-    // seller gave her; the one posted as it was kept is already; Rosa's is unknown here; one whose deadline passed is closed.
-    const gw = await rafAll(ginaKey), rw = (await rafGet(rosaKey)).body.wins;
-    const older = gw.find((w) => w.product === "Sample Collection: Twice"), shut = gw.find((w) => w.product === "Sample Closed Box");
-    const flaky = gw.find((w) => w.product === "Sample Flaky Box");
-    const p0 = buyerHookPosts.length;
-    const p = await rafMine(ginaKey, { passed: [older.id, rafPassed.id, rw[0].id, shut.id, flaky.id, "not-an-id"] });
-    assert.deepEqual([p.body.res, p.body.passedRes], [[], ["posted", "already", "unknown", "closed", "posted", "bad"]]);
+    // Ids a page 1.9.167 had for wins passed on to it, with its own wins: the ids are unknown, the wins post.
+    const p0 = buyerHookPosts.length, e = own({ product: "Sample Own Mini Tin" });
+    const p = await rafMine(ginaKey, { wins: [e], passed: ["0".repeat(20), "f".repeat(20), "not-an-id", 7] });
+    assert.deepEqual([p.body.res, p.body.passedRes], [["posted"], ["unknown", "unknown", "bad", "bad"]]);
     mineTally(p.body);
-    const pm = buyerHookPosts.slice(p0);
-    assert.equal(pm.length, 1);
-    assert.deepEqual(pm[0].embeds.map((e) => [e.fields[0].value, e.fields[1].value]), [["Sample Collection: Twice", "An account your seller gave you"],
-      ["Sample Flaky Box", "An account your seller gave you"]]);
-    assert.ok(!JSON.stringify(pm[0]).includes("@"), "never the account");
-    assert.deepEqual((await rafMine(ginaKey, { passed: [older.id] })).body.passedRes, ["already"]);
+    assert.deepEqual(buyerHookPosts.slice(p0).map((x) => x.embeds.map((em) => em.fields[0].value)), [["Sample Own Mini Tin"]], "only its own win");
     // 200 posts a day: claims of the test's own leave room for one, so the second waits.
     const used = dbRows(`SELECT COUNT(*) AS n FROM raffle_posts WHERE key_hash = '${gHash}' AND posted_at > ${Date.now() - 86400000}`)[0].n;
-    assert.equal(used, 7, "a, b, c, d, the one posted as it was kept, the older one and the one refused then");
+    assert.equal(used, 5, "a, b, c, d and e");
     sqlRun(`INSERT INTO raffle_posts (key_hash, mail, acct, posted_at) VALUES ${Array.from({ length: 199 - used }, (_, i) => `('${gHash}', 'fill${i}', 'fill', ${Date.now()})`).join(", ")}`);
     try {
       const l = await rafMine(ginaKey, { wins: [own({ product: "Sample Own Last" }), own({ product: "Sample Own Over" })] });
@@ -4285,7 +4146,7 @@ try {
     const twelve = Array.from({ length: 12 }, (_, i) => own({ product: "Sample Own Card " + (i + 1) })), t0 = buyerHookPosts.length;
     assert.deepEqual((await rafMine(ginaKey, { wins: twelve })).body.res, twelve.map(() => "posted"));
     assert.deepEqual(buyerHookPosts.slice(t0).map((x) => x.embeds.map((e) => e.fields[0].value)), [twelve.slice(0, 10).map((w) => w.product), twelve.slice(10).map((w) => w.product)]);
-    assert.equal((await rafHookGet(ginaKey)).body.posted, 1 + 2 + 1 + 1 + 2 + 1 + 12, "every win posted, counted");
+    assert.equal((await rafHookGet(ginaKey)).body.posted, 2 + 1 + 1 + 1 + 1 + 12, "every win posted, counted");
     assert.ok(!dbRows("SELECT * FROM raffle_posts").some((r) => Object.values(r).some((v) => /@/.test(String(v)))), "only hashes are kept");
   });
   // A claim in raffle_posts is a lease until Discord takes its message. A request stopped between the two (here a D1 error on
@@ -4319,35 +4180,6 @@ try {
     assert.deepEqual(rafClaims(wins), { n: 12, sent: 12 });
     assert.deepEqual((await rafMine(ginaKey, { wins })).body.res, wins.map(() => "already"));
     assert.equal((await rafHookGet(ginaKey)).body.lastError, null);
-  });
-  await test("the seller's posts to a buyer stopped the same way: the buyer's FAFO passing those ids gets failed while fresh, then posts them", async () => {
-    const wins = Array.from({ length: 12 }, (_, i) => rafWin({ product: "Sample Lease Pack " + (i + 1) })), t0 = buyerHookPosts.length;
-    const errs = () => (workerLog().match(/raffles post/g) || []).length, e0 = errs();
-    sqlRun(RAF_LEASE_FAIL);
-    try {
-      const r = await rafPost(wins);
-      assert.deepEqual(r.body.res, wins.map(() => "sent"));
-      // Its posts run after the answer (waitUntil): the trigger stays until the write after message 1 has failed.
-      for (let i = 0; i < 150 && errs() === e0; i++) await pause(100);
-    } finally { sqlRun("DROP TRIGGER IF EXISTS raf_lease_fail"); }
-    assert.ok(errs() > e0, "the write after message 1 failed, logged");
-    assert.deepEqual(rafPosted(t0), [wins.slice(0, 10).map((w) => w.product)], "message 1 went, message 2 never did");
-    assert.deepEqual(rafClaims(wins), { n: 12, sent: 0 });
-    const ids = new Map((await rafAll(ginaKey)).map((w) => [w.product, w.id]));
-    const passed = wins.map((w) => ids.get(w.product));
-    assert.ok(passed.every(Boolean), "kept for Gina");
-    const again = await rafMine(ginaKey, { passed });
-    assert.deepEqual([again.body.res, again.body.passedRes], [[], passed.map(() => "failed")], "fresh: failed, never already");
-    mineTally(again.body);
-    assert.equal(buyerHookPosts.length, t0 + 1, "nothing posted while they're held");
-    rafAge(wins);
-    const later = await rafMine(ginaKey, { passed });
-    assert.deepEqual(later.body.passedRes, passed.map(() => "posted"), "15 minutes on: taken over and posted");
-    const got = new Set(rafPosted(t0).flat());
-    assert.deepEqual(wins.filter((w) => !got.has(w.product)), [], "each of the 12 reached Discord at least once");
-    assert.ok(buyerHookPosts.slice(t0).every((m) => m.embeds.every((e) => e.fields[1].value === "An account your seller gave you")), "never the account");
-    assert.deepEqual(rafClaims(wins), { n: 12, sent: 12 });
-    assert.deepEqual((await rafMine(ginaKey, { passed })).body.passedRes, passed.map(() => "already"));
   });
   await test("a call while Discord holds another's message answers failed for those wins, then already once it's posted; a win twice in one call posts once", async () => {
     const wins = Array.from({ length: 3 }, (_, i) => rafOwn("Sample Lease Tin " + (i + 1))), t0 = buyerHookPosts.length;
@@ -4434,27 +4266,18 @@ try {
     assert.equal(posted.length, 5, posted.join(","));
     assert.deepEqual(res.filter((r) => r !== "posted" && r !== "limit"), [], res.join(","));
   });
-  await test("admin counts each buyer's wins and the webhooks, never a product, an account, an email's id or a win's id", async () => {
+  await test("admin shows the webhooks for wins (none are kept for buyers), never a link, a product or an account", async () => {
     const r = await fetchOnce(BASE + "/admin/raffles", { headers: { authorization: "Bearer test-admin-token" } });
-    const text = await r.text(), d = JSON.parse(text), now = Date.now();
-    const per = dbRows(`SELECT key_hash, COUNT(*) AS n, SUM(CASE WHEN due_at IS NOT NULL THEN due_at > ${now} ELSE won_at >= ${now - 2 * 86400000} END) AS open
-      FROM raffle_wins WHERE won_at >= ${now - 60 * 86400000} GROUP BY key_hash`);
-    assert.deepEqual([d.wins, d.open], [per.reduce((s, x) => s + x.n, 0), per.reduce((s, x) => s + x.open, 0)]);
-    for (const [who, h] of [["gina", gHash], ["rosa", await keyHash(rosaKey)]]) {
-      const b = d.buyers.find((x) => x.username === who), row = per.find((x) => x.key_hash === h);
-      assert.deepEqual([b.license, b.wins, b.open], [h.slice(0, 12), row.n, row.open], who);
-      assert.ok(b.last > 0);
-    }
+    const text = await r.text(), d = JSON.parse(text);
     const hooks = dbRows("SELECT COUNT(*) AS n, SUM(posted) AS posted, SUM(CASE WHEN last_error IS NOT NULL THEN 1 ELSE 0 END) AS failing FROM raffle_webhooks")[0];
-    assert.deepEqual(d.hooks, { set: hooks.n, posted: hooks.posted, failing: hooks.failing });
+    assert.deepEqual(d, { hooks: { set: hooks.n, posted: hooks.posted, failing: hooks.failing } });
     assert.deepEqual([hooks.n, hooks.failing], [2, 1], "Gina's, and Frank's with the error Send test left");
-    assert.ok(!/@|Sample|Night|Bundle/.test(text), "no product or account");
-    assert.ok(dbRows("SELECT mail, wid FROM raffle_wins").every((x) => !text.includes(x.mail) && !text.includes(x.wid)), "no email's id or win's id");
+    assert.ok(!/@|Sample|Night|Bundle|buyerhook|tok_/.test(text), "no product, account or link");
     assert.equal((await fetchOnce(BASE + "/admin/raffles")).status, 401);
     // Nothing about a win, nor a webhook's link, is logged.
     const log = workerLog();
     assert.ok(log.includes("/raffles"), "the log is this worker's");
-    for (const x of ["Sample Collection", "Sample Premium", "Sample Own", "Sample Flaky", "Sample Card", "Sample Lease", "pat.sample", "tok_gina_raffle", "tok_frank_raffle"]) assert.ok(!log.includes(x), "not logged: " + x);
+    for (const x of ["Sample Collection", "Sample Old Night", "Sample Own", "Sample Box", "Sample Lease", "Sample Cap", "pat.sample", "tok_gina_raffle", "tok_frank_raffle"]) assert.ok(!log.includes(x), "not logged: " + x);
   });
 
   console.log("\nInboxes on the one list (2026-10-23)");
