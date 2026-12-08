@@ -44,7 +44,10 @@ license, inboxes and page updates over, and `shortcuts.js` moves the older copie
   selected in the drawing!" emails in each inbox's main folder, Trash and Spam, found by the rules the page sends and handed
   to the page whole, which reads the product, the deadline and the account that won). It only reads: folders opened with
   EXAMINE, emails fetched with BODY.PEEK. `he`, which mailparser already brought in, is now a dependency of its own (it decodes
-  the emails' entities).
+  the emails' entities). The same download reads an email's HTML in linear time where order sync, Clean emails, a canceled
+  order's emails and Send to buyer's forwards used regexes that took quadratic time on hostile HTML (seconds on 600 KB, on the
+  main process): `stripTags`, `imgTags`, `dropScriptStyle`, `blockSpans` and `dropTagsLike` give the same output
+  (`test/linear-html.test.cjs`).
 
 ## Test, build, release
 
@@ -65,7 +68,9 @@ without MOVE, a refused move, ones gone from Spam since the list, a Spam folder 
 runs Target Raffle's `findRaffleWins` against one that refuses any change (Gmail's X-GM-RAW and other servers' SUBJECT search,
 wins only, never cut; what each stage reads; a win's every field; known ids and where they were met; the page's rules and
 the built-ins; the time budget; hostile HTML read in linear time), then through the real imapflow against a plain-TCP pretend
-server, to see that only EXAMINE and BODY.PEEK go on the wire. `test/powershell.test.cjs` checks the
+server, to see that only EXAMINE and BODY.PEEK go on the wire. `test/linear-html.test.cjs` checks each linear HTML helper
+against the regex it replaced (300,000 random strings, the same output), and that each reads 600 KB of hostile HTML in under
+200 ms. `test/powershell.test.cjs` checks the
 PowerShell that reads Windows' certificates (skipped without `pwsh`). `test/shortcuts.test.cjs` runs
 `shortcuts.js` against a pretend Windows profile: Orbit and Profile Vault shortcuts moving to FAFO.exe.
 

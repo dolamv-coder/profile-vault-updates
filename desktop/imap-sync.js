@@ -131,7 +131,7 @@ const NOT_PRODUCT = /(logo|icon|spacer|pixel|track|beacon|facebook|twitter|insta
 function productImages(html, tags) {
   const out = [];
   const attr = (tag, name) => { const m = tag.match(new RegExp("\\b" + name + "\\s*=\\s*(\"([^\"]*)\"|'([^']*)'|([^\\s>]+))", "i")); return m ? (m[2] ?? m[3] ?? m[4] ?? "") : ""; };
-  for (const tag of tags || String(html || "").match(/<img\b[^>]*>/gi) || []) {
+  for (const tag of tags || imgTags(String(html || ""))) {
     const src = attr(tag, "src").replace(/&amp;/g, "&").trim();
     if (!/^https:\/\//i.test(src) || src.length > 1500) continue;
     const alt = attr(tag, "alt").replace(/&amp;/g, "&").replace(/&#39;|&apos;/g, "'").replace(/&quot;/g, '"').trim();
@@ -186,6 +186,31 @@ function dropScriptStyle(s, repl) {
   }
   return out + s.slice(at);
 }
+// Spans of /<NAME[\s\S]*?<\/NAME>/gi, linear: literal searches only (never toLowerCase, which can change a string's length),
+// and no close after one opening means none after any later one.
+function blockSpans(s, name) {
+  const open = new RegExp("<" + name, "gi"), close = new RegExp("</" + name + ">", "gi"), out = [];
+  let m;
+  while ((m = open.exec(s))) {
+    close.lastIndex = open.lastIndex;
+    const c = close.exec(s); if (!c) break;
+    out.push([m.index, close.lastIndex]); open.lastIndex = close.lastIndex;
+  }
+  return out;
+}
+const dropSpans = (s, spans) => { let out = "", at = 0; for (const [a, b] of spans) { out += s.slice(at, a); at = b; } return out + s.slice(at); };
+// forwardOf's: (s.match(/<style[\s\S]*?<\/style>/gi) || []).join("") and s.replace(/<head[\s\S]*?<\/head>/gi, "").
+const styleBlocks = (s) => blockSpans(s, "style").map(([a, b]) => s.slice(a, b)).join("");
+const dropHead = (s) => dropSpans(s, blockSpans(s, "head"));
+// s.replace(new RegExp(OPEN.source + "[^>]*>", "gi"), ""), linear: an opening with no ">" after it means none later has one.
+function dropTagsLike(s, OPEN) {
+  const re = new RegExp(OPEN.source, "gi"), spans = [];
+  let m;
+  while ((m = re.exec(s))) { const gt = s.indexOf(">", re.lastIndex); if (gt < 0) break; spans.push([m.index, gt + 1]); re.lastIndex = gt + 1; }
+  return dropSpans(s, spans);
+}
+// s.replace(/<!DOCTYPE[^>]*>/gi, "") and s.replace(/<\/?(?:html|body)\b[^>]*>/gi, "").
+const dropDoctype = (s) => dropTagsLike(s, /<!DOCTYPE/), dropHtmlBody = (s) => dropTagsLike(s, /<\/?(?:html|body)\b/);
 // Comments and script, style, title and template elements out (Target drawing wins read the rest). A comment ends at the
 // first "-->", an element at its close; one with no end drops the rest. <head> and <noscript> stay (an unclosed <head> is
 // common), Outlook's <!--[if mso]>…<![endif]--> goes and the content of <!--[if !mso]><!-->…<!--<![endif]--> stays.
@@ -303,7 +328,7 @@ async function sync(cfg, onProgress) {
             read++;
             try {
               const mail = await simpleParser(m.source);
-              const text = mail.text || (mail.html ? String(mail.html).replace(/<(script|style)[\s\S]*?<\/\1>/gi, " ").replace(/<br\s*\/?>/gi, "\n").replace(/<\/(p|div|tr|li|h\d)>/gi, "\n").replace(/<[^>]+>/g, " ").replace(/&nbsp;/g, " ").replace(/&amp;/g, "&") : "");
+              const text = mail.text || (mail.html ? stripTags(dropScriptStyle(String(mail.html), " ").replace(/<br\s*\/?>/gi, "\n").replace(/<\/(p|div|tr|li|h\d)>/gi, "\n"), " ").replace(/&nbsp;/g, " ").replace(/&amp;/g, "&") : "");
               out.push({
                 uid: m.uid,
                 mailbox: box,
@@ -469,7 +494,7 @@ async function scanPromos(cfg, onProgress) {
           if (read % 10 === 0) progress({ phase: "reading", read, total: Math.min(forwarded.length, 800), scanned });
           try {
             const mail = await simpleParser(m.source);
-            const text = mail.text || String(mail.html || "").replace(/<[^>]+>/g, " ").replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&nbsp;/g, " ");
+            const text = mail.text || stripTags(String(mail.html || ""), " ").replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&nbsp;/g, " ");
             const head = String(text).slice(0, 4000);
             const orig = forwardedFrom(head);
             if (!orig) continue;
@@ -689,7 +714,7 @@ function orderTokens(text) {
   }
   return out;
 }
-const mailText = (mail) => [mail.subject || "", mail.text || "", String(mail.html || "").replace(/<(script|style)[\s\S]*?<\/\1>/gi, " ").replace(/<[^>]+>/g, " ").replace(/&nbsp;/gi, " ").replace(/&amp;/gi, "&").replace(/&#(\d+);/g, (m, d) => String.fromCharCode(+d))].join("\n");
+const mailText = (mail) => [mail.subject || "", mail.text || "", stripTags(dropScriptStyle(String(mail.html || ""), " "), " ").replace(/&nbsp;/gi, " ").replace(/&amp;/gi, "&").replace(/&#(\d+);/g, (m, d) => String.fromCharCode(+d))].join("\n");
 const gmDate = (d) => d.toISOString().slice(0, 10).replace(/-/g, "/");
 
 // With a connected client: finds and moves. orders [{no, since: "YYYY-MM-DD"}], keep [numbers].
@@ -911,11 +936,11 @@ function forwardOf(mail, from, to, id) {
   const head = [["From", who(mail.from)], ["Date", mail.date && !isNaN(mail.date) ? mail.date.toUTCString() : ""], ["Subject", mail.subject || ""], ["To", who(mail.to)]].filter(([, v]) => v);
   const subject = /^\s*fwd?\s*:/i.test(mail.subject || "") ? String(mail.subject) : "Fwd: " + (mail.subject || "");
   let body = mail.html ? String(mail.html) : `<pre style="white-space:pre-wrap;font-family:inherit">${fwdEsc(mail.text || "")}</pre>`;
-  const styles = (body.match(/<style[\s\S]*?<\/style>/gi) || []).join("");
-  body = body.replace(/<!DOCTYPE[^>]*>/gi, "").replace(/<head[\s\S]*?<\/head>/gi, "").replace(/<\/?(?:html|body)\b[^>]*>/gi, "");
+  const styles = styleBlocks(body);
+  body = dropHtmlBody(dropHead(dropDoctype(body)));
   const html = `${styles}<div style="font-family:Arial,sans-serif;font-size:13px">---------- Forwarded message ---------<br>${head.map(([k, v]) => `${k}: ${fwdEsc(v)}`).join("<br>")}</div><br>${body}`;
-  const plain = mail.text || String(mail.html || "").replace(/<(script|style)[\s\S]*?<\/\1>/gi, " ").replace(/<br\s*\/?>/gi, "\n").replace(/<\/(p|div|tr|li|h\d)>/gi, "\n")
-    .replace(/<[^>]+>/g, " ").replace(/&nbsp;/gi, " ").replace(/&lt;/gi, "<").replace(/&gt;/gi, ">").replace(/&quot;/gi, '"').replace(/&amp;/gi, "&").replace(/[ \t]+/g, " ").replace(/\n\s*\n+/g, "\n\n").trim();
+  const plain = mail.text || stripTags(dropScriptStyle(String(mail.html || ""), " ").replace(/<br\s*\/?>/gi, "\n").replace(/<\/(p|div|tr|li|h\d)>/gi, "\n"), " ")
+    .replace(/&nbsp;/gi, " ").replace(/&lt;/gi, "<").replace(/&gt;/gi, ">").replace(/&quot;/gi, '"').replace(/&amp;/gi, "&").replace(/[ \t]+/g, " ").replace(/\n\s*\n+/g, "\n\n").trim();
   const text = `${FWD_NOTE}\n\n---------- Forwarded message ---------\n${head.map(([k, v]) => `${k}: ${v}`).join("\n")}\n\n${plain}`;
   let size = 0;
   const attachments = [];
@@ -1404,3 +1429,5 @@ module.exports._raffle = { findRaffleWinsOn, raffleRules, raffleFolders, raffleS
   stripTags, dropBlocks, imgTags, dropScriptStyle, addrList, headerAddrs, RAFFLE_LIMITS, RAFFLE_FROM, RAFFLE_SUBJECT, RAFFLE_GMAIL, RAFFLE_WORDS, RAFFLE_HEADERS,
   oneLine, lineText, tagsOf, innerOf, attrOf, headerDate, headerSource, folderPicks, pickMailboxes, productImages };
 
+// The linear helpers that replaced the quadratic HTML regexes (the v1.9.167 download), for test/linear-html.test.cjs.
+module.exports._linear = { stripTags, imgTags, dropScriptStyle, blockSpans, dropSpans, styleBlocks, dropHead, dropTagsLike, dropDoctype, dropHtmlBody, productImages, mailText };
