@@ -387,6 +387,23 @@ await test("rows: one per own win (never the seller's), both groupings, the coun
 const WORKER = join(root, "license-worker", "src", "index.js");
 const W_SRC = existsSync(WORKER) ? readFileSync(WORKER, "utf8") : "";
 const W_HAS = /\/raffles\b/.test(W_SRC);
+await test("rows: a win whose email named no product (\"A Target drawing\") has a key of its own, so the Product picker can pick it; \"\" stays All products", () => {
+  const map = {
+    [ID]: ownE({ p: "", acct: "sam.t1@example.com", won: NOW - 2 * HOUR }),
+    [KEY2]: ownE({ p: "Alpha Bundle", acct: "pat.t2@example.com", won: NOW - 3 * HOUR }),
+  };
+  assert.equal(R.raffleProductKey(map[ID]), "|");
+  assert.equal(R.raffleProductKey(ownE({ p: "", cut: true })), "cut||");
+  assert.equal(R.raffleProductKey(map[KEY2]), "alpha bundle");
+  const all = R.raffleRows(map, { now: NOW, by: "product" });
+  assert.deepEqual(all.products.map((x) => [x.key, x.name, x.n]), [["|", "A Target drawing", 1], ["alpha bundle", "Alpha Bundle", 1]]);
+  assert.deepEqual([all.shown, all.prodAll], [2, 2]);
+  const one = R.raffleRows(map, { now: NOW, by: "product", pk: "|" });
+  assert.deepEqual([one.shown, one.groups.map((g) => g.g), one.groups[0].rows.map((r) => r.k)], [1, ["|"], [ID]]);
+  assert.equal(R.raffleRows(map, { now: NOW, by: "product", pk: "" }).shown, 2, "\"\" is every product");
+  assert.equal(R.raffleRows(map, { now: NOW, by: "date", pk: "|" }).shown, 1, "in the date view too");
+});
+
 await test("raffleText is the license worker's, on 20,000 fuzzed strings; no invisible character sits raw in the page or the worker's raffle code", () => {
   const raffleClass = (list) => new RegExp("[" + list.map((x) => Array.isArray(x) ? "\\u{" + x[0].toString(16) + "}-\\u{" + x[1].toString(16) + "}" : "\\u{" + x.toString(16) + "}").join("") + "]", "gu");
   const INVIS = raffleClass([0xad, 0x34f, 0x61c, [0x115f, 0x1160], [0x17b4, 0x17b5], 0x180e, [0x200b, 0x200c], [0x200e, 0x200f], [0x202a, 0x202e], [0x2060, 0x206f], 0x3164, 0xfeff, 0xffa0]);
@@ -939,6 +956,32 @@ try {
     await ev(() => document.activeElement.blur());
   });
 
+  await test("web: a win whose email named no product: All products stays picked, and picking A Target drawing shows only it", async () => {
+    const NK = "aaaa00000000000000000d01";
+    await seed(Object.assign(SEED(), { [NK]: { v: 1, src: "own", p: "", due: T0(7, 10), tz: "CT", won: T0(6, 9), acct: "noname.sample@example.com", af: "to", ibx: "sample.inbox@example.com", pv: 1, at: T0(6, 9, 1) } }));
+    await view();
+    const opts = () => page.$$eval("#rf-prod option", (l) => l.map((o) => [o.value, o.textContent, o.selected]));
+    const shownPick = () => page.$eval("#rf-prod", (x) => x.options[x.selectedIndex].textContent);
+    assert.deepEqual((await opts())[0], ["", "All products (5)", true]);
+    assert.deepEqual((await opts()).find((o) => o[0] === "|"), ["|", "A Target drawing (1)", false]);
+    assert.equal(await shownPick(), "All products (5)");
+    assert.equal((await opts()).filter((o) => o[2]).length, 1, "one option selected");
+    await page.selectOption("#rf-prod", "|");
+    await page.waitForFunction(() => document.querySelectorAll("#main .rf-row").length === 1);
+    assert.deepEqual([await ev(() => window.__t.RAFFLE.pk), (await rows()).filter((r) => r.k).map((r) => r.k), await shownPick()], ["|", [NK], "A Target drawing (1)"]);
+    assert.equal(await page.$eval("#main .rf-filtered span", (e) => e.textContent.replace(/\s+/g, " ")), "Showing 1 of 5 wins: A Target drawing");
+    // Minimized and maximized by its own key, in the product view.
+    await page.click('#main [data-act="raffle-view"][data-id="product"]');
+    await page.click(`#main .rf-head[data-id="|"] .rf-fold`);
+    assert.deepEqual((await settingsOf("raffleMin")).product, ["|"]);
+    await page.click(`#main .rf-head[data-id="|"] .rf-fold`);
+    assert.deepEqual((await settingsOf("raffleMin")).product, []);
+    await page.click('#main [data-act="raffle-view"][data-id="date"]');
+    await page.click('#main .rf-filtered [data-act="raffle-unfilter"]');
+    await ev(() => { delete window.__t.S.settings.raffleMin; window.__t.persist(); document.activeElement.blur(); });
+    await seed(SEED());
+  });
+
   await test("web: Settings → Target Raffle needs the vault's license key", async () => {
     await page.click('#side [data-id="settings-view"]');
     await page.waitForSelector("#s-data");
@@ -1004,6 +1047,30 @@ try {
     await sleep(200);
     assert.equal((await notes()).length, n0, "no notice");
     assert.deepEqual(W.gets, [], "never asked for");
+    // While a round can't merge (a window open), the drop starts no round of its own: each one downloaded the online copy only to
+    // wait for the window, every 30 seconds (the first review of 1.9.168). Once the window closes, sync's own round merges and the
+    // drop goes.
+    const S3 = "s0e0e0e0e0e0e0e0e0e0e";
+    await ev(() => { const T = window.__t; T.UI.view = "profiles"; T.render(); });
+    await page.click('#main [data-act="new-profile"] >> nth=0');
+    await page.waitForSelector("#layers .layer.is-open");
+    W.vault.record = await ev(async ({ rev }) => {
+      const T = window.__t, st = JSON.parse(JSON.stringify(T.syncPayloadState(T.S))), now = Date.now() + 1;
+      return await T.syncSeal(T.KEY, T.VAULT.salt, T.VAULT.iter, { format: "orbit-sync-state", v: 1, seq: rev, vid: 777, at: now, device: "Laptop", mt: {}, state: st });
+    }, { rev: W.vault.rev + 1 });
+    W.vault.rev += 1;
+    await ev(({ S3, w }) => { const S = window.__t.S; S.settings.raffleWins = Object.assign({}, S.settings.raffleWins, { [S3]: w }); window.__t.persist(); }, { S3, w: sw("Sample Window Tin") });
+    await ev(() => { window.__t.syncRun(); });
+    await until(() => ev(() => window.__t.SYNC.waiting && !window.__t.SYNC.busy), "the round waits for the window");
+    const g0 = W.vault.gets.length;
+    for (let i = 0; i < 3; i++) { await ev(() => window.__t.raffleTick()); await sleep(300); }
+    assert.equal(W.vault.gets.length, g0, "no round while the window is open");
+    assert.ok((await wins())[S3] && (await ev(() => window.__t.RAFFLE.want.has("drop"))), "the drop waits");
+    await page.click("#layers .layer.is-open [data-close]");
+    await until(async () => !(await wins())[S3], "deleted once the window closed and a round merged", 15000);
+    assert.ok(W.vault.gets.length > g0);
+    await until(async () => !(await ev(() => window.__t.SYNC.busy)), "the round");
+    await view();
     await ev(() => { const S = window.__t.S; S._local.on = false; window.__t.persist(); });
   });
 
@@ -2216,6 +2283,27 @@ try {
     n = (await notes()).length;
     await synced("ibX");
     assert.deepEqual(await got(n), [["You won Target's drawing", line("Sample Fourth Box", FAR)]], "a day later");
+  });
+  await test("desktop 16: clicking a win's notification opens Target Raffle with no search and nothing picked, and maximizes the sections of the wins it lists, only those", async () => {
+    const k = hx(304), kA = hx(301);
+    assert.equal((await notes()).at(-1).tag, "pv-raffle");
+    const keyOf = (by, key) => ev(({ by, key }) => { const T = window.__t; return T.raffleRows(T.S.settings.raffleWins, { now: Date.now(), by }).groups.find((g) => g.rows.some((r) => r.k === key)).g; }, { by, key });
+    const dayD = await keyOf("date", k), dayA = await keyOf("date", kA), pkD = await keyOf("product", k), pkA = await keyOf("product", kA);
+    assert.notEqual(dayD, dayA);
+    for (const by of ["date", "product"]) {
+      // A's day and product picked, a search for it, and D's and A's sections minimized: the new win, D, is hidden.
+      await ev(({ by, min }) => { const T = window.__t; T.S.settings.raffleView = by; T.S.settings.raffleMin = { [by]: min }; T.persist(); }, { by, min: by === "date" ? [dayD, dayA] : [pkD, pkA] });
+      await view();
+      await ev(({ dayA, pkA }) => { const T = window.__t; T.RAFFLE.day = dayA; T.RAFFLE.pk = pkA; T.UI.q = "far"; document.querySelector("#q").value = "far"; T.renderMain(); }, { dayA, pkA });
+      assert.equal(await page.$(`#main [data-rf="${k}"]`), null, by + ": hidden before");
+      await ev(() => { const T = window.__t; T.UI.view = "orders"; T.render(); });
+      await ev(() => window.__lastNote.onclick());
+      await page.waitForSelector(`#main [data-rf="${k}"]`);
+      assert.deepEqual(await ev(() => { const T = window.__t; return [T.UI.view, T.UI.q, document.querySelector("#q").value, T.RAFFLE.day, T.RAFFLE.pk]; }), ["raffle", "", "", "", ""], by);
+      assert.deepEqual((await settingsOf("raffleMin"))[by], [by === "date" ? dayA : pkA], by + ": only the listed win's section is maximized");
+      assert.equal(await page.$(`#main [data-rf="${kA}"]`), null, by + ": A's section stays minimized");
+    }
+    await ev(() => { const T = window.__t; delete T.S.settings.raffleMin; T.S.settings.raffleView = "date"; T.persist(); T.renderMain(); });
   });
   await page.context().close();
   await deskOpen(16);

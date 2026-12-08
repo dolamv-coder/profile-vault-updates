@@ -12843,7 +12843,7 @@ function sendAlert(title, body, tag){
       // opens Invoice.
       const show = () => { try { const n = new Notification(title, {body, tag}); n.onclick = () => { try { window.focus(); if (window.pvDesktop && window.pvDesktop.focusApp) window.pvDesktop.focusApp();
         if (tag === "pv-bill"){ billOpen(); n.close(); return; }
-        if (tag === "pv-raffle"){ UI.view = "raffle"; UI.q = ""; const qb = $("#q"); if (qb) qb.value = ""; render(); n.close(); return; }   // a Target drawing win (1.9.167)
+        if (tag === "pv-raffle"){ raffleOpenFromNote(); n.close(); return; }   // a Target drawing win (1.9.167)
         UI.view = "orders";
         if (tag === "pv-seller"){ UI.orderStage = "all"; UI.orderInbox = "all"; UI.store = "all"; UI.q = ""; const qb = $("#q"); if (qb) qb.value = ""; } else UI.orderStage = "attention";
         if (S && orderPeriodCfg().p !== "all"){ S.settings.orderPeriod = Object.assign(orderPeriodCfg(), {p:"all"}); persist(); } render(); } catch(e){} n.close(); }; }
@@ -18904,7 +18904,7 @@ function raffleWonAt(e, now){
 }
 // The account that won, and how it was found: from the email's To ("to": the To that's the inbox's own mailbox, a dot or +tag
 // version as written, else another To, an alias or a catch-all's address), else a guess ("guess": the first X-Original-To,
-// else the last Delivered-To that isn't the inbox's mailbox, else the inbox). Only "to" is ever passed on to a buyer.
+// else the last Delivered-To that isn't the inbox's mailbox, else the inbox). Only "to" was passed on to a buyer (until 1.9.168).
 const RAFFLE_ADDR = /^[^\s@,;:<>()"]+@[^\s@,;:<>()"]+\.[a-z]{2,}$/i;
 function raffleAccount(e, ibEmail){
   const list = (v) => (Array.isArray(v) ? v : []).map(a => String(a == null ? "" : a).trim().toLowerCase()).filter(a => a.length <= 254 && RAFFLE_ADDR.test(a));
@@ -18975,7 +18975,7 @@ function raffleTidyChecked(map, now){
 const raffleKind = (k) => k === "main" || k === "trash" || k === "spam" ? k : "";
 // Where an own win is now, from a check of the mailbox it was found in (box): its folder only moves up (Spam, Trash, then the
 // main folder), and its warning (found in Spam, not confirmed from Target) goes once it's out of Spam or confirmed, so nothing
-// flaps between devices, and a win moved out of Spam can be passed on.
+// flaps between devices, and a win moved out of Spam counts as confirmed (until 1.9.168, it could then be passed on).
 function raffleWhere(w, box, kind, verified, boxOf){
   const k = raffleKind(kind);
   if (!k || boxOf(w.ibx) !== box) return w;
@@ -19054,7 +19054,9 @@ const raffleShowName = (p) => String(p || "").replace(/^pok[e\u00e9]mon\s+(?:tcg
   .replace(/\s*[\u2013\u2014]\s+|\s+[\u2013\u2014]\s*|(?<=[\p{L}\p{N})])-\s+|\s+-\s+/gu, ": ").replace(/\s+/g, " ").trim();
 const raffleTitle = (w) => (raffleShowName(w.p) || "A Target drawing") + (w.cut && w.p ? "\u2026" : "");
 const raffleFold = (s) => String(s || "").toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "");
-const raffleProductKey = (w) => (w.cut ? "cut|" : "") + raffleFold(raffleShowName(w.p)).replace(/[^\p{L}\p{N}]+/gu, " ").trim();
+// A product's key (By product's sections, the Product picker, raffleMin): its shown name, folded. A win whose email named no
+// product ("A Target drawing") gets "|", which no name folds to, so the picker can pick it ("" is All products).
+const raffleProductKey = (w) => (w.cut ? "cut|" : "") + (raffleFold(raffleShowName(w.p)).replace(/[^\p{L}\p{N}]+/gu, " ").trim() || "|");
 // One win, whichever of its emails: an own win by its account, product and deadline (with none, wins two days apart are two);
 // one the seller passed on by its id.
 const raffleSame = (k, w) => w.src === "own" ? ["o", w.acct, raffleProductKey(w), w.due > 0 ? w.due : "w" + Math.floor(w.won / (2 * DAY_MS))].join("|") : "s|" + k;
@@ -19189,7 +19191,12 @@ function raffleWrite(fn){
 const raffleCaughtUp = () => !syncOn() || RAFFLE_SYNC_TROUBLE.includes(SYNC.state) || (!SYNC.busy && sellerCaughtUp());
 function raffleWait(kind){
   RAFFLE.want.add(kind);
-  if (!SYNC.busy && !RAFFLE_SYNC_TROUBLE.includes(SYNC.state)) syncSoon(0);
+  raffleWantRound();
+}
+// A round for what waits, unless one can't merge now (a window open, email syncing, Clean emails busy: syncBlocked), where it
+// would download the online copy only to wait, every 30 seconds while the seller's wins wait to go; raffleTick asks again.
+function raffleWantRound(){
+  if (RAFFLE.want.size && !SYNC.busy && !syncBlocked() && !RAFFLE_SYNC_TROUBLE.includes(SYNC.state)) syncSoon(0);
 }
 // From syncExclusive's finally: what waited runs once a round has caught up.
 function raffleSynced(){
@@ -19446,6 +19453,20 @@ function raffleNotify(keys, how){
     sendAlert(titleOf(all), all.slice(0, 3).map(line).join("\n") + (all.length > 3 ? `\n+ ${all.length - 3} more` : ""), "pv-raffle");
     toast(open.length === 1 ? `${titleOf(open)}: ${line(open[0])}` : titleOf(open));
   } else if (fresh.length && !(how && how.manual)) toast(`Found ${plural(fresh.length, "past Target drawing win")}`);
+}
+
+// A win's notification opens Target Raffle with no search and no Date or Product picked, and the sections of the wins it lists
+// maximized, so the new win shows whatever was picked or minimized before.
+function raffleOpenFromNote(){
+  UI.view = "raffle"; UI.q = ""; { const qb = $("#q"); if (qb) qb.value = ""; }
+  RAFFLE.day = ""; RAFFLE.pk = "";
+  if (S){
+    const wins = rafflePlain(S.settings.raffleWins) ? S.settings.raffleWins : {}, by = S.settings.raffleView === "product" ? "product" : "date";
+    const keys = RAFFLE.told.map(t => t.k).filter(k => raffleV1(k, wins[k])).map(k => by === "product" ? raffleProductKey(wins[k]) : raffleDayKey(wins[k].won));
+    const min = raffleMinOf(by);
+    if (keys.some(k => min.has(k))) raffleMinSet(by, (m) => { for (const k of keys) m.delete(k); });
+  }
+  render();
 }
 
 // ---- The seller's wins a buyer's FAFO got until 1.9.168 (src "seller"): deleted, only from a copy that has caught up (a write
@@ -19782,6 +19803,7 @@ function raffleTick(){
     $$("#main [data-rf-ago]").forEach(el => { const v = interestAgo(+el.dataset.rfAgo); if (el.textContent !== v) el.textContent = v; });
   }
   if (raffleSellerKeys(S.settings.raffleWins).length) raffleSoon("drop");   // one a device before 1.9.168 synced in
+  else if (RAFFLE.want.size && !raffleCaughtUp()) raffleWantRound();   // what waited while sync couldn't merge
   if (now - RAFFLE.tenAt >= 10 * 60000){ RAFFLE.tenAt = now; raffleSoon("hook"); }
 }
 function raffleReset(){
