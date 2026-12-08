@@ -1,10 +1,10 @@
 {
-  "version": "1.9.165",
-  "url": "index-1.9.165.html",
-  "sha256": "01fc5a2515b815498d946def93200565e051d610a40db965752cb97b14835fd9",
-  "signature": "FZEjKLnJtVyu7Y5mxys/rVMn/d27CX8/jdaVYPTEuNc/4SdiZKe12zO9cyMF3ruSCzdzLXcA6UujL4zC/j2rAw==",
+  "version": "1.9.166",
+  "url": "index-1.9.166.html",
+  "sha256": "b454845b7cb7f30f049a11f48b34fe3dda85071bdad40f16275a1005d343457f",
+  "signature": "d4ViMAMcdM1f1WDZpmiM31rtKXLexSypACQFwCKO27X0wtsgNaOG2j1jeipQ4tIWVcXVqhPeTzm7htJv68r7Dg==",
   "minAppVersion": "0",
-  "notes": "The Dashboard can now sort your orders by address: pick Address A–Z next to Sort to see each address's orders together, with how many went there and their total. Apartments of one building, and the different ways its address is written, usually count as one. Select on an address ticks all of its orders, and the search box finds orders by their address too.",
+  "notes": "Dashboard, Address A–Z: apartments on streets like El Camino Real count as one building again; a company or apartment complex line next to the street no longer splits a building or puts different homes in one group; a state written in full (Texas) reads like TX; and in a town written with digits (29 Palms) or a mobile home park named with one, each home stays apart.",
   "installerUrl": "",
-  "publishedAt": "2026-12-07T21:22:40.224Z"
+  "publishedAt": "2026-12-08T03:26:43.657Z"
 }
