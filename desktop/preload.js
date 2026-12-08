@@ -1,7 +1,7 @@
 // Exposes a small, fixed API to the page. The page never gets Node access.
 const { contextBridge, ipcRenderer } = require("electron");
 contextBridge.exposeInMainWorld("pvDesktop", {
-  version: 15,
+  version: 16,
   focusApp: () => ipcRenderer.invoke("app:focus"),
   attention: () => ipcRenderer.invoke("app:attention"),
   rescueSpam: (cfg) => ipcRenderer.invoke("imap:rescue-spam", cfg),
@@ -19,6 +19,7 @@ contextBridge.exposeInMainWorld("pvDesktop", {
   spamToInbox: (cfg, uids, uidValidity) => ipcRenderer.invoke("imap:spam-to-inbox", cfg, uids, uidValidity),
   findOrderMail: (cfg, orders, others, opts) => ipcRenderer.invoke("imap:find-order-mail", cfg, orders, others, opts),
   forwardMail: (cfg, items, to) => ipcRenderer.invoke("imap:forward-mail", cfg, items, to),
+  findRaffleWins: (cfg, opts) => ipcRenderer.invoke("imap:find-raffle-wins", cfg, opts),
   appReady: () => ipcRenderer.invoke("app:ready"),
   updateInfo: () => ipcRenderer.invoke("update:info"),
   checkForUpdates: () => ipcRenderer.invoke("update:check"),

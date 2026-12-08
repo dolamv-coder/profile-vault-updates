@@ -16,7 +16,7 @@ license, inboxes and page updates over, and `shortcuts.js` moves the older copie
 | --- | --- |
 | `main.js` | Starts the app, the window and the IPC handlers the page calls. |
 | `preload.js` | `window.pvDesktop` for the page. Its `version` tells pages what this app can do. |
-| `imap-sync.js` | Email: order sync, Clean emails (scan and trash), moving orders out of Spam, Find in Spam (list it, move to the Inbox), a canceled order's emails to Trash. |
+| `imap-sync.js` | Email: order sync, Clean emails (scan and trash), moving orders out of Spam, Find in Spam (list it, move to the Inbox), a canceled order's emails to Trash, an order's emails on to a buyer, Target drawing wins (read-only). |
 | `trust.js` | Certificates for email connections: Node's list plus the ones Windows trusts. |
 | `shortcuts.js` | The Start menu shortcut (Windows takes notifications' app name from it), and moving shortcuts to an older copy over to this one. |
 | `updater.js` | Checks `update.json`, verifies the page's signature, installs it on restart. |
@@ -39,7 +39,12 @@ license, inboxes and page updates over, and `shortcuts.js` moves the older copie
   number in the mailbox they came to and forwarded from it by SMTP with the same app password; `nodemailer`, which the mail
   reader already brought in, is now a dependency of its own). The v1.9.161 download is still 15: it fixes the main process's
   "Uncaught Exception: Error: Socket timeout" box (every imapflow client listens for `error`, a dropped connection says so in
-  words pages read as a network problem, and `main.js` only logs an uncaught error with a network code; `test/stall.test.cjs`).
+  words pages read as a network problem, and `main.js` only logs an uncaught error with a network code; `test/stall.test.cjs`);
+  16 is the v1.9.167 download, with `findRaffleWins`, for Target Raffle (the page's Target Raffle tab: Target's "You were
+  selected in the drawing!" emails in each inbox's main folder, Trash and Spam, found by the rules the page sends and handed
+  to the page whole, which reads the product, the deadline and the account that won). It only reads: folders opened with
+  EXAMINE, emails fetched with BODY.PEEK. `he`, which mailparser already brought in, is now a dependency of its own (it decodes
+  the emails' entities).
 
 ## Test, build, release
 
@@ -56,7 +61,11 @@ server's name, and with the antivirus root trusted by Windows. `test/order-mail.
 and checks against a pretend mail server (Gmail's X-GM-RAW and other servers' SEARCH, whole-word order numbers, emails
 that also name a kept order). `test/spam-move.test.cjs` runs Find in Spam's `listSpam` and `spamToInbox` against one too
 (Spam's emails with a store the receiving server verified, only by the mail provider's own header, the newest 3000, a server
-without MOVE, a refused move, ones gone from Spam since the list, a Spam folder rebuilt since then). `test/powershell.test.cjs` checks the
+without MOVE, a refused move, ones gone from Spam since the list, a Spam folder rebuilt since then). `test/raffle-wins.test.cjs`
+runs Target Raffle's `findRaffleWins` against one that refuses any change (Gmail's X-GM-RAW and other servers' SUBJECT search,
+wins only, never cut; what each stage reads; a win's every field; known ids and where they were met; the page's rules and
+the built-ins; the time budget; hostile HTML read in linear time), then through the real imapflow against a plain-TCP pretend
+server, to see that only EXAMINE and BODY.PEEK go on the wire. `test/powershell.test.cjs` checks the
 PowerShell that reads Windows' certificates (skipped without `pwsh`). `test/shortcuts.test.cjs` runs
 `shortcuts.js` against a pretend Windows profile: Orbit and Profile Vault shortcuts moving to FAFO.exe.
 

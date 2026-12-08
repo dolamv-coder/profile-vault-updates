@@ -122,6 +122,17 @@ ipcMain.handle("imap:forward-mail", async (_e, cfg, items, to) => {
     uid: Math.max(0, Math.floor(Number(x && x.uid) || 0)), uidValidity: String(x && x.uidValidity || "").slice(0, 40) }));
   return imap.forwardMail(c, list, String(to || "").slice(0, 200));
 });
+// Target Raffle (pages from 1.9.167): Target's drawing-win emails in an inbox, for the page to read. Read-only.
+ipcMain.handle("imap:find-raffle-wins", async (_e, cfg, opts) => {
+  const c = clean(cfg);   // days 1–365, default 90
+  if (!c.email || !c.password || !c.host) return { ok: false, error: "Email, app password and server are all needed." };
+  const o = opts && typeof opts === "object" ? opts : {}, r = o.rules && typeof o.rules === "object" ? o.rules : {};
+  const whole = (x, max) => typeof x === "string" && x.length <= max ? x : "";   // a rule cut short could match something else
+  return imap.findRaffleWins(c, {
+    rules: { from: whole(r.from, 2000), subject: whole(r.subject, 2000), gmail: whole(r.gmail, 500),
+      words: (Array.isArray(r.words) ? r.words : []).slice(0, 3).map((w) => whole(w, 40)) },
+    skip: (Array.isArray(o.skip) ? o.skip : []).slice(0, 20000).map((x) => String(x || "")).filter((x) => /^[0-9a-f]{24}$/.test(x)) });
+});
 
 // --- updates ---
 ipcMain.handle("update:info", () => ({ appVersion: app.getVersion(), version: updater.currentVersion(), source: updater.manifestUrl(), builtInSource: !!updater.cfg.manifestUrl, signed: !!updater.pubKey, status: updater.status }));

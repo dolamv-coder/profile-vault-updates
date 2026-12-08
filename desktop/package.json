@@ -1,12 +1,13 @@
 {
   "name": "profile-vault",
   "productName": "FAFO",
-  "version": "1.9.161",
+  "version": "1.9.167",
   "description": "FAFO: encrypted checkout profiles and order tracking",
   "main": "main.js",
   "author": "FAFO",
   "private": true,
   "dependencies": {
+    "he": "1.2.0",
     "imapflow": "1.7.8",
     "mailparser": "3.9.28",
     "nodemailer": "10.0.10"
