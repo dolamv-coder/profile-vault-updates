@@ -1749,5 +1749,56 @@ if (VER && cmp(VER, "1.9.142") >= 0) {
   });
 }
 
+// ---- Target's drawing wins (1.9.167, Target Raffle): Clean emails never offers or moves one, by Scan or auto-clean (its first
+// 30-day look-back and once swept, and its run an hour later), in the Inbox or in Spam, with Clear all of Spam on or off: from
+// Target's order address with List-Unsubscribe, today's drawing, relayed by Hide My Email, with no name, or forwarded. Through
+// the real path: the desktop app's scanner, both scans (the codes' scan hands back everything named "Target") and the page's
+// applyCleanSafety, so a change in that plumbing (a Target sender added to the survey senders, say) can't trash a win while the
+// subject rule still reads right. Target's entry email ("You're in the drawing") and its sales still go, as 1.9.166 had them;
+// 1.9.166 offered and moved every win here too.
+// Keyed on the feature, not on the protection's own text, so a rewording of CLEAN_PROTECT or SPAM_KEEP still runs these (the
+// review of 1.9.167), and the newest page must have it.
+const HAS_RAFFLE = readFileSync(file, "utf8").includes("/* RAFFLE-START");
+if (!HAS_RAFFLE && !process.argv[2]) assert.fail(`${file} has no Target Raffle (RAFFLE-START): Clean emails can't be checked against drawing wins (update this test if that's on purpose)`);
+if (HAS_RAFFLE) {
+  const TGT1 = "orders@oe1.target.com";
+  const drawing = (p = "") => [
+    msg(p + "win", { name: "Target", address: TGT1, subject: "You were selected in the drawing!", bulk: true }),
+    msg(p + "win-today", { name: "Target", address: TGT1, subject: "Congrats! You've been selected in today’s drawing", bulk: true }),
+    msg(p + "win-hme", { name: "Target", address: HME("orders", "oe1.target.com"), subject: "You were selected in the drawing!", bulk: true }),
+    msg(p + "win-noname", { name: "", address: TGT1, subject: "You were selected in the drawing!", bulk: true }),
+    msg(p + "win-fw", { name: "Sam", address: "sam.account1@example.com", subject: "FW: You were selected in the drawing!",
+      body: fwd(`Target <${TGT1}>`, "You were selected in the drawing!", "You have until Dec 8 at 10am CT to complete your purchase for Sample Booster Bundle.") }),
+    // These go, as before.
+    msg(p + "entry", { name: "Target", address: TGT, subject: "You're in the drawing", bulk: true }),
+    msg(p + "sale", { name: "Target", address: "targetnews@em.target.com", subject: "Flash Sale: 40% off toys", bulk: true }),
+  ];
+  const GO = ["entry", "sale"], inBoth = (l) => l.concat(l.map((x) => "s:" + x)).sort();
+  await test("Target's drawing wins: Scan never offers one, in the Inbox, in Spam or both, with Clear all of Spam on or off; its entry email and a sale still go", async () => {
+    for (const spamAll of [true, false]) for (const folder of ["inbox", "spam", "all"]) {
+      NOW = Date.UTC(2026, 11, 7, 15, 0, 0); server(drawing(), drawing("s:"));
+      const api = setup(file); api.getS().settings.cleanSpamAll = spamAll;
+      const { ids } = await offered(api, folder);
+      const want = folder === "inbox" ? GO : folder === "spam" ? GO.map((x) => "s:" + x) : inBoth(GO);
+      assert.deepEqual(ids, want.slice().sort(), `Scan of ${folder}, Clear all of Spam ${spamAll ? "on" : "off"}`);
+    }
+  });
+  await test("Target's drawing wins: auto-clean never moves one (its first 30-day look-back and once swept, and an hour later), with Clear all of Spam on or off; its entry email and a sale go", async () => {
+    for (const spamAll of [true, false]) for (const first of [true, false]) {
+      NOW = Date.UTC(2026, 11, 7, 15, 0, 0); server(drawing(), drawing("s:"));
+      const api = setup(file); const st = api.getS().settings; st.cleanSpamAll = spamAll;
+      if (first) st.autoClean.folder = "all"; else swept(api, "all");
+      await api.runAutoClean();
+      const where = `${first ? "first look-back" : "swept"}, Clear all of Spam ${spamAll ? "on" : "off"}`;
+      assert.deepEqual(SERVER.moved.slice().sort(), inBoth(GO), `${where}: its first run`);
+      NOW += 61 * 60000;
+      await api.runAutoClean();
+      assert.deepEqual(SERVER.moved.slice().sort(), inBoth(GO), `${where}: an hour later`);
+      assert.equal(api.getS().settings.autoClean.lastError || "", "", where);
+      for (const box of ["INBOX", "Spam"]) assert.equal(SERVER.boxes[box].msgs.filter((m) => /win/.test(m.id)).length, 5, `${where}: the wins stay in ${box}`);
+    }
+  });
+}
+
 Date.now = realNow;
 console.log(`${passed} passed`);

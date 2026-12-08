@@ -98,6 +98,19 @@ const STALLED = /^The mail server stopped answering partway through \(a network 
     s.stop();
   }
 
+  // Target Raffle's check (desktop 16), stalling on its search: imapflow answers a search false when the connection goes, as it
+  // does when the server refuses one, and findRaffleWins says the server stopped answering, not that it couldn't search.
+  {
+    const s = await server(["UID", "SEARCH"]);
+    const t0 = Date.now();
+    const r = await imap.findRaffleWins(Object.assign(cfg(s.port), { days: 7 }), {});
+    await new Promise((res) => setTimeout(res, 300));
+    ok(uncaught.length === 0, "Target Raffle's check: nothing thrown in the process", uncaught);
+    ok(r && r.ok === false && STALLED.test(r.error) && r.partial === true && Array.isArray(r.wins) && r.wins.length === 0, "it says the server stopped answering", r);
+    ok(Date.now() - t0 < 5000, "within the socket timeout, not hanging", Date.now() - t0);
+    s.stop();
+  }
+
   // The words: imapflow's own errors for a dropped connection, and the page's reading of them as a network problem.
   ok(STALLED.test(imap.friendlyError(Object.assign(new Error("Connection not available"), { code: "NoConnection" }))), "Connection not available: the new words");
   ok(STALLED.test(imap.friendlyError(Object.assign(new Error("Socket timeout"), { code: "ETIMEOUT" }))), "Socket timeout: the new words");

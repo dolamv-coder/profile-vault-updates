@@ -415,6 +415,34 @@ CREATE TABLE IF NOT EXISTS alert_webhooks (
   last_error TEXT
 );
 
+-- Target drawing wins (page 1.9.167, desktop 16; the owner, 2026-12-07): a win the owner's FAFO found in its own inboxes on an
+-- account it gave a buyer, kept for the buyer whose Target slot has that account: the product, when it was won and the deadline,
+-- never the account. mail is the win email's id and acct a hash of the account, so the owner's computers report each once; wid
+-- is random (what buyers get); pv is the page's parser version. Kept 60 days after the win.
+CREATE TABLE IF NOT EXISTS raffle_wins (
+  mail TEXT NOT NULL, acct TEXT NOT NULL, wid TEXT NOT NULL, key_hash TEXT NOT NULL, store TEXT NOT NULL,
+  profile TEXT NOT NULL DEFAULT '', product TEXT NOT NULL DEFAULT '', cut INTEGER NOT NULL DEFAULT 0,
+  won_at INTEGER NOT NULL, due_at INTEGER, tz TEXT NOT NULL DEFAULT '', pv INTEGER NOT NULL DEFAULT 1, created_at INTEGER NOT NULL,
+  PRIMARY KEY (mail, acct));
+CREATE UNIQUE INDEX IF NOT EXISTS raffle_wins_wid ON raffle_wins (wid);
+CREATE INDEX IF NOT EXISTS raffle_wins_key ON raffle_wins (key_hash, created_at);
+CREATE INDEX IF NOT EXISTS raffle_wins_win ON raffle_wins (key_hash, acct, product);
+CREATE INDEX IF NOT EXISTS raffle_wins_won ON raffle_wins (won_at);
+-- Each license's own Discord webhook for its Target drawing wins (the owner, 2026-12-07: "Everyone sets their own",
+-- "Product, deadline, email"). Discord's links only. posted counts the wins it posted.
+CREATE TABLE IF NOT EXISTS raffle_webhooks (
+  key_hash TEXT PRIMARY KEY, url TEXT NOT NULL, set_at INTEGER NOT NULL, last_ok INTEGER, last_error TEXT,
+  posted INTEGER NOT NULL DEFAULT 0);
+-- Send test's count per license and UTC day (10 a day). Rows older than 2 days go.
+CREATE TABLE IF NOT EXISTS raffle_tests (key_hash TEXT NOT NULL, day TEXT NOT NULL, n INTEGER NOT NULL, PRIMARY KEY (key_hash, day));
+-- The wins each license's webhook got, so each posts once whichever computer (or the seller's) sends it: hashes only. 60 days.
+-- A row is a request's claim while sent is NULL (posted_at: when it claimed it), and sent is 1 once Discord took its message: a
+-- claim whose request stopped before that is taken over after 15 minutes.
+CREATE TABLE IF NOT EXISTS raffle_posts (
+  key_hash TEXT NOT NULL, mail TEXT NOT NULL, acct TEXT NOT NULL, posted_at INTEGER NOT NULL, sent INTEGER,
+  PRIMARY KEY (key_hash, mail, acct));
+CREATE INDEX IF NOT EXISTS raffle_posts_at ON raffle_posts (posted_at);
+
 -- Product pictures (app 1.9.113): the lists the worker read from TCGplayer's catalog (tcgcsv.com), each kept a day
 -- ("groups", and "g:<groupId>" for a group's sealed products; one that couldn't be read is tried again after an hour),
 -- and what each order name found (its words, sorted): the product and its picture for a week, nothing for 6 hours.

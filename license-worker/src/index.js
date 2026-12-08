@@ -117,7 +117,8 @@
 //   GET  /alerts/sender        {status}: none | pending | allowed | refused, for this license
 //   POST /alerts/sender        {name}: ask to send order alerts; the owner allows it from the review link
 //                              posted to DISCORD_WEBHOOK_URL. One license sends at a time.
-//   GET  /alerts/accounts      the sender only: {accounts:[{email, store}]}, the accounts given out
+//   GET  /alerts/accounts      the sender only: {accounts:[{email, store}]}, the accounts given out (orders placed on them
+//                              and, page 1.9.167, the Target drawings they win)
 //   POST /alerts               the sender only: {events:[{account, store, storeName, orderNo, item, qty,
 //                              total, sub?, stage, at}]}: each is kept for the buyer that account was given to,
 //                              without the account, and posted to their own Discord webhook if they set one
@@ -141,6 +142,13 @@
 //   POST /alerts/forward/done  {to, claim, sent:[ids], released:[ids]}: which of that claim's went, and which can go again
 //   GET  /alerts/webhook       {set, lastOk, lastError}: this license's Discord webhook for its alerts
 //   PUT  /alerts/webhook       {url}: set it (it gets a test post first), or "" to remove it
+// Target drawing wins (page 1.9.167, desktop 16):
+//   POST /raffles              the sender only: {wins:[{mail, account, store, product, cut, wonAt, due, tz, pv}]}, 1–200
+//   GET  /raffles?since=MS     {wins:[{id, store, storeName, profile, product, cut, wonAt, due, tz, createdAt}], now}
+//   GET  /raffles/webhook      {set:false} or {set, setAt, lastOk, lastError, posted, masked}: this license's own, never the link
+//   PUT  /raffles/webhook      {url}: set it (a test post first), or "" to turn it off: {set, masked}
+//   POST /raffles/webhook/test {url?}: one sample win posted there (or to the saved link), 10 a UTC day: {ok, error?}
+//   POST /raffles/mine         {wins, passed}: this license's own open wins, and ids of wins passed on to it, each posted once
 // Payments (Stripe; off until STRIPE_SECRET_KEY and STRIPE_WEBHOOK_SECRET are set; page 1.9.130+, license Bearer):
 //   GET  /billing              {on:false}, or {on, mode, exempt, family, plan, nextPlan, block, plans, prices, sub, lines,
 //                              owed, overdue, paid30, payments, report}: this license's plan and invoice (prices.checkout is
@@ -220,7 +228,9 @@
 //   GET  /admin/accounts       the account list: free and given out per store, who got which, offers
 //   GET  /admin/vaults         synced vaults: whose, how big, from which device, when (never their contents)
 //   GET  /admin/alerts         order alerts: who asked to send them and the decisions, and how many each buyer got
-//   GET  /admin/billing        payments: on or off, the mode, since when, plans, what's owed, prices (the checkout's as
+//   GET  /admin/raffles        Target drawing wins: how many each buyer got and how many are open, and the webhooks (never
+//                              a product or account)
+//   GET  /admin/billing       payments: on or off, the mode, since when, plans, what's owed, prices (the checkout's as
 //                              set now, and Stripe's monthly price ids), whether the monthly plan is offered, the last
 //                              order alerts
 //   GET  /admin/pictures?q=NAME what a name's picture search reads: its words, the groups searched, every product that
@@ -312,6 +322,12 @@ export default {
       if (path === "/alerts/webhook" && request.method === "PUT") return await alertWebhookPut(request, env);
       if (path === "/alerts" && request.method === "GET") return await alertsGet(request, env, url);
       if (path === "/alerts" && request.method === "POST") return await alertsPost(request, env, ctx);
+      if (path === "/raffles" && request.method === "POST") return await rafflesPost(request, env, ctx);
+      if (path === "/raffles" && request.method === "GET") return await rafflesGet(request, env, ctx, url);
+      if (path === "/raffles/webhook" && request.method === "GET") return await raffleHookGet(request, env);
+      if (path === "/raffles/webhook" && request.method === "PUT") return await raffleHookPut(request, env);
+      if (path === "/raffles/webhook/test" && request.method === "POST") return await raffleHookTest(request, env, ctx);
+      if (path === "/raffles/mine" && request.method === "POST") return await rafflesMine(request, env, ctx);
       if (path === "/billing" && request.method === "GET") return await billingGet(request, env);
       if (path === "/billing/plan" && request.method === "POST") return await billingPlan(request, env);
       if (path === "/billing/checkouts" && request.method === "POST") return await billingCheckouts(request, env, ctx);
@@ -2144,7 +2160,7 @@ const SHIKARI_COLS = ["profile_name", "first_name", "last_name", "email", "phone
 const placeCode = (list, v) => { const t = v.toLowerCase(); return (list.find((x) => x[1].toLowerCase() === t) || [])[0] || ""; };
 const COUNTRY_ALIASES = { usa: "US", "u.s.": "US", "u.s.a.": "US", "united states of america": "US", uk: "GB", "great britain": "GB" };
 function shikariCsv(text) {
-  const rows = parseCsv(text), head = (rows[0] || []).map((h) => h.replace(/^﻿/, "").trim().toLowerCase());
+  const rows = parseCsv(text), head = (rows[0] || []).map((h) => h.replace(/^\uFEFF/, "").trim().toLowerCase());
   const clean = (v) => String(v == null ? "" : v).replace(/\s+/g, " ").trim().replace(/^[=+\-@\s]+/, "");
   const digits = (v) => String(v || "").replace(/\D/g, "");
   const country = (v) => { v = clean(v); return !v ? "US" : /^[A-Za-z]{2}$/.test(v) ? v.toUpperCase() : COUNTRY_ALIASES[v.toLowerCase()] || placeCode(COUNTRIES, v) || v; };
@@ -2193,7 +2209,7 @@ function hayhaPhone(s, country) {
   return d;
 }
 function hayhaFromCsv(text, sent, id = () => crypto.randomUUID()) {
-  const rows = parseCsv(text), head = (rows[0] || []).map((h) => h.replace(/^﻿/, "").trim().toLowerCase());
+  const rows = parseCsv(text), head = (rows[0] || []).map((h) => h.replace(/^\uFEFF/, "").trim().toLowerCase());
   const groupId = id();
   return JSON.stringify(rows.slice(1).map((r, i) => [r, Array.isArray(sent) ? sent[i] : null]).filter(([r]) => r.some((x) => String(x).trim())).map(([r, a]) => {
     const v = (k) => { const i = head.indexOf(k); return i < 0 || r[i] == null ? "" : String(r[i]); };
@@ -3914,7 +3930,7 @@ async function alertSenderReview(request, env, ctx, url, id) {
   const btn = (a, text, cls) => `<form method="post">${hidden}<button class="${cls}" type="submit" name="action" value="${a}">${esc(text)}</button></form>`;
   return page(200, "Order alerts for buyers", done || label,
     `<p class="who">${esc(who)}</p>
-     <p class="small">Allowing it lets this FAFO tell buyers about orders placed on the accounts you assigned them: the store, their profile, the item, the total, the status and its tracking numbers. Never the account's email or password. One FAFO sends them at a time.</p>
+     <p class="small">Allowing it lets this FAFO tell buyers about orders placed on the accounts you assigned them: the store, their profile, the item, the total, the status and its tracking numbers, and about the Target drawings those accounts win: the product and the deadline to buy it. Never the account's email or password. One FAFO sends them at a time.</p>
      ${cur.status === "pending" ? `<p class="small"><strong>Only allow it if you turned it on</strong> in your own FAFO (Settings → Order alerts for buyers).</p>
      <div class="row">${btn("allow", "Allow", "ok")}${btn("refuse", "Refuse", "no")}</div>` : ""}`);
 }
@@ -3927,7 +3943,7 @@ async function alertSender(request, env) {
   return { lic };
 }
 
-// The accounts given out, so the sender only sends orders placed on them.
+// The accounts given out, so the sender only sends orders placed on them, and the Target drawings they win (POST /raffles).
 async function alertAccounts(request, env, ctx) {
   const { error, lic } = await alertSender(request, env);
   if (error) return error;
@@ -4354,6 +4370,459 @@ async function alertWebhookPut(request, env) {
   await env.DB.prepare(`INSERT INTO alert_webhooks (key_hash, url, set_at, last_ok) VALUES (?, ?, ?, ?)
     ON CONFLICT (key_hash) DO UPDATE SET url = excluded.url, set_at = excluded.set_at, last_ok = excluded.last_ok, last_error = NULL`).bind(lic.hash, u, now, now).run();
   return json({ set: true });
+}
+
+// ---- Target drawing wins (page 1.9.167, desktop 16) ----------------------------------------
+//
+// The owner, 2026-12-07: a Target Raffle tab with the drawings each inbox won ("make a new tab before 'settings' labeled Target
+// Raffle… check what emails in each inbox won the raffle from Target"), wins on accounts the owner gave a buyer reaching that
+// buyer with the product and the deadline only, and a Discord webhook of each license's own for its wins ("Everyone sets their
+// own", "Product, deadline, email"). The page decides what a win is and reads it (desktop 16 finds the emails); this only keeps
+// what it's sent and posts it:
+// - POST /raffles: the owner's FAFO (the license that sends order alerts) sends the wins its inboxes got on accounts it gave
+//   out. Each is kept for the buyer whose Target slot has that exact address (raffle_wins): the product, when it was won, the
+//   deadline and its zone, and their profile. Never the account (acct is a hash of it) nor the email's id (mail, a hash of its
+//   Message-ID): buyers get a random id (wid). A product that carries the account is refused (raffleLeaks).
+// - GET /raffles: a license's wins newer than its cursor, won in the last 60 days.
+// - Each license's own webhook (raffle_webhooks) gets its own wins (POST /raffles/mine, with the account its inboxes found) and
+//   the ones passed on to it ("An account your seller gave you", never the account), each once whichever computer sends it
+//   (raffle_posts: hashes only), and a buyer's win passed on posts there as it's kept. Nothing is billed or posted to the
+//   owner's channel. All of it goes 60 days after the win.
+const RAFFLES_PER_POST = 200, RAFFLES_PER_GET = 200, RAFFLE_BODY_MAX = 300_000, RAFFLE_MINE_MAX = 100_000, RAFFLE_MINE_EACH = 50;
+const RAFFLE_KEEP_MS = 60 * 86400000, RAFFLE_DUE_SPAN_MS = 30 * 86400000, RAFFLE_OPEN_NODUE_MS = 2 * 86400000, RAFFLE_PV_MAX = 1000;
+const RAFFLE_TZ = ["CT", "ET", "MT", "PT"];
+const RAFFLE_ZONE = { CT: "America/Chicago", ET: "America/New_York", MT: "America/Denver", PT: "America/Los_Angeles" };
+const RAFFLE_EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+const RAFFLE_POSTS_PER_DAY = 200, RAFFLE_TESTS_PER_DAY = 10, RAFFLE_HOOK_EVERY_MS = 5000;
+// A claim in raffle_posts that Discord never took (its request stopped between the claim and the post) is taken over after
+// this long, as forward claims are after FWD_STALE_MS.
+const RAFFLE_CLAIM_STALE_MS = 15 * 60000;
+const RAFFLE_WID_RE = /^[0-9a-f]{20}$/;
+// The purges run at most once an hour per isolate (RAFFLE_PURGE_MS overrides it for tests).
+const rafflePurgeMs = (env) => String(env.RAFFLE_PURGE_MS ?? "").trim() !== "" && Number(env.RAFFLE_PURGE_MS) >= 0 ? Number(env.RAFFLE_PURGE_MS) : 3600000;
+// The text helpers below are the page's too (its RAFFLE block holds the same source text, and its test reads these five from
+// here by their first lines and compares them): keep each a single const or function at the start of a line. Character
+// classes are built from code points, so no invisible or space character sits in the source.
+const raffleClass = (list) => new RegExp("[" + list.map((x) => Array.isArray(x) ? "\\u{" + x[0].toString(16) + "}-\\u{" + x[1].toString(16) + "}" : "\\u{" + x.toString(16) + "}").join("") + "]", "gu");
+// Removed: soft hyphen, combining grapheme joiner, Arabic letter mark, Hangul fillers, Khmer vowel inherents, Mongolian vowel
+// separator, zero width space and non-joiner, LRM/RLM, bidi embeddings and isolates, word joiner and invisible operators,
+// BOM, halfwidth Hangul filler. The zero width joiner (0x200d) is kept, for emoji.
+const RAFFLE_INVIS = raffleClass([0xad, 0x34f, 0x61c, [0x115f, 0x1160], [0x17b4, 0x17b5], 0x180e, [0x200b, 0x200c], [0x200e, 0x200f], [0x202a, 0x202e], [0x2060, 0x206f], 0x3164, 0xfeff, 0xffa0]);
+// Turned into a space: control characters but line feed (0xa) and carriage return (0xd), C1 controls, no-break and other spaces,
+// line and paragraph separators.
+const RAFFLE_SPACE = raffleClass([[0x0, 0x9], [0xb, 0xc], [0xe, 0x1f], [0x7f, 0x9f], 0xa0, 0x1680, [0x2000, 0x200a], [0x2028, 0x2029], 0x202f, 0x205f, 0x3000]);
+// One line, at most n code points (never half a surrogate pair).
+const raffleText = (v, n) => Array.from(String(v == null ? "" : v).replace(RAFFLE_INVIS, "").replace(RAFFLE_SPACE, " ").replace(/\s+/g, " ").trim()).slice(0, n).join("").trim();
+// A product name that carries the account: an email-shaped run, "%40", the address itself, or its local part (4 characters or
+// more; at gmail.com and googlemail.com compared without dots and the +tag).
+function raffleLeaks(p, acct){
+  const t = String(p || "").toLowerCase();
+  if (!t) return false;
+  if (t.includes("%40") || /[^\s@]+@[^\s@]+\.[^\s@]+/.test(t)) return true;
+  const a = String(acct || "").trim().toLowerCase(), at = a.lastIndexOf("@");
+  if (at < 1) return false;
+  if (t.includes(a)) return true;
+  const dom = a.slice(at + 1), g = dom === "gmail.com" || dom === "googlemail.com";
+  const flat = (s) => g ? s.replace(/\./g, "") : s;
+  const local = flat(a.slice(0, at).replace(/\+.*$/, ""));
+  return local.length >= 4 && flat(t).includes(local);
+}
+
+// The id buyers get for a win: random, so it says nothing of the email or the account.
+const raffleWid = () => Array.from(crypto.getRandomValues(new Uint8Array(10)), (b) => b.toString(16).padStart(2, "0")).join("");
+// The account, as kept here: a hash, the same in raffle_wins and raffle_posts.
+const raffleAcct = async (account) => (await sha256Hex("raffle:" + account)).slice(0, 24);
+// Open: its deadline is still to come, or it has none and was won in the last 2 days (a link saved today never posts last
+// month's wins).
+const raffleOpen = (w, now) => w.due ? w.due > now : w.wonAt >= now - RAFFLE_OPEN_NODUE_MS;
+const raffleOut = (r) => ({ id: r.wid, store: r.store, storeName: accountStoreName(r.store), profile: r.profile || "", product: r.product,
+  cut: !!r.cut, wonAt: r.won_at, due: r.due_at ?? null, tz: r.due_at == null ? "" : r.tz || "", createdAt: r.created_at });
+// A webhook link as GET /raffles/webhook shows it: its token (after the last "/") as 8 dots and its last 4 characters.
+const raffleMasked = (url) => url.replace(/[^/]+$/, (t) => "•".repeat(8) + t.slice(-4));
+// Every answer here is never cached, alertSender's refusals and a failure too. A failure's log never names an account or a
+// product (D1's errors and the code's own name neither).
+const raffleNoStore = (r) => { r.headers.set("cache-control", "no-store"); return r; };
+const raffleFail = (e) => { console.error("raffles", e); return json({ error: "server error" }, 500, NO_STORE); };
+
+// One win as sent, field by field: the win cleaned, else "bad" (not a win, or a product that carries the account) or "old" (won
+// over 60 days ago). A deadline or zone that can't be read is kept as none. `mine` (POST /raffles/mine, a license's own wins):
+// no store, pv or leak check (the post names the account anyway), and one won over 60 days ago is "closed".
+function raffleCheck(w, now, { mine = false } = {}) {
+  if (!w || typeof w !== "object" || Array.isArray(w)) return "bad";
+  if (typeof w.mail !== "string" || !FWD_ID_RE.test(w.mail) || typeof w.account !== "string") return "bad";
+  const account = w.account.trim().toLowerCase();
+  if (account.length > 254 || !RAFFLE_EMAIL.test(account)) return "bad";
+  if (!mine && w.store != null && w.store !== "" && w.store !== "target") return "bad";
+  if (typeof w.product !== "string") return "bad";
+  const product = raffleText(w.product, 200);
+  if (!mine && raffleLeaks(product, account)) return "bad";
+  let pv = 1;
+  if (!mine && w.pv != null) {
+    if (!Number.isSafeInteger(w.pv) || w.pv < 1 || w.pv > RAFFLE_PV_MAX) return "bad";
+    pv = w.pv;
+  }
+  const wonAt = w.wonAt;
+  if (!Number.isSafeInteger(wonAt) || wonAt <= 0 || wonAt > now + 86400000) return "bad";
+  const due = Number.isSafeInteger(w.due) && w.due > 0 && Math.abs(w.due - wonAt) <= RAFFLE_DUE_SPAN_MS ? w.due : null;
+  const tz = due !== null && RAFFLE_TZ.includes(w.tz) ? w.tz : "";
+  if (wonAt < now - RAFFLE_KEEP_MS) return mine ? "closed" : "old";
+  return { mail: w.mail, account, product, cut: w.cut === true ? 1 : 0, pv, wonAt, due, tz };
+}
+
+// "Mon, Dec 7, 10 AM CT": the deadline in the zone the email wrote it in, with its minutes only when they aren't 0 (the four
+// zones are whole hours from UTC). Intl may put U+202F before AM or PM: written as a space.
+function raffleWhen(due, tz) {
+  const z = RAFFLE_TZ.includes(tz) ? tz : "CT", d = new Date(due);
+  const o = { timeZone: RAFFLE_ZONE[z], weekday: "short", month: "short", day: "numeric", hour: "numeric" };
+  if (d.getUTCMinutes()) o.minute = "2-digit";
+  try { return d.toLocaleString("en-US", o).replace(/\u202f/g, " ") + " " + z; }
+  catch { return d.toISOString().slice(0, 16).replace("T", " ") + " UTC"; }
+}
+// The message for these wins: one embed each (Discord renders <t:…:R> as "in 5 hours" in the reader's own time). A win passed
+// on (account null) never names the account.
+const raffleEmbeds = (wins) => ({ username: "FAFO Raffle", avatar_url: "https://fafoaco.com/apple-touch-icon.png", allowed_mentions: { parse: [] },
+  embeds: wins.map((w) => ({ title: "🎉 Target drawing won", color: 0xcc0000, fields: [
+    { name: "Product", value: md(w.product ? w.product + (w.cut ? "…" : "") : "A Target drawing") },
+    { name: "Won by", value: w.account ? md(w.account) : "An account your seller gave you" },
+    { name: "Buy by", value: w.due ? raffleWhen(w.due, w.tz) + " · <t:" + Math.floor(w.due / 1000) + ":R>" : "No deadline found in the email" }],
+    footer: { text: "FAFO · Target Raffle" } })) });
+// hookPost's, without flags: it sends SUPPRESS_EMBEDS, which hides embeds.
+async function raffleHookSend(url, payload) {
+  const send = () => fetch(url, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(payload) });
+  try {
+    let r = await send();
+    if (r.status === 429) {
+      const wait = Number((await r.json().catch(() => ({}))).retry_after) || 1;
+      if (wait <= 10) { await new Promise((ok) => setTimeout(ok, wait * 1000)); r = await send(); }
+    }
+    await r.arrayBuffer().catch(() => {});
+    return r.ok ? { ok: true } : { ok: false, error: `Discord answered ${r.status}` };
+  } catch { return { ok: false, error: "Discord couldn't be reached" }; }
+}
+// Embeds in messages of 10 at most and under Discord's 6,000 characters across a message's embeds: positions in `embeds`.
+function raffleChunks(embeds) {
+  const out = [];
+  let cur = [], size = 0;
+  embeds.forEach((e, i) => {
+    const n = e.title.length + e.footer.text.length + e.fields.reduce((s, f) => s + f.name.length + f.value.length, 0);
+    if (cur.length && (cur.length === 10 || size + n > 5500)) { out.push(cur); cur = []; size = 0; }
+    cur.push(i); size += n;
+  });
+  if (cur.length) out.push(cur);
+  return out;
+}
+
+// The license (any), or the answer to send instead: 401, or 503 for a key made by hand while GitHub's list can't be read.
+async function raffleLicense(request, env) {
+  const lic = await readLicense(request, env);
+  if (lic === "unknown") return { error: json({ error: GH_LIST_DOWN }, 503, NO_STORE) };
+  if (!lic) return { error: json({ error: "license not recognized" }, 401, NO_STORE) };
+  return { lic };
+}
+// The body as a plain object ({} for anything else), or a 413 past `max` characters, read with a cap (UTF-8 takes at most 3
+// bytes for each of them). Parsed in a try that never logs: a parse error quotes the input.
+async function raffleBody(request, max) {
+  const len = request.headers.get("content-length");
+  const text = len !== null && Number(len) > 3 * max ? null : await cappedBody(request, 3 * max);
+  if (text === null || text.length > max) return { error: json({ error: "too large" }, 413, NO_STORE) };
+  let b;
+  try { b = JSON.parse(text); } catch { b = null; }
+  return { b: b && typeof b === "object" && !Array.isArray(b) ? b : {} };
+}
+
+// Rows past 60 days after the win, posts' claims past 60 days and Send test's counts past 2 days go, at most once an hour.
+let rafflePurgedAt = 0;
+function rafflePurge(env, ctx, now) {
+  if (now - rafflePurgedAt < rafflePurgeMs(env)) return;
+  rafflePurgedAt = now;
+  ctx.waitUntil(env.DB.batch([
+    env.DB.prepare("DELETE FROM raffle_wins WHERE won_at < ?").bind(now - RAFFLE_KEEP_MS),
+    env.DB.prepare("DELETE FROM raffle_posts WHERE posted_at < ?").bind(now - RAFFLE_KEEP_MS),
+    env.DB.prepare("DELETE FROM raffle_tests WHERE day < ?").bind(day(now - 2 * 86400000)),
+  ]).catch((e) => console.error("raffles purge", e)));
+}
+
+// Posts open wins ({mail, acct, product, cut, due, tz, account|null}) to that license's webhook, each once, 200 a day ("limit"
+// past it, nothing claimed). Each is claimed in raffle_posts first: a lease (sent NULL) until Discord takes its message (then
+// sent 1, in one batch with the webhook's count). One sent before is "already"; one another request claimed and hasn't posted
+// is "failed", for the next run to try (it may yet be refused). A request that stops between its claim and its post (a D1
+// error, its client gone, waitUntil's 30 seconds) leaves its claims unsent, and a call after RAFFLE_CLAIM_STALE_MS takes them
+// over and posts them: a second post if Discord took one just before the stop. A message Discord refuses gives its claims
+// back, and the rest's, for the next run to try ("failed"). The same win twice in one call answers as the first does
+// ("already" once that one posted). `hook`: its row, when the caller read it.
+// RAFFLE_POST_ROWS: the rows of some of them by the primary key, ?1 the license and ?2 their [mail, acct] pairs as JSON
+// (rafflePostPairs: json_each, as D1 binds at most 100 values a query).
+const RAFFLE_POST_ROWS = "key_hash = ?1 AND (mail, acct) IN (SELECT json_extract(value, '$[0]'), json_extract(value, '$[1]') FROM json_each(?2))";
+const rafflePostPairs = (items, at) => JSON.stringify(at.map((i) => [items[i].mail, items[i].acct]));
+async function rafflePostWins(env, keyHash, items, now, hook) {
+  if (hook === undefined) hook = await env.DB.prepare("SELECT url FROM raffle_webhooks WHERE key_hash = ?").bind(keyHash).first();
+  if (!hook) return items.map(() => "off");
+  const key = (i) => items[i].mail + "|" + items[i].acct, first = new Map(), uniq = [];
+  items.forEach((_, i) => { if (!first.has(key(i))) { first.set(key(i), i); uniq.push(i); } });
+  // The day's room is for the rows a call adds: a win whose row the day's count already has (one sent: already; a claim never
+  // sent: taken over once stale, which only moves it on) takes none, so a cut-off request's claims are taken over at the cap too.
+  const [used, had] = await env.DB.batch([
+    env.DB.prepare("SELECT count(*) AS n FROM raffle_posts WHERE key_hash = ?1 AND posted_at > ?2").bind(keyHash, now - 86400000),
+    env.DB.prepare(`SELECT mail, acct FROM raffle_posts WHERE ${RAFFLE_POST_ROWS} AND (sent IS NOT NULL OR posted_at > ?3)`).bind(keyHash, rafflePostPairs(items, uniq), now - 86400000)]);
+  const has = new Set(had.results.map((r) => r.mail + "|" + r.acct)), out = items.map(() => "");
+  let room = Math.max(0, RAFFLE_POSTS_PER_DAY - used.results[0].n);
+  const take = uniq.filter((i) => has.has(key(i)) || room-- > 0);
+  uniq.forEach((i) => { if (!take.includes(i)) out[i] = "limit"; });
+  if (take.length) {
+    // A claim takes a new row, or one never sent whose claim is stale, and RETURNING says which (not meta.changes, which local
+    // D1 counts a trigger's writes in). The read after them, in the same transaction, tells the others apart.
+    // The day's 200 are checked again in each claim, in the batch's one transaction, so calls at once can't pass them together: a
+    // row the day already has (sent, or a lease in the last day) takes none; a new row, or a lease older than a day, only while
+    // the day has room.
+    const claims = await env.DB.batch([...take.map((i) => env.DB.prepare(`INSERT INTO raffle_posts (key_hash, mail, acct, posted_at)
+      SELECT ?1, ?2, ?3, ?4 WHERE EXISTS (SELECT 1 FROM raffle_posts WHERE key_hash = ?1 AND mail = ?2 AND acct = ?3 AND (sent IS NOT NULL OR posted_at > ?6))
+        OR (SELECT count(*) FROM raffle_posts WHERE key_hash = ?1 AND posted_at > ?6) < ?7
+      ON CONFLICT (key_hash, mail, acct) DO UPDATE SET posted_at = excluded.posted_at WHERE raffle_posts.sent IS NULL AND raffle_posts.posted_at < ?5
+      RETURNING posted_at`).bind(keyHash, items[i].mail, items[i].acct, now, now - RAFFLE_CLAIM_STALE_MS, now - 86400000, RAFFLE_POSTS_PER_DAY)),
+      env.DB.prepare(`SELECT mail, acct, sent, posted_at FROM raffle_posts WHERE ${RAFFLE_POST_ROWS}`).bind(keyHash, rafflePostPairs(items, take))]);
+    const row = new Map(claims[take.length].results.map((r) => [r.mail + "|" + r.acct, r]));
+    const mine = take.filter((i, t) => claims[t].results.length > 0);
+    take.forEach((i, t) => { if (claims[t].results.length) return; const r = row.get(key(i)); out[i] = r && r.sent ? "already" : r && r.posted_at > now - 86400000 ? "failed" : "limit"; });
+    const all = raffleEmbeds(mine.map((i) => items[i])), groups = raffleChunks(all.embeds);
+    for (let g = 0; g < groups.length; g++) {
+      const at = groups[g].map((j) => mine[j]);
+      const res = await raffleHookSend(hook.url, { ...all, embeds: groups[g].map((j) => all.embeds[j]) });
+      if (res.ok) {
+        at.forEach((i) => { out[i] = "posted"; });
+        await env.DB.batch([env.DB.prepare(`UPDATE raffle_posts SET sent = 1 WHERE ${RAFFLE_POST_ROWS}`).bind(keyHash, rafflePostPairs(items, at)),
+          env.DB.prepare("UPDATE raffle_webhooks SET posted = posted + ?, last_ok = ?, last_error = NULL WHERE key_hash = ?").bind(at.length, Date.now(), keyHash)]);
+        continue;
+      }
+      // Refused: this message's claims and the rest's go back, so the next run tries them (Discord would likely refuse those
+      // too). Only this call's, still unsent (posted_at is its now): one another request took over meanwhile stays its.
+      const rest = groups.slice(g).flat().map((j) => mine[j]);
+      rest.forEach((i) => { out[i] = "failed"; });
+      await env.DB.batch([env.DB.prepare(`DELETE FROM raffle_posts WHERE ${RAFFLE_POST_ROWS} AND sent IS NULL AND posted_at = ?3`).bind(keyHash, rafflePostPairs(items, rest), now),
+        env.DB.prepare("UPDATE raffle_webhooks SET last_error = ? WHERE key_hash = ?").bind(res.error, keyHash)]);
+      break;
+    }
+  }
+  items.forEach((_, i) => { const f = first.get(key(i)); if (f !== i) out[i] = out[f] === "posted" ? "already" : out[f]; });
+  return out;
+}
+
+// POST /raffles (the sender only): {wins:[{mail, account, store, product, cut, wonAt, due, tz, pv}]}, 1–200. Each win is kept
+// for the buyer whose Target slot row, given out and sent, has that exact address (email_norm: never folded, since accounts
+// given out are often dot versions of one mailbox), or answered: per win `sent`, `updated` (a newer parser's reading, pv,
+// rewrote it under the same id; created_at moves on so the buyer reads it again), `already` (kept before, or another email
+// about the same win: the same buyer, account, product and deadline, or with none won within 2 days), `unknown` (no such
+// slot), `own` (the sender's own slot), `before` (won before it was given out), `old` or `bad`, and `to` ({id, profile} of the
+// buyer, never the account). A win already kept stays with its buyer. Three reads and one batch (one transaction: a D1 error
+// is a 500 with nothing written, and the page sends again), whatever the number of wins. created_at (the buyer's cursor goes
+// by it) is now + k, or one after that buyer's newest when that's later, so a buyer's rows never tie or go back in time: a
+// request right after another (now + 199 at most) would interleave with it, and a cursor could pass a row it hadn't read.
+async function rafflesPost(request, env, ctx) {
+  try {
+    const { error, lic } = await alertSender(request, env);
+    if (error) return raffleNoStore(error);
+    const body = await raffleBody(request, RAFFLE_BODY_MAX);
+    if (body.error) return body.error;
+    const list = body.b.wins;
+    if (!Array.isArray(list) || !list.length || list.length > RAFFLES_PER_POST) return json({ error: "wins" }, 400, NO_STORE);
+    const now = Date.now(), wins = list.map((w) => raffleCheck(w, now));
+    for (const w of wins) if (typeof w === "object") w.acct = await raffleAcct(w.account);
+    const good = wins.filter((w) => typeof w === "object"), key = (w) => w.mail + "|" + w.acct;
+    const mails = [...new Set(good.map((w) => w.mail))];
+    const had = mails.length ? (await env.DB.prepare("SELECT mail, acct, key_hash, profile, pv FROM raffle_wins WHERE mail IN (SELECT value FROM json_each(?1))")
+      .bind(JSON.stringify(mails)).all()).results : [];
+    const rows = new Map(had.map((r) => [r.mail + "|" + r.acct, r]));
+    const need = [...new Set(good.filter((w) => !rows.has(key(w))).map((w) => w.account))];
+    const held = need.length ? (await env.DB.prepare(`SELECT email_norm, key_hash, profile, assigned_at FROM accounts WHERE store = 'target' AND key_hash IS NOT NULL
+      AND sent_at IS NOT NULL AND email_norm IN (SELECT value FROM json_each(?1))`).bind(JSON.stringify(need)).all()).results : [];
+    const holders = new Map(held.map((h) => [h.email_norm, h]));
+    const plans = [], stmts = [], first = new Map();
+    let k = 0;
+    for (const w of wins) {
+      if (typeof w === "string") { plans.push({ r: w, to: null }); continue; }
+      // The same win twice in one request: the first one's answer.
+      if (first.has(key(w))) { plans.push({ repeat: first.get(key(w)) }); continue; }
+      first.set(key(w), plans.length);
+      const row = rows.get(key(w));
+      if (row) {
+        const to = { id: shareBuyerId(row.key_hash), profile: row.profile || "" };
+        if (w.pv > row.pv) {
+          stmts.push(env.DB.prepare(`UPDATE raffle_wins SET product = ?3, cut = ?4, won_at = ?5, due_at = ?6, tz = ?7, pv = ?8,
+            created_at = MAX(?9, (SELECT MAX(c.created_at) + 1 FROM raffle_wins c WHERE c.key_hash = raffle_wins.key_hash)) WHERE mail = ?1 AND acct = ?2 AND pv < ?8`)
+            .bind(w.mail, w.acct, w.product, w.cut, w.wonAt, w.due, w.tz, w.pv, now + k++));
+          plans.push({ at: stmts.length - 1, yes: "updated", to });
+        } else plans.push({ r: "already", to });
+        continue;
+      }
+      const h = holders.get(w.account);
+      if (!h) { plans.push({ r: "unknown", to: null }); continue; }
+      if (h.key_hash === lic.hash) { plans.push({ r: "own", to: null }); continue; }
+      if (h.assigned_at != null && w.wonAt < h.assigned_at) { plans.push({ r: "before", to: null }); continue; }
+      const profile = h.profile || "";
+      stmts.push(env.DB.prepare(`INSERT OR IGNORE INTO raffle_wins (mail, acct, wid, key_hash, store, profile, product, cut, won_at, due_at, tz, pv, created_at)
+        SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, MAX(?13, (SELECT COALESCE(MAX(c.created_at), 0) + 1 FROM raffle_wins c WHERE c.key_hash = ?4))
+        WHERE NOT EXISTS (SELECT 1 FROM raffle_wins w WHERE w.key_hash = ?4 AND w.acct = ?2 AND w.product = ?7
+          AND (w.due_at = ?10 OR (w.due_at IS NULL AND ?10 IS NULL AND abs(w.won_at - ?9) < 172800000)))`)
+        .bind(w.mail, w.acct, raffleWid(), h.key_hash, "target", profile, w.product, w.cut, w.wonAt, w.due, w.tz, w.pv, now + k++));
+      plans.push({ at: stmts.length - 1, yes: "sent", to: { id: shareBuyerId(h.key_hash), profile },
+        row: { key_hash: h.key_hash, mail: w.mail, acct: w.acct, product: w.product, cut: w.cut, wonAt: w.wonAt, due: w.due, tz: w.tz } });
+    }
+    const done = stmts.length ? await env.DB.batch(stmts) : [];
+    const res = [], to = [], sent = [];
+    for (const p of plans) {
+      if (p.repeat !== undefined) {
+        const r = res[p.repeat];
+        res.push(r === "sent" || r === "updated" ? "already" : r); to.push(to[p.repeat]);
+        continue;
+      }
+      if (p.at === undefined) { res.push(p.r); to.push(p.to); continue; }
+      const changed = !!(done[p.at].meta && done[p.at].meta.changes);
+      res.push(changed ? p.yes : "already"); to.push(p.to);
+      if (changed && p.row) sent.push(p.row);
+    }
+    if (sent.length) ctx.waitUntil(raffleBuyerPosts(env, sent, now).catch((e) => console.error("raffles post", e)));
+    rafflePurge(env, ctx, now);
+    const n = (x) => res.filter((r) => r === x).length;
+    return json({ ok: true, sent: n("sent"), updated: n("updated"), already: n("already"), unknown: n("unknown"), own: n("own"), before: n("before"),
+      old: n("old"), bad: n("bad"), res, to }, 200, NO_STORE);
+  } catch (e) { return raffleFail(e); }
+}
+
+// A buyer's wins just kept (`sent`), the open ones, posted to their own webhook as "An account your seller gave you". Failures
+// are logged and dropped: a refused post's claims go back, so the buyer's FAFO posts it later (POST /raffles/mine's passed), and
+// one cut off (a D1 error, waitUntil's 30 seconds) is "failed" there until its claims are stale, then posted.
+async function raffleBuyerPosts(env, rows, now) {
+  const by = new Map();
+  for (const r of rows) if (raffleOpen(r, now)) { if (!by.has(r.key_hash)) by.set(r.key_hash, []); by.get(r.key_hash).push(r); }
+  for (const [hash, list] of by) {
+    try { await rafflePostWins(env, hash, list.map((r) => ({ mail: r.mail, acct: r.acct, product: r.product, cut: r.cut, due: r.due, tz: r.tz, account: null })), now); }
+    catch (e) { console.error("raffles post", e); }
+  }
+}
+
+// GET /raffles?since=MS (any license): its wins kept after MS (the page's cursor) and won in the last 60 days (a row the purge
+// hasn't reached yet isn't served), oldest first, 200 at a time. Never the account or the email's id.
+async function rafflesGet(request, env, ctx, url) {
+  try {
+    const w = await raffleLicense(request, env);
+    if (w.error) return w.error;
+    const now = Date.now(), since = Math.min(Math.max(0, Math.floor(Number(url.searchParams.get("since"))) || 0), Number.MAX_SAFE_INTEGER);
+    const { results } = await env.DB.prepare(`SELECT wid, store, profile, product, cut, won_at, due_at, tz, created_at FROM raffle_wins
+      WHERE key_hash = ?1 AND created_at > ?2 AND won_at >= ?3 ORDER BY created_at LIMIT ?4`).bind(w.lic.hash, since, now - RAFFLE_KEEP_MS, RAFFLES_PER_GET).all();
+    rafflePurge(env, ctx, now);
+    return json({ wins: results.map(raffleOut), now }, 200, NO_STORE);
+  } catch (e) { return raffleFail(e); }
+}
+
+// GET /raffles/webhook (any license): its own Discord webhook for its wins, never the link (masked).
+async function raffleHookGet(request, env) {
+  try {
+    const w = await raffleLicense(request, env);
+    if (w.error) return w.error;
+    const h = await env.DB.prepare("SELECT url, set_at, last_ok, last_error, posted FROM raffle_webhooks WHERE key_hash = ?").bind(w.lic.hash).first();
+    return json(h ? { set: true, setAt: h.set_at, lastOk: h.last_ok, lastError: h.last_error, posted: h.posted, masked: raffleMasked(h.url) } : { set: false }, 200, NO_STORE);
+  } catch (e) { return raffleFail(e); }
+}
+
+// PUT /raffles/webhook {url} (any license): Discord's links only (the tests' stand-in too), one change every 5 seconds, a test
+// post first; "" turns it off. The same link again keeps its count of wins posted.
+async function raffleHookPut(request, env) {
+  try {
+    const w = await raffleLicense(request, env);
+    if (w.error) return w.error;
+    const body = await raffleBody(request, 2000);
+    if (body.error) return body.error;
+    const hash = w.lic.hash, u = String(body.b.url == null ? "" : body.b.url).trim();
+    if (!u) {
+      await env.DB.prepare("DELETE FROM raffle_webhooks WHERE key_hash = ?").bind(hash).run();
+      return json({ set: false }, 200, NO_STORE);
+    }
+    if (u.length > 300 || !okHookUrl(env, u)) return json({ error: "That isn't a Discord webhook link." }, 400, NO_STORE);
+    const now = Date.now();
+    const had = await env.DB.prepare("SELECT set_at FROM raffle_webhooks WHERE key_hash = ?").bind(hash).first();
+    if (had && had.set_at > now - RAFFLE_HOOK_EVERY_MS) return json({ error: "Wait a moment, then try again." }, 429, NO_STORE);
+    // A test post first, so a wrong or deleted webhook is caught now.
+    const res = await hookPost(u, "✅ FAFO will post your Target drawing wins here.");
+    if (!res.ok) return json({ error: `${res.error}. Check the webhook link.` }, 400, NO_STORE);
+    await env.DB.prepare(`INSERT INTO raffle_webhooks (key_hash, url, set_at, last_ok, last_error, posted) VALUES (?1, ?2, ?3, ?3, NULL, 0)
+      ON CONFLICT (key_hash) DO UPDATE SET url = excluded.url, set_at = excluded.set_at, last_ok = excluded.last_ok, last_error = NULL,
+        posted = CASE WHEN raffle_webhooks.url = excluded.url THEN raffle_webhooks.posted ELSE 0 END`).bind(hash, u, now).run();
+    return json({ set: true, masked: raffleMasked(u) }, 200, NO_STORE);
+  } catch (e) { return raffleFail(e); }
+}
+
+// POST /raffles/webhook/test {url?} (any license): one sample win posted to the link given (checked as PUT checks it) or the
+// saved one, 10 a UTC day (raffle_tests). It changes nothing the webhook keeps (last_ok, last_error, posted).
+async function raffleHookTest(request, env, ctx) {
+  try {
+    const w = await raffleLicense(request, env);
+    if (w.error) return w.error;
+    const body = await raffleBody(request, 2000);
+    if (body.error) return body.error;
+    const hash = w.lic.hash;
+    let u = String(body.b.url == null ? "" : body.b.url).trim();
+    if (u) {
+      if (u.length > 300 || !okHookUrl(env, u)) return json({ error: "That isn't a Discord webhook link." }, 400, NO_STORE);
+    } else {
+      const h = await env.DB.prepare("SELECT url FROM raffle_webhooks WHERE key_hash = ?").bind(hash).first();
+      if (!h) return json({ error: "Paste your Discord webhook link first." }, 400, NO_STORE);
+      u = h.url;
+    }
+    const now = Date.now();
+    const { results } = await env.DB.prepare(`INSERT INTO raffle_tests (key_hash, day, n) VALUES (?1, ?2, 1)
+      ON CONFLICT (key_hash, day) DO UPDATE SET n = n + 1 WHERE n < ?3 RETURNING n`).bind(hash, day(now), RAFFLE_TESTS_PER_DAY).all();
+    rafflePurge(env, ctx, now);
+    if (!results.length) return json({ error: "limit" }, 429, NO_STORE);
+    const res = await raffleHookSend(u, raffleEmbeds([{ product: "Sample product (a test from FAFO)", cut: 0, due: now + 5 * 3600000, tz: "CT", account: "sam.sample@example.com" }]));
+    return json(res.ok ? { ok: true } : { ok: false, error: res.error }, 200, NO_STORE);
+  } catch (e) { return raffleFail(e); }
+}
+
+// POST /raffles/mine {wins, passed} (any license, 50 + 50): posts its own open wins (found in its own inboxes, with the account
+// that won) and the open wins passed on to it (by id, as "An account your seller gave you") to its own webhook, each once
+// whichever of its computers (or the seller's) sends it. Per win and id: posted, already (Discord took it before), closed (the
+// deadline passed, or none and won over 2 days ago), failed (Discord refused it, or another request is posting it: the next run
+// tries it), limit (200 a day), unknown (not passed to this license) or bad; with no webhook, everything "off" and nothing else
+// happens.
+async function rafflesMine(request, env, ctx) {
+  try {
+    const w = await raffleLicense(request, env);
+    if (w.error) return w.error;
+    const body = await raffleBody(request, RAFFLE_MINE_MAX);
+    if (body.error) return body.error;
+    const wins = body.b.wins == null ? [] : body.b.wins, passed = body.b.passed == null ? [] : body.b.passed;
+    if (!Array.isArray(wins) || !Array.isArray(passed) || wins.length > RAFFLE_MINE_EACH || passed.length > RAFFLE_MINE_EACH || !(wins.length + passed.length)) {
+      return json({ error: "wins" }, 400, NO_STORE);
+    }
+    const hash = w.lic.hash, now = Date.now();
+    const hook = await env.DB.prepare("SELECT url FROM raffle_webhooks WHERE key_hash = ?").bind(hash).first();
+    if (!hook) return json({ ok: true, off: true, res: wins.map(() => "off"), passedRes: passed.map(() => "off") }, 200, NO_STORE);
+    const res = [], passedRes = [], items = [], back = [];
+    for (const x of wins) {
+      const c = raffleCheck(x, now, { mine: true });
+      if (typeof c === "string") { res.push(c); continue; }
+      if (!raffleOpen(c, now)) { res.push("closed"); continue; }
+      back.push([res, res.length]); res.push("");
+      items.push({ mail: c.mail, acct: await raffleAcct(c.account), product: c.product, cut: c.cut, due: c.due, tz: c.tz, account: c.account });
+    }
+    const ids = passed.map((x) => typeof x === "string" && RAFFLE_WID_RE.test(x) ? x : "");
+    const ask = [...new Set(ids.filter(Boolean))];
+    const found = ask.length ? (await env.DB.prepare(`SELECT wid, mail, acct, product, cut, won_at, due_at, tz FROM raffle_wins
+      WHERE key_hash = ?1 AND wid IN (SELECT value FROM json_each(?2))`).bind(hash, JSON.stringify(ask)).all()).results : [];
+    const byId = new Map(found.map((r) => [r.wid, r]));
+    for (const id of ids) {
+      const r = id && byId.get(id);
+      if (!id) { passedRes.push("bad"); continue; }
+      if (!r) { passedRes.push("unknown"); continue; }
+      if (!raffleOpen({ due: r.due_at, wonAt: r.won_at }, now)) { passedRes.push("closed"); continue; }
+      back.push([passedRes, passedRes.length]); passedRes.push("");
+      items.push({ mail: r.mail, acct: r.acct, product: r.product, cut: r.cut, due: r.due_at, tz: r.tz, account: null });
+    }
+    if (items.length) (await rafflePostWins(env, hash, items, now, hook)).forEach((r, j) => { const [list, i] = back[j]; list[i] = r; });
+    rafflePurge(env, ctx, now);
+    const all = [...res, ...passedRes], n = (x) => all.filter((r) => r === x).length;
+    return json({ ok: true, posted: n("posted"), already: n("already"), closed: n("closed"), failed: n("failed"), limit: n("limit"), unknown: n("unknown"),
+      bad: n("bad"), res, passedRes }, 200, NO_STORE);
+  } catch (e) { return raffleFail(e); }
 }
 
 // ---- pulls ---------------------------------------------------------------------------
@@ -5344,7 +5813,7 @@ async function slotAccounts(files) {
   const out = [];
   for (const f of files) {
     if (f.kind !== "profiles") continue;
-    const rows = parseCsv(f.text), col = (rows[0] || []).map((h) => h.replace(/^﻿/, "").trim().toLowerCase()).indexOf("email");
+    const rows = parseCsv(f.text), col = (rows[0] || []).map((h) => h.replace(/^\uFEFF/, "").trim().toLowerCase()).indexOf("email");
     const store = f.storeKey || storeKeyOfName(f.store);
     if (col < 0 || !store) continue;
     for (const r of rows.slice(1)) {
@@ -6779,6 +7248,20 @@ async function admin(request, env, path) {
     const sent = await env.DB.prepare(`SELECT a.key_hash, COUNT(*) AS n, MAX(a.created_at) AS last, l.username, w.key_hash IS NOT NULL AS hook
       FROM alerts a LEFT JOIN licenses l ON l.key_hash = a.key_hash LEFT JOIN alert_webhooks w ON w.key_hash = a.key_hash GROUP BY a.key_hash ORDER BY last DESC`).all();
     return json({ senders: senders.results, buyers: sent.results.map((r) => ({ license: r.key_hash.slice(0, 12), username: r.username || null, alerts: r.n, last: r.last, discordWebhook: !!r.hook })) });
+  }
+  if (path === "/admin/raffles" && request.method === "GET") {
+    // Target drawing wins kept for buyers (won in the last 60 days) and how many are open (raffleOpen's rule), per buyer, and
+    // the webhooks for wins. Never a product, an account, an email's id or a win's id.
+    const now = Date.now(), open = "CASE WHEN r.due_at IS NOT NULL THEN r.due_at > ?1 ELSE r.won_at >= ?2 END", args = [now, now - RAFFLE_OPEN_NODUE_MS, now - RAFFLE_KEEP_MS];
+    const [all, per, hooks] = await env.DB.batch([
+      env.DB.prepare(`SELECT COUNT(*) AS wins, COALESCE(SUM(${open}), 0) AS open FROM raffle_wins r WHERE r.won_at >= ?3`).bind(...args),
+      env.DB.prepare(`SELECT r.key_hash, l.username, COUNT(*) AS wins, COALESCE(SUM(${open}), 0) AS open, MAX(r.created_at) AS last FROM raffle_wins r
+        LEFT JOIN licenses l ON l.key_hash = r.key_hash WHERE r.won_at >= ?3 GROUP BY r.key_hash ORDER BY last DESC`).bind(...args),
+      env.DB.prepare("SELECT COUNT(*) AS n, COALESCE(SUM(posted), 0) AS posted, COALESCE(SUM(CASE WHEN last_error IS NOT NULL THEN 1 ELSE 0 END), 0) AS failing FROM raffle_webhooks"),
+    ]);
+    const a = all.results[0], h = hooks.results[0];
+    return json({ wins: a.wins, open: a.open, buyers: per.results.map((r) => ({ license: r.key_hash.slice(0, 12), username: r.username || null, wins: r.wins, open: r.open, last: r.last })),
+      hooks: { set: h.n, posted: h.posted, failing: h.failing } }, 200, NO_STORE);
   }
   return json({ error: "not found" }, 404);
 }

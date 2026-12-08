@@ -19,6 +19,7 @@ function friendlyError(e) {
   const m = String((e && (e.responseText || e.message)) || e || "");
   if (m === "SEARCH_FAILED") return "The mail server couldn't search this inbox, so its emails weren't moved.";
   if (m === "MOVE_FAILED") return "The mail server didn't move the emails to Trash, so they're where they were.";
+  if (m === "SEARCH_REFUSED") return "The mail server couldn't search this inbox just now. Try again in a moment.";
   if (e && e.authenticationFailed || /AUTHENTICATIONFAILED|Invalid credentials|authentication failed|LOGIN failed/i.test(m))
     return "Sign-in failed. Use an app password, not your normal password, and check the email address.";
   if (/ENOTFOUND|EAI_AGAIN/i.test(m)) return "Couldn't find that mail server. Check the provider or server name.";
@@ -125,11 +126,12 @@ async function test(cfg) {
 
 // Product photos from an order email's HTML: skips tracking pixels, logos,
 // social icons and banners. The page picks the best match for the item.
+// tags: the <img> tags already found (Target drawing wins pass imgTags' list), else they're found in html.
 const NOT_PRODUCT = /(logo|icon|spacer|pixel|track|beacon|facebook|twitter|instagram|pinterest|youtube|tiktok|social|badge|app-?store|google-?play|banner|header|footer|divider|arrow|rating|stars?\b|\.gif(\?|$))/i;
-function productImages(html) {
+function productImages(html, tags) {
   const out = [];
   const attr = (tag, name) => { const m = tag.match(new RegExp("\\b" + name + "\\s*=\\s*(\"([^\"]*)\"|'([^']*)'|([^\\s>]+))", "i")); return m ? (m[2] ?? m[3] ?? m[4] ?? "") : ""; };
-  for (const tag of String(html || "").match(/<img\b[^>]*>/gi) || []) {
+  for (const tag of tags || imgTags(String(html || ""))) {
     const src = attr(tag, "src").replace(/&amp;/g, "&").trim();
     if (!/^https:\/\//i.test(src) || src.length > 1500) continue;
     const alt = attr(tag, "alt").replace(/&amp;/g, "&").replace(/&#39;|&apos;/g, "'").replace(/&quot;/g, '"').trim();
@@ -142,16 +144,142 @@ function productImages(html) {
   return out;
 }
 
+// ---- Linear HTML helpers ----
+// An email's HTML is whatever its sender wrote, and it's read on Electron's main process, so these never take more than
+// linear time in their input (literal searches with indexOf, never a regex that backtracks over the rest of the string).
+// stripTags(s, repl) is s.replace(/<[^>]+>/g, repl), imgTags(s) is s.match(/<img\b[^>]*>/gi) || [], and
+// dropScriptStyle(s, repl) is s.replace(/<(script|style)[\s\S]*?<\/\1>/gi, repl), each with the same output: those regexes
+// take quadratic time on a "<" with no ">" after it, or on openings with no close (seconds on 600 KB).
+function stripTags(s, repl) {
+  let out = "", at = 0, from = 0;
+  for (;;) {
+    const lt = s.indexOf("<", from); if (lt < 0) break;
+    const gt = s.indexOf(">", lt + 1); if (gt < 0) break;   // no ">" after this "<": none after a later one either
+    if (gt === lt + 1) { from = lt + 1; continue; }        // "<>" isn't a tag
+    out += s.slice(at, lt) + repl; at = from = gt + 1;
+  }
+  return out + s.slice(at);
+}
+function imgTags(s) {
+  const out = [], OPEN = /<img\b/gi;
+  let m;
+  while ((m = OPEN.exec(s))) {
+    const gt = s.indexOf(">", OPEN.lastIndex); if (gt < 0) break;   // an "<img" with no ">" after it: none later has one
+    out.push(s.slice(m.index, gt + 1));
+    OPEN.lastIndex = gt + 1;
+  }
+  return out;
+}
+// A name whose close isn't found after one opening has none after a later one either, so it's never searched for again.
+function dropScriptStyle(s, repl) {
+  const OPEN = /<(script|style)/gi, none = {};
+  let out = "", at = 0, m;
+  while ((m = OPEN.exec(s))) {
+    const name = m[1].toLowerCase();
+    if (none[name] !== undefined && m.index >= none[name]) continue;
+    const close = new RegExp("</" + name + ">", "gi");
+    close.lastIndex = OPEN.lastIndex;
+    const c = close.exec(s);
+    if (!c) { none[name] = m.index; continue; }
+    out += s.slice(at, m.index) + repl;
+    at = OPEN.lastIndex = c.index + c[0].length;
+  }
+  return out + s.slice(at);
+}
+// Spans of /<NAME[\s\S]*?<\/NAME>/gi, linear: literal searches only (never toLowerCase, which can change a string's length),
+// and no close after one opening means none after any later one.
+function blockSpans(s, name) {
+  const open = new RegExp("<" + name, "gi"), close = new RegExp("</" + name + ">", "gi"), out = [];
+  let m;
+  while ((m = open.exec(s))) {
+    close.lastIndex = open.lastIndex;
+    const c = close.exec(s); if (!c) break;
+    out.push([m.index, close.lastIndex]); open.lastIndex = close.lastIndex;
+  }
+  return out;
+}
+const dropSpans = (s, spans) => { let out = "", at = 0; for (const [a, b] of spans) { out += s.slice(at, a); at = b; } return out + s.slice(at); };
+// forwardOf's: (s.match(/<style[\s\S]*?<\/style>/gi) || []).join("") and s.replace(/<head[\s\S]*?<\/head>/gi, "").
+const styleBlocks = (s) => blockSpans(s, "style").map(([a, b]) => s.slice(a, b)).join("");
+const dropHead = (s) => dropSpans(s, blockSpans(s, "head"));
+// s.replace(new RegExp(OPEN.source + "[^>]*>", "gi"), ""), linear: an opening with no ">" after it means none later has one.
+function dropTagsLike(s, OPEN) {
+  const re = new RegExp(OPEN.source, "gi"), spans = [];
+  let m;
+  while ((m = re.exec(s))) { const gt = s.indexOf(">", re.lastIndex); if (gt < 0) break; spans.push([m.index, gt + 1]); re.lastIndex = gt + 1; }
+  return dropSpans(s, spans);
+}
+// s.replace(/<!DOCTYPE[^>]*>/gi, "") and s.replace(/<\/?(?:html|body)\b[^>]*>/gi, "").
+const dropDoctype = (s) => dropTagsLike(s, /<!DOCTYPE/), dropHtmlBody = (s) => dropTagsLike(s, /<\/?(?:html|body)\b/);
+// Comments and script, style, title and template elements out (Target drawing wins read the rest). A comment ends at the
+// first "-->", an element at its close; one with no end drops the rest. <head> and <noscript> stay (an unclosed <head> is
+// common), Outlook's <!--[if mso]>…<![endif]--> goes and the content of <!--[if !mso]><!-->…<!--<![endif]--> stays.
+const BLOCK_OPEN = /<!--|<(script|style|title|template)\b/gi;
+function dropBlocks(s) {
+  const open = new RegExp(BLOCK_OPEN.source, "gi");
+  let out = "", at = 0, m;
+  while ((m = open.exec(s))) {
+    out += s.slice(at, m.index) + " ";
+    let end = -1, len = 0;
+    if (!m[1]) { end = s.indexOf("-->", open.lastIndex); len = 3; }
+    else {
+      const close = new RegExp("</" + m[1] + "\\s{0,20}>", "gi");
+      close.lastIndex = open.lastIndex;
+      const c = close.exec(s);
+      if (c) { end = c.index; len = c[0].length; }
+    }
+    if (end < 0) return out;
+    at = open.lastIndex = end + len;
+  }
+  return out + s.slice(at);
+}
+// The tags from `from` to `until` (each "<" to the next ">"), with their name read from at most 40 characters.
+const TAG_NAME = /^<(\/?)([a-z][a-z0-9]*)/i;
+function* tagsOf(s, from, until) {
+  for (let at = from; at <= until; ) {
+    const lt = s.indexOf("<", at); if (lt < 0 || lt > until) return;
+    const gt = s.indexOf(">", lt + 1); if (gt < 0) return;
+    const m = TAG_NAME.exec(s.slice(lt, Math.min(gt + 1, lt + 40)));
+    if (m) yield { lt, gt, close: !!m[1], name: m[2].toLowerCase(), self: s[gt - 1] === "/" };
+    at = gt + 1;
+  }
+}
+// What's inside the element whose opening tag ends at `from`: up to its close (nesting counted) within 20,000 characters,
+// else the next 20,000.
+function innerOf(s, name, from) {
+  let depth = 1;
+  for (const t of tagsOf(s, from, from + 20000)) {
+    if (t.name !== name) continue;
+    if (t.close) { if (--depth === 0) return s.slice(from, t.lt); }
+    else if (!t.self) depth++;
+  }
+  return s.slice(from, from + 20000);
+}
+// An attribute's value, as productImages reads it. Only for tags of 2,000 characters at most.
+const ATTR_RE = new Map();
+function attrOf(tag, name) {
+  let re = ATTR_RE.get(name);
+  if (!re) ATTR_RE.set(name, re = new RegExp("\\b" + name + "\\s*=\\s*(\"([^\"]*)\"|'([^']*)'|([^\\s>]+))", "i"));
+  const m = String(tag).match(re);
+  return m ? (m[2] ?? m[3] ?? m[4] ?? "") : "";
+}
+
 // Folders to read: the main one (Gmail keeps archived mail out of INBOX, so
 // use "All Mail" there), plus Trash and Spam, which "All Mail" leaves out.
 // Order and cancellation emails often end up trashed before a sync runs.
-async function pickMailboxes(c, isGmail) {
-  let list = [];
-  try { list = await c.list(); } catch {}
+// folderPicks: those folders from a LIST, each with its kind (Target drawing wins say where each was found).
+function folderPicks(list, isGmail) {
+  list = Array.isArray(list) ? list : [];
   const all = isGmail && list.find(b => b.specialUse === "\\All");
   const trash = list.find(b => b.specialUse === "\\Trash") || list.find(b => /(^|\/)(trash|bin|deleted items|deleted messages)$/i.test(b.path));
   const junk = list.find(b => b.specialUse === "\\Junk") || list.find(b => /(^|\/)(spam|junk|junk e-?mail|bulk mail)$/i.test(b.path));
-  return [all ? all.path : "INBOX", trash && trash.path, junk && junk.path].filter((p, i, a) => p && a.indexOf(p) === i);
+  return [{ path: all ? all.path : "INBOX", kind: "main" }, trash && { path: trash.path, kind: "trash" }, junk && { path: junk.path, kind: "spam" }]
+    .filter((b, i, a) => b && b.path && a.findIndex(x => x && x.path === b.path) === i);
+}
+async function pickMailboxes(c, isGmail) {
+  let list = [];
+  try { list = await c.list(); } catch {}
+  return folderPicks(list, isGmail).map(b => b.path);
 }
 
 async function sync(cfg, onProgress) {
@@ -200,7 +328,7 @@ async function sync(cfg, onProgress) {
             read++;
             try {
               const mail = await simpleParser(m.source);
-              const text = mail.text || (mail.html ? String(mail.html).replace(/<(script|style)[\s\S]*?<\/\1>/gi, " ").replace(/<br\s*\/?>/gi, "\n").replace(/<\/(p|div|tr|li|h\d)>/gi, "\n").replace(/<[^>]+>/g, " ").replace(/&nbsp;/g, " ").replace(/&amp;/g, "&") : "");
+              const text = mail.text || (mail.html ? stripTags(dropScriptStyle(String(mail.html), " ").replace(/<br\s*\/?>/gi, "\n").replace(/<\/(p|div|tr|li|h\d)>/gi, "\n"), " ").replace(/&nbsp;/g, " ").replace(/&amp;/g, "&") : "");
               out.push({
                 uid: m.uid,
                 mailbox: box,
@@ -366,7 +494,7 @@ async function scanPromos(cfg, onProgress) {
           if (read % 10 === 0) progress({ phase: "reading", read, total: Math.min(forwarded.length, 800), scanned });
           try {
             const mail = await simpleParser(m.source);
-            const text = mail.text || String(mail.html || "").replace(/<[^>]+>/g, " ").replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&nbsp;/g, " ");
+            const text = mail.text || stripTags(String(mail.html || ""), " ").replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&nbsp;/g, " ");
             const head = String(text).slice(0, 4000);
             const orig = forwardedFrom(head);
             if (!orig) continue;
@@ -578,15 +706,20 @@ module.exports._spam = { listSpamOn, spamToInboxOn, SPAM_LIST_MAX, verifiedBy };
 const ORDER_NO = /^(?=(?:[^0-9]*[0-9]){5})[A-Za-z0-9-]{6,40}$/;
 const orderNoList = (a, max) => Array.from(new Set((Array.isArray(a) ? a : []).map(x => String(x == null ? "" : x).trim().toUpperCase()).filter(n => ORDER_NO.test(n)))).slice(0, max);
 // The words of an email that could be order numbers: runs of letters, digits and dashes, and their parts between dashes.
+// The dashes at a run's ends come off by index: /^-+|-+$/ took time with the square of a long run of dashes inside one
+// ("A" + 600,000 dashes + "B" held the main process for minutes; the review of the v1.9.167 download).
 function orderTokens(text) {
   const out = new Set();
   for (const t of String(text || "").toUpperCase().match(/[A-Z0-9-]{6,}/g) || []) {
-    out.add(t.replace(/^-+|-+$/g, ""));
+    let a = 0, b = t.length;
+    while (a < b && t.charCodeAt(a) === 45) a++;
+    while (b > a && t.charCodeAt(b - 1) === 45) b--;
+    out.add(t.slice(a, b));
     for (const p of t.split("-")) if (p.length >= 6) out.add(p);
   }
   return out;
 }
-const mailText = (mail) => [mail.subject || "", mail.text || "", String(mail.html || "").replace(/<(script|style)[\s\S]*?<\/\1>/gi, " ").replace(/<[^>]+>/g, " ").replace(/&nbsp;/gi, " ").replace(/&amp;/gi, "&").replace(/&#(\d+);/g, (m, d) => String.fromCharCode(+d))].join("\n");
+const mailText = (mail) => [mail.subject || "", mail.text || "", stripTags(dropScriptStyle(String(mail.html || ""), " "), " ").replace(/&nbsp;/gi, " ").replace(/&amp;/gi, "&").replace(/&#(\d+);/g, (m, d) => String.fromCharCode(+d))].join("\n");
 const gmDate = (d) => d.toISOString().slice(0, 10).replace(/-/g, "/");
 
 // With a connected client: finds and moves. orders [{no, since: "YYYY-MM-DD"}], keep [numbers].
@@ -808,11 +941,11 @@ function forwardOf(mail, from, to, id) {
   const head = [["From", who(mail.from)], ["Date", mail.date && !isNaN(mail.date) ? mail.date.toUTCString() : ""], ["Subject", mail.subject || ""], ["To", who(mail.to)]].filter(([, v]) => v);
   const subject = /^\s*fwd?\s*:/i.test(mail.subject || "") ? String(mail.subject) : "Fwd: " + (mail.subject || "");
   let body = mail.html ? String(mail.html) : `<pre style="white-space:pre-wrap;font-family:inherit">${fwdEsc(mail.text || "")}</pre>`;
-  const styles = (body.match(/<style[\s\S]*?<\/style>/gi) || []).join("");
-  body = body.replace(/<!DOCTYPE[^>]*>/gi, "").replace(/<head[\s\S]*?<\/head>/gi, "").replace(/<\/?(?:html|body)\b[^>]*>/gi, "");
+  const styles = styleBlocks(body);
+  body = dropHtmlBody(dropHead(dropDoctype(body)));
   const html = `${styles}<div style="font-family:Arial,sans-serif;font-size:13px">---------- Forwarded message ---------<br>${head.map(([k, v]) => `${k}: ${fwdEsc(v)}`).join("<br>")}</div><br>${body}`;
-  const plain = mail.text || String(mail.html || "").replace(/<(script|style)[\s\S]*?<\/\1>/gi, " ").replace(/<br\s*\/?>/gi, "\n").replace(/<\/(p|div|tr|li|h\d)>/gi, "\n")
-    .replace(/<[^>]+>/g, " ").replace(/&nbsp;/gi, " ").replace(/&lt;/gi, "<").replace(/&gt;/gi, ">").replace(/&quot;/gi, '"').replace(/&amp;/gi, "&").replace(/[ \t]+/g, " ").replace(/\n\s*\n+/g, "\n\n").trim();
+  const plain = mail.text || stripTags(dropScriptStyle(String(mail.html || ""), " ").replace(/<br\s*\/?>/gi, "\n").replace(/<\/(p|div|tr|li|h\d)>/gi, "\n"), " ")
+    .replace(/&nbsp;/gi, " ").replace(/&lt;/gi, "<").replace(/&gt;/gi, ">").replace(/&quot;/gi, '"').replace(/&amp;/gi, "&").replace(/[ \t]+/g, " ").replace(/\n\s*\n+/g, "\n\n").trim();
   const text = `${FWD_NOTE}\n\n---------- Forwarded message ---------\n${head.map(([k, v]) => `${k}: ${v}`).join("\n")}\n\n${plain}`;
   let size = 0;
   const attachments = [];
@@ -953,3 +1086,353 @@ module.exports.findOrderMail = findOrderMail;
 module.exports.forwardMail = forwardMail;
 module.exports._forward = { smtpOptions, findOrderMailOn, forwardMailOn, forwardOf, mailKey, smtpServers, smtpError, smtpStops, smtpLimited, notStoreMail, fwdAddr, FWD_MARK, FWD_NOTE, FWD_SEND_MAX };
 
+// ================= Target drawing wins (desktop 16, pages from 1.9.167) =================
+// Target Raffle (the owner, 2026-12-07: "check what emails in each inbox won the raffle from Target"). findRaffleWins finds
+// Target's "You were selected in the drawing!" emails in an inbox and hands each one's parts to the page, which decides what a
+// win is and reads the product, the deadline and the account that won: a change to Target's email needs only a page update.
+// It only reads: every folder is opened with EXAMINE and every email fetched with BODY.PEEK, so nothing is marked read, moved,
+// copied, flagged or deleted. It reads the main folder (Gmail's All Mail), Trash and Spam (pickMailboxes' folders), by the
+// rules the page sends (RAFFLE_RULES; the built-ins below only for a rule that's missing or refused), searching for wins only
+// (Gmail: X-GM-RAW; elsewhere every SUBJECT match plus the newest emails, as a server's search index can lag), in three stages
+// that read as little as possible: the envelopes the search found (sender and subject), then those emails' headers (the id,
+// who it went to, the mail provider's own Authentication-Results), then the new ones whole, 200 a call, within 120 seconds.
+// Ids the page already has (opts.skip) stop at the headers and come back in `skipped`, with the folder and verification they
+// were met with, so a win moved out of Spam loses its warning. Entities are decoded with `he` (mailparser's own), required on
+// first use: clean-rules.test.mjs loads this file with imapflow, mailparser and ./trust mocked.
+let heLib = null;
+const he = () => heLib || (heLib = require("he"));
+const RAFFLE_FROM = /^(?:[^@\s]+@(?:[a-z0-9-]+\.)*target\.com|[^@\s]+?_at_(?:[a-z0-9-]+_)*target_com_[a-z0-9]{12,16}_[a-z0-9]{6,10}@icloud\.com)$/i;
+const RAFFLE_SUBJECT = /\bselected\s+in\s+(?:the|today['\u2019]?s)\s+drawing\b/i;
+const RAFFLE_GMAIL = "subject:(selected drawing)";
+const RAFFLE_WORDS = ["selected"];
+const RAFFLE_HEADERS = ["message-id", "from", "to", "date", "subject", "delivered-to", "x-original-to", "authentication-results"];
+// Tests shrink these.
+const RAFFLE_LIMITS = { scan: 3000, find: 200, recent: 200, envBatch: 500, headBatch: 500, batch: 25, sourceMax: 4 * 1024 * 1024, budgetMs: 120000,
+  html: 600000, scanHtml: 200000, text: 12000, plain: 4000, pre: 600, head: 200, subject: 300, to: 20, deliveredTo: 5, skipped: 5000 };
+const RAFFLE_RANK = { main: 0, trash: 1, spam: 2 };
+// mailparser without the work these readers don't need: no text made from the HTML (`plain` is the email's own text part),
+// no HTML made from the text, and cid: pictures left as links (never inlined as data: addresses).
+const RAFFLE_PARSE = { skipHtmlToText: true, skipTextToHtml: true, skipTextLinks: true, skipImageLinks: true, keepCidLinks: true };
+
+// The page's rules, each kept whole or not at all; a rule that's missing or refused takes the built-in and is named in fallback.
+function raffleRules(r) {
+  r = r && typeof r === "object" ? r : {};
+  const fallback = [];
+  const re = (key, def) => {
+    const src = r[key];
+    if (typeof src === "string" && src.length >= 1 && src.length <= 2000) { try { return new RegExp(src, "i"); } catch {} }
+    fallback.push(key);
+    return def;
+  };
+  const from = re("from", RAFFLE_FROM), subject = re("subject", RAFFLE_SUBJECT);
+  // Gmail's query, with control characters as spaces; the date is the desktop's own (after:), so none of the page's.
+  const q = typeof r.gmail === "string" ? r.gmail.replace(/[\u0000-\u001f\u007f-\u009f]/g, " ").trim() : "";
+  const gmail = q.length >= 1 && q.length <= 500 && !/\b(?:after|before|older|newer|older_than|newer_than):/i.test(q) ? q : (fallback.push("gmail"), RAFFLE_GMAIL);
+  const ws = (Array.isArray(r.words) ? r.words : []).slice(0, 3).filter(w => typeof w === "string" && /^[a-z0-9][a-z0-9 '-]{1,38}[a-z0-9]$/i.test(w));
+  const words = ws.length ? ws : (fallback.push("words"), RAFFLE_WORDS.slice());
+  return { from, subject, gmail, words, fallback };
+}
+
+// ---- Text, read in linear time ----
+const ENTITY = /&(?:#\d{1,7}|#x[0-9a-f]{1,6}|[a-z][a-z0-9]{1,31});/i;
+// The page's invisible characters (removed) and spaces (made " "), as \u escapes: soft hyphen, combining grapheme joiner,
+// Arabic letter mark, Hangul fillers, Khmer vowel inherents, Mongolian vowel separator, zero width space and non-joiner,
+// LRM/RLM, bidi embeddings and isolates, word joiner and invisible operators, BOM, halfwidth Hangul filler; the zero width
+// joiner (\u200D) stays, for emoji.
+const INVISIBLE = /[\u00AD\u034F\u061C\u115F\u1160\u17B4\u17B5\u180E\u200B\u200C\u200E\u200F\u202A-\u202E\u2060-\u206F\u3164\uFEFF\uFFA0]/g;
+const SPACES = /[\u00A0\u1680\u2000-\u200A\u2028\u2029\u202F\u205F\u3000]/g;
+// Entities decoded, up to 3 passes (Target's preheader is encoded twice), then the invisible characters out.
+function decodeAll(s) {
+  s = String(s == null ? "" : s);
+  for (let i = 0; i < 3 && ENTITY.test(s); i++) s = he().decode(s);
+  return s.replace(INVISIBLE, "").replace(SPACES, " ");
+}
+const EDGE = /[\s\u200D]/;
+function trimEdges(s) {   // spaces and zero width joiners off both ends, one character at a time (a regex would backtrack)
+  let a = 0, b = s.length;
+  while (a < b && EDGE.test(s[a])) a++;
+  while (b > a && EDGE.test(s[b - 1])) b--;
+  return s.slice(a, b);
+}
+function cutText(s, max) {   // at most max characters, never half of a surrogate pair
+  if (s.length <= max) return s;
+  const end = max > 0 && s.charCodeAt(max - 1) >= 0xd800 && s.charCodeAt(max - 1) <= 0xdbff ? max - 1 : max;
+  return trimEdges(s.slice(0, end));
+}
+// One line: a subject, a name (no tags taken out: they aren't HTML).
+const lineText = (s, max) => cutText(trimEdges(decodeAll(s).replace(/\s+/g, " ")), max);
+// One line of HTML: tags out, entities decoded, spaces collapsed.
+const oneLine = (s, max) => cutText(trimEdges(decodeAll(stripTags(String(s == null ? "" : s), " ")).replace(/\s+/g, " ")), max);
+// Text keeping its single line breaks, and at most one empty line in a row.
+const tidyText = (s, max) => cutText(trimEdges(decodeAll(stripTags(String(s == null ? "" : s), " ")).replace(/[ \t\f\v\r]+/g, " ").replace(/ ?\n ?/g, "\n").replace(/\n{3,}/g, "\n\n")), max);
+// HTML (dropBlocks' already) as text: <br> and the ends of blocks, rows and cells as line breaks.
+const BR = /<br\b[^<>]{0,200}>/gi;
+const BLOCK_END = /<\/(?:p|div|tr|li|h[1-6]|table|ul|ol|blockquote|center|section|header|footer|td|th)\s{0,20}>/gi;
+const htmlText = (h, max) => tidyText(String(h == null ? "" : h).replace(BR, "\n").replace(BLOCK_END, "\n"), max);
+// The preheader (the line an inbox shows after the subject): the first div, span, td, p or table whose class says so and that
+// has text, else the first hidden one (display:none) with 8 characters or more; 20 tries, in the first 200,000 characters.
+const PRE_OPEN = /^<(?:div|span|td|p|table)\b/i, PRE_CLASS = /pre-?header|preview-?text/i, PRE_HIDDEN = /\bdisplay\s*:\s*none\b/i;
+function preheaderOf(h) {
+  h = String(h == null ? "" : h).slice(0, RAFFLE_LIMITS.scanHtml);
+  let hidden = "", tries = 0;
+  for (const t of tagsOf(h, 0, h.length)) {
+    if (t.close || t.self || t.gt - t.lt > 2000) continue;
+    const tag = h.slice(t.lt, t.gt + 1);
+    if (!PRE_OPEN.test(tag)) continue;
+    const cls = PRE_CLASS.test(attrOf(tag, "class")), hid = PRE_HIDDEN.test(attrOf(tag, "style"));
+    if (!cls && !hid) continue;
+    if (++tries > 20) break;
+    const text = oneLine(innerOf(h, t.name, t.gt + 1), RAFFLE_LIMITS.pre);
+    if (cls && text) return text;
+    if (hid && !hidden && text.length >= 8) hidden = text;
+  }
+  return hidden;
+}
+// The first h1 to h3 with text.
+function headingOf(h) {
+  h = String(h == null ? "" : h).slice(0, RAFFLE_LIMITS.scanHtml);
+  let tries = 0;
+  for (const t of tagsOf(h, 0, h.length)) {
+    if (t.close || t.self || !/^h[1-3]$/.test(t.name)) continue;
+    const text = oneLine(innerOf(h, t.name, t.gt + 1).slice(0, 2000), RAFFLE_LIMITS.head);
+    if (text || ++tries >= 20) return text;
+  }
+  return "";
+}
+
+// ---- Addresses ----
+// mailparser's address objects (groups walked): lowercase, with "@", 320 characters at most, each once, in header order.
+function addrList(field, max) {
+  const out = [], seen = new Set();
+  const walk = (list, depth) => {
+    for (const a of Array.isArray(list) ? list : []) {
+      if (out.length >= max) return;
+      if (a && Array.isArray(a.group)) { if (depth < 5) walk(a.group, depth + 1); continue; }
+      const v = a && typeof a.address === "string" ? a.address.trim().toLowerCase() : "";
+      if (!v || !v.includes("@") || v.length > 320 || seen.has(v)) continue;
+      seen.add(v); out.push(v);
+    }
+  };
+  for (const f of [].concat(field || [])) walk(f && f.value, 0);
+  return out;
+}
+// The addresses in those header lines (the first 2,000 characters of each, 50 lines at most), in header order: split at
+// what can't be in an address, then each word with one "@" and a domain is one.
+const ADDR_SPLIT = /[\s<>()"',;:[\]\\]+/, ADDR_OK = /^[^@]+@[^@]+\.[a-z]{2,63}$/i;
+function headerAddrs(mail, names, max) {
+  const out = [], seen = new Set();
+  let lines = 0;
+  for (const h of (mail && Array.isArray(mail.headerLines)) ? mail.headerLines : []) {
+    if (out.length >= max) break;
+    if (!h || !names.includes(h.key)) continue;
+    if (++lines > 50) break;
+    const line = String(h.line || "").slice(0, 2000);
+    for (const w of line.slice(line.indexOf(":") + 1).split(ADDR_SPLIT)) {
+      if (!w || w.length > 320 || !ADDR_OK.test(w)) continue;
+      const a = w.toLowerCase();
+      if (seen.has(a)) continue;
+      seen.add(a); out.push(a);
+      if (out.length >= max) break;
+    }
+  }
+  return out;
+}
+
+// ---- Folders, search, ids ----
+async function raffleFolders(c, isGmail) {
+  let list = [];
+  try { list = await c.list(); } catch {}
+  return folderPicks(list, isGmail);
+}
+const newestFirst = (a) => Array.from(new Set((Array.isArray(a) ? a : []).map(Number).filter(n => Number.isInteger(n) && n > 0))).sort((x, y) => y - x);
+// imapflow answers a search false both when the server refuses it and when the connection is gone; the second is said as such.
+function searchGone(c) { if (c && c.usable === false) throw Object.assign(new Error("Connection not available"), { code: "NoConnection" }); }
+// The UIDs to read in one folder, newest first. Gmail's main folder: every X-GM-RAW match (refused: "x-gm-raw", then as
+// elsewhere). Elsewhere: every SUBJECT match, plus the newest RAFFLE_LIMITS.recent of SINCE (a safety net for a search index
+// that lags); SUBJECT refused: "subject-search", and the newest RAFFLE_LIMITS.scan of SINCE (over: there were more). SINCE
+// refused: SEARCH_REFUSED.
+async function raffleSearch(c, gmailMain, since, R, note) {
+  const L = RAFFLE_LIMITS;
+  if (gmailMain) {
+    let g = false;
+    try { g = await c.search({ gmraw: "(" + R.gmail + ") after:" + gmDate(since) }, { uid: true }); }
+    catch (e) { if (!e || e.code !== "MissingServerExtension") throw e; }   // a Gmail address on a server without X-GM-EXT-1
+    if (Array.isArray(g)) return { uids: newestFirst(g), over: false };
+    searchGone(c);
+    note("x-gm-raw");
+  }
+  const s = await c.search({ since }, { uid: true });
+  if (!Array.isArray(s)) { searchGone(c); throw new Error("SEARCH_REFUSED"); }
+  const recent = newestFirst(s);
+  const w = await c.search(R.words.length === 1 ? { since, subject: R.words[0] } : { since, or: R.words.map(x => ({ subject: x })) }, { uid: true });
+  if (!Array.isArray(w)) { searchGone(c); note("subject-search"); return { uids: recent.slice(0, L.scan), over: recent.length > L.scan }; }
+  return { uids: newestFirst(w.concat(recent.slice(0, L.recent))), over: false };
+}
+// A win email's id: its Message-ID's, as mailKey makes it (the same in every folder, on every computer); without one, a hash
+// of who sent it, its Date, subject, To and INTERNALDATE, so two accounts' wins sent in the same second get two ids.
+function raffleId(head, x) {
+  if (String(head && head.messageId || "").trim()) return mailKey(head);
+  const k = "noid|" + x.from + "|" + (x.date || "") + "|" + (x.subject || "") + "|" + (x.to || []).join(",") + "|" + (x.at || 0);
+  return crypto.createHash("sha256").update(k).digest("hex").slice(0, 24);
+}
+// The Date header as ISO, "" when there's none or it isn't a date (mailparser would give the time it was read).
+function headerDate(head) {
+  const lines = (head && Array.isArray(head.headerLines) ? head.headerLines : []).filter(h => h && h.key === "date");
+  if (!lines.length) return "";
+  const line = String(lines[lines.length - 1].line || "").slice(0, 400);   // mailparser keeps the last
+  const d = new Date(line.slice(line.indexOf(":") + 1).replace(/\s+/g, " ").trim());
+  try { return isNaN(d.getTime()) ? "" : d.toISOString(); } catch { return ""; }
+}
+// Header lines as received, trimmed (bytes, so 8-bit headers keep their UTF-8), then a blank line, for mailparser.
+function headerSource(h) {
+  const b = Buffer.isBuffer(h) ? h : Buffer.from(String(h == null ? "" : h), "latin1");
+  let end = b.length;
+  while (end > 0 && (b[end - 1] === 0x20 || (b[end - 1] >= 0x09 && b[end - 1] <= 0x0d))) end--;
+  return Buffer.concat([b.subarray(0, end), Buffer.from("\r\n\r\n")]);
+}
+// The subject passes as it came, or as plain text (entities decoded, invisible characters out), as the page reads it.
+const raffleSubjectOk = (s, R) => { s = String(s == null ? "" : s); return R.subject.test(s.slice(0, RAFFLE_LIMITS.subject)) || R.subject.test(lineText(s.slice(0, 4 * RAFFLE_LIMITS.subject), RAFFLE_LIMITS.subject)); };
+// A NO or BAD answer, on a connection that's still there.
+const imapRefused = (c, e) => !!e && (e.responseStatus === "NO" || e.responseStatus === "BAD") && !(c && c.usable === false);
+
+// One win, from its envelope and headers (x) and its whole source parsed (mail).
+function raffleWin(x, mail, folder, uidValidity) {
+  const L = RAFFLE_LIMITS;
+  const h = mail && mail.html ? dropBlocks(String(mail.html).slice(0, L.html)) : "";
+  return {
+    id: x.id, folder: folder.path, kind: folder.kind, uid: x.uid, uidValidity: String(uidValidity || ""),
+    date: x.date || "", at: x.at || 0,
+    from: x.from, fromName: x.fromName || "",
+    to: x.to || [], deliveredTo: x.deliveredTo || [], originalTo: x.originalTo || [],
+    subject: x.subject || "", verified: x.verified || "",
+    preheader: h ? preheaderOf(h) : "", heading: h ? headingOf(h) : "",
+    text: h ? htmlText(h, L.text) : "", plain: tidyText(String(mail && mail.text || "").slice(0, L.html), L.plain),
+    images: h ? productImages(null, imgTags(h)).map(i => ({ src: i.src, alt: lineText(i.alt, 200) })) : []
+  };
+}
+
+// With a connected client. cfg {host, days}; opts {rules, skip}.
+async function findRaffleWinsOn(c, cfg, opts) {
+  const L = RAFFLE_LIMITS, o = opts && typeof opts === "object" ? opts : {};
+  const R = raffleRules(o.rules), fallback = R.fallback.slice();
+  const note = (k) => { if (!fallback.includes(k)) fallback.push(k); };
+  const skip = new Set((Array.isArray(o.skip) ? o.skip : []).slice(0, 20000).map(x => String(x == null ? "" : x)).filter(x => /^[0-9a-f]{24}$/.test(x)));
+  const host = String(cfg && cfg.host || "");
+  const days = Math.min(365, Math.max(1, Number(cfg && cfg.days) || 90));
+  const start = Date.now(), since = new Date(start - days * 86400000), deadline = start + L.budgetMs;
+  // The first of each stage always runs; after that, the budget. Checked only between fetches: imapflow keeps streaming one.
+  const ran = {}, late = (k) => { if (!ran[k]) { ran[k] = true; return false; } return Date.now() > deadline; };
+  const isGmail = /gmail\.com|googlemail\.com/i.test(host) || !!(c.capabilities && typeof c.capabilities.has === "function" && c.capabilities.has("X-GM-EXT-1"));
+  const wins = [], skipped = [], checked = [], missed = [], boxes = [], met = new Set();
+  let known = 0, scanned = 0, partial = false;
+  const answer = () => ({
+    wins: wins.sort((a, b) => b.at - a.at || RAFFLE_RANK[a.kind] - RAFFLE_RANK[b.kind] || b.uid - a.uid),
+    skipped, known, scanned, partial, boxes, missed, checked: Array.from(new Set(checked)), fallback
+  });
+  try {
+    const folders = await raffleFolders(c, isGmail);
+    for (const [fi, f] of folders.entries()) {
+      if (fi > 0 && Date.now() > deadline) { partial = true; break; }
+      const main = f.kind === "main";
+      let lock;
+      try { lock = await c.getMailboxLock(f.path, { readOnly: true }); }
+      catch (e) { if (main || c.usable === false) throw e; missed.push({ folder: f.path, error: friendlyError(e) }); continue; }
+      try {
+        const uidValidity = String(c.mailbox && c.mailbox.uidValidity || "");
+        let found;
+        try { found = await raffleSearch(c, isGmail && main, since, R, note); }
+        catch (e) { if (main || String(e && e.message) !== "SEARCH_REFUSED") throw e; missed.push({ folder: f.path, error: friendlyError(e) }); continue; }
+        if (found.over) partial = true;
+        try {
+          // 1: the envelopes of what the search found: Target's sender and a win's subject.
+          const cands = [];
+          for (let i = 0; i < found.uids.length; i += L.envBatch) {
+            if (late("env")) { partial = true; break; }
+            for await (const m of c.fetch(found.uids.slice(i, i + L.envBatch), { uid: true, envelope: true, internalDate: true, size: true }, { uid: true })) {
+              scanned++;
+              const env = m.envelope || {}, fr = (Array.isArray(env.from) ? env.from : [])[0] || {};
+              const addr = String(fr.address || "").trim().toLowerCase();
+              if (!addr || addr.length > 320 || !R.from.test(addr) || !raffleSubjectOk(env.subject, R)) continue;
+              const when = m.internalDate ? new Date(m.internalDate).getTime() : 0;
+              cands.push({ uid: m.uid, at: Number.isFinite(when) && when > 0 ? when : 0, size: Number(m.size) || 0, from: addr, fromName: lineText(fr.name, 200), envSubject: String(env.subject || "") });
+            }
+          }
+          // 2: their headers: the id, who it went to, and the mail provider's own Authentication-Results. Known ids stop here.
+          const fresh = [];
+          for (let i = 0; i < cands.length; i += L.headBatch) {
+            if (late("head")) { partial = true; break; }
+            const byUid = new Map(cands.slice(i, i + L.headBatch).map(x => [x.uid, x]));
+            for await (const m of c.fetch(Array.from(byUid.keys()), { uid: true, headers: RAFFLE_HEADERS }, { uid: true })) {
+              const x = byUid.get(m.uid); if (!x) continue;
+              let head;
+              try { head = await simpleParser(headerSource(m.headers), RAFFLE_PARSE); } catch { continue; }
+              const lines = Array.isArray(head.headerLines) ? head.headerLines : [];
+              // Each line cut at 8,000 characters (verifiedFrom's search runs over it); real ones are well under 2,000.
+              const auth = lines.filter(h => h && h.key === "authentication-results").slice(0, 50).map(h => String(h.line || "").slice(0, 8000));
+              x.verified = verifiedBy(host, auth, x.from.split("@")[1] || "");
+              x.date = headerDate(head);
+              x.subject = lineText(head.subject != null ? head.subject : x.envSubject, L.subject);
+              x.to = addrList(head.to, L.to);
+              x.deliveredTo = headerAddrs(head, ["delivered-to"], L.deliveredTo);
+              x.originalTo = headerAddrs(head, ["x-original-to"], L.deliveredTo);
+              x.id = raffleId(head, x);
+              if (met.has(x.id)) continue;   // met in this call already (a folder before, or a copy)
+              met.add(x.id);
+              if (skip.has(x.id)) { known++; if (skipped.length < L.skipped) skipped.push({ id: x.id, kind: f.kind, verified: x.verified }); continue; }
+              fresh.push(x);
+            }
+          }
+          // 3: the new ones whole, newest first, as many as this call has room for.
+          fresh.sort((a, b) => b.at - a.at || b.uid - a.uid);
+          const room = Math.max(0, L.find - wins.length);
+          if (fresh.length > room) partial = true;
+          const take = [];
+          for (const x of fresh.slice(0, room)) { if (x.size > L.sourceMax) checked.push(x.id); else take.push(x); }
+          for (let i = 0; i < take.length; i += L.batch) {
+            if (late("src")) { partial = true; break; }
+            const byUid = new Map(take.slice(i, i + L.batch).map(x => [x.uid, x]));
+            for await (const m of c.fetch(Array.from(byUid.keys()), { uid: true, source: true }, { uid: true })) {
+              const x = byUid.get(m.uid); if (!x) continue;
+              const src = m.source;
+              if (!src || !(src.length <= L.sourceMax)) { checked.push(x.id); continue; }
+              let mail;
+              try { mail = await simpleParser(src, RAFFLE_PARSE); } catch { checked.push(x.id); continue; }
+              try { wins.push(raffleWin(x, mail, f, uidValidity)); } catch { checked.push(x.id); }
+            }
+          }
+        } catch (e) {
+          // A server that won't fetch from Trash or Spam (NO, BAD) doesn't stop the check; the main folder's, or a lost
+          // connection, does.
+          if (main || !imapRefused(c, e)) throw e;
+          missed.push({ folder: f.path, error: friendlyError(e) });
+          continue;
+        }
+        boxes.push(f.path);
+      } finally { lock.release(); }
+    }
+  } catch (e) {
+    return Object.assign({ ok: false, error: await explain(e, cfg) }, answer(), { partial: true });
+  }
+  return Object.assign({ ok: true }, answer());
+}
+const raffleNone = () => ({ wins: [], skipped: [], known: 0, scanned: 0, partial: true, boxes: [], missed: [], checked: [], fallback: [] });
+// cfg {email, password, host, port, days} as syncInbox takes it; opts {rules: {from, subject, gmail, words}, skip: [ids]}.
+async function findRaffleWins(cfg, opts) {
+  let c = null;
+  try {
+    c = await open(cfg);
+    await c.connect();
+    return await findRaffleWinsOn(c, cfg, opts);
+  } catch (e) {
+    return Object.assign({ ok: false, error: await explain(e, cfg) }, raffleNone());
+  } finally {
+    if (c) { try { await c.logout(); } catch { try { c.close(); } catch {} } }
+  }
+}
+module.exports.findRaffleWins = findRaffleWins;
+module.exports._raffle = { findRaffleWinsOn, raffleRules, raffleFolders, raffleSearch, raffleId, raffleWin, preheaderOf, headingOf, htmlText, tidyText, decodeAll,
+  stripTags, dropBlocks, imgTags, dropScriptStyle, addrList, headerAddrs, RAFFLE_LIMITS, RAFFLE_FROM, RAFFLE_SUBJECT, RAFFLE_GMAIL, RAFFLE_WORDS, RAFFLE_HEADERS,
+  oneLine, lineText, tagsOf, innerOf, attrOf, headerDate, headerSource, folderPicks, pickMailboxes, productImages };
+
+// The linear helpers that replaced the quadratic HTML regexes (the v1.9.167 download), for test/linear-html.test.cjs.
+module.exports._linear = { stripTags, imgTags, dropScriptStyle, blockSpans, dropSpans, styleBlocks, dropHead, dropTagsLike, dropDoctype, dropHtmlBody, productImages, mailText };

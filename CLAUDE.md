@@ -455,6 +455,46 @@ alone (every store's rows of one account) from reading the whole table. Only
   buyer's synced cursors past them, so a 1.9.164 page also asks from a cursor of its own (`sellerTrkSince`, page section
   below). A row Send to buyer wrote goes to every page as before. The buyer's Discord posts carry no tracking, as before. The review page
   (`/alerts/review/:id`) says the alerts carry the tracking numbers.
+  Since 2026-12-07 (the owner: "make a new tab before 'settings' labeled Target Raffle… check what emails in each inbox won the
+  raffle from Target", wins on accounts the seller gave a buyer reaching that buyer with the product and the deadline only, then
+  "Can you add a webhook function in Target Raffle that also send winnings to a discord server using API link?", "Everyone sets
+  their own", "Product, deadline, email") the worker passes on **Target drawing wins** and posts wins to each license's own
+  Discord webhook (page 1.9.167, desktop 16):
+  - **`POST /raffles {wins:[{mail, account, store, product, cut, wonAt, due, tz, pv}]}`** (the alert sender only, 1 to 200, the
+    body at most 300,000 characters, read with a cap): a win on a Target slot row given out and sent with that exact address
+    (`email_norm`, never folded: accounts given out are often dot versions of one mailbox) is kept in D1 `raffle_wins` for that
+    buyer: the product (`raffleText`, 200 code points, `""` allowed; refused when it carries the account, `raffleLeaks`), when it
+    was won, the deadline (within 30 days of the win, else none) and its zone (CT, ET, MT or PT), their profile; never the
+    account (`acct` is a hash) or the email's id (`mail`, a hash of its Message-ID). The id buyers get (`wid`) is random. A
+    `store` or `pv` that's null counts as left out. Per win `sent`, `updated` (a higher `pv`, a newer page's reading, rewrites
+    it under the same id), `already` (the same email, or another about the same win: that buyer, account and product, with the
+    same deadline, or with none won within 2 days), `unknown`, `own` (the sender's own slot), `before` (won before `assigned_at`,
+    exactly), `old` (over 60 days) or `bad`, and `to` (`{id, profile}`, never the account). A win kept stays with its buyer.
+    Three reads and one D1 batch. `created_at`, which the buyer's cursor goes by, is now plus its place in the request, or one
+    after that buyer's newest row when that's later (an update moves it on too), so a buyer's rows never tie or go back and a
+    cursor can't pass a row it hadn't read.
+  - **`GET /raffles?since=`** (any license; 503 while GitHub's list can't be read): its wins newer than the cursor and won in the
+    last 60 days, 200 at a time (`{wins:[{id, store, storeName, profile, product, cut, wonAt, due, tz, createdAt}], now}`); rows
+    go 60 days after the win (purged by POST, GET and the webhook test at most hourly; `RAFFLE_PURGE_MS` is for `e2e.mjs`,
+    which checks `wrangler.toml` doesn't set it).
+  - **`GET`/`PUT /raffles/webhook`** (each license's own: Discord's links only, a test post first, one change per 5 seconds,
+    `masked` never the link), **`POST /raffles/webhook/test`** (a sample post to the link given or the saved one, 10 a UTC day,
+    D1 `raffle_tests`), **`POST /raffles/mine {wins, passed}`** (50 of each: a license's own open wins, with their account, and the
+    ids of open wins passed to it), each posted once as an embed "🎉 Target drawing won" with Product, Won by (the account, or "An
+    account your seller gave you") and Buy by (the deadline in its zone, and Discord's countdown); a win is open while its
+    deadline is ahead, or with none for 2 days after it was won (`raffleOpen`). `raffle_posts` by license, email id and account
+    hash; 200 posts a day; embeds go 10 to a message, under 5,500 characters (`raffleChunks`: Discord takes 6,000). Each claim
+    is a lease held until Discord accepts its message (`raffle_posts.sent`, in the table from the start; the review of
+    1.9.167: a request cut off between claiming and posting, by a D1 error, its client going or `waitUntil`'s 30 seconds,
+    left wins that never posted): a win another request holds answers "failed", one whose request stopped is taken over after
+    15 minutes (`RAFFLE_CLAIM_STALE_MS`; it may post twice if Discord took it just before the stop), and a refused post gives
+    back only its own call's claims, so the next run tries it again. The day's 200 count only the rows a call adds: a win whose
+    row the day already has (sent, or a claim never sent) takes no room, so a cut-off call's claims are taken over at the cap
+    too, while a new win waits (the second review), and each claim checks the day's 200 again in the claim batch's own
+    transaction, so two calls at once never pass them together (the third review: they could post 210). A buyer's `sent` win also posts to their webhook at once.
+    Nothing is billed or posted to the owner's channel.
+  - `/admin/raffles` (each buyer's wins and open ones, the webhooks; never a product or an account); the order alerts' review
+    page says the drawings' wins go on too. Tests: `e2e.mjs`'s Target drawing wins section.
   Since 2026-11-06 (the owner's request, with a screenshot of two Target orders shipping to a buyer: "a function to share
   this a specific buyer that has FAFO… I want to send this to his Order page"; their choices: its updates too, the ship-to name
   and address with the tracking, remembering the address for future orders, never billed) the sender can also send any order
@@ -989,7 +1029,16 @@ a retry: Test, Delete canceled's Trash and Find in Spam's Move show it as it is)
 holding its inbox's lock (the review's find, older than this download). `main.js` adds a process
 `uncaughtException` handler that only logs an error with a network code (`netError`, `NET_CODES`) and shows Electron's box for
 anything else. `desktop/test/stall.test.cjs` (a pretend server that stops answering) shows the bug with a client that doesn't
-listen and none with FAFO's. It keeps Profile Vault's data folder
+listen and none with FAFO's. 16 from the v1.9.167 download (`findRaffleWins`, for Target Raffle; the owner said a new download
+was OK): it reads, never changes (EXAMINE, BODY.PEEK), each inbox's main folder (Gmail's All Mail), Trash and Spam for Target's
+"You were selected in the drawing!" emails by the rules the page sends (`RAFFLE_RULES`; its built-ins only for a rule missing or
+refused), searching for wins only (`subject:(selected drawing)` on Gmail; SUBJECT `selected` plus the newest 200 of SINCE
+elsewhere; a server that refuses SUBJECT gets the newest 3,000 of the look-back, `partial`) and never cutting a search's
+matches at 3,000, in three stages (envelopes, headers, then new ones whole, 200 a call, 120
+seconds), and returns each win's parts and the known ids it met with their folder and verification (`skipped`). Entities are
+decoded with `he`, required lazily. The same download makes the HTML regexes that were quadratic linear (`productImages`,
+`sync`, `scanPromos`, `mailText`, `forwardOf`: `stripTags`, `imgTags`, `dropScriptStyle`, `blockSpans`), so a hostile email
+can't hold the main process (`linear-html.test.cjs`; its own commit). It keeps Profile Vault's data folder
 and Windows app ID, and on its first start `shortcuts.js` replaces the Orbit
 Start menu shortcut with FAFO and points desktop and pinned shortcuts to an
 older `Orbit.exe` or `Profile Vault.exe` at it.
@@ -3611,6 +3660,71 @@ merge what you have now then work on it after the next reset"; worked on 2026-12
   take a few milliseconds at most.
 - **Tests:** `address-sort.test.mjs` adds the fifth review's shapes (skipped on a page before 1.9.166, and it fails if the newest page
   has no `orderStreetish`). Nothing gains a field.
+
+From 1.9.167 the app has **Target Raffle** (the owner's request, 2026-12-07, with their answers: a new download is OK, the
+website shows what desktops found, inboxes are checked on every sync and with a button, never an "Ordered" status, wins only,
+and a buyer sees the account only for wins in their own inboxes), right before Settings ("Raffle" in the phone's tabs).
+- **Where wins come from:** desktop 16 checks each mailbox after its email sync (once in 5 minutes) and with Check inboxes
+  (`raffleCheckBox`, `findRaffleWins` with `RAFFLE_RULES` and `raffleSkip`); the page decides what a win is and reads the
+  product, the deadline (its zone and year: `raffleDueFrom`), when it was won (the server's INTERNALDATE decides: `raffleWonAt`)
+  and the account (`raffleAccount`: from To is `af:"to"`, else `"guess"`), in the pure block `RAFFLE-START`…`RAFFLE-END`
+  (`raffleWinFrom`). Wins on accounts the seller gave a buyer: the seller's FAFO reports them (`reportRaffleWins`, Order alerts
+  for buyers on, only `af:"to"`, never one found in Spam unconfirmed, a product carrying the account sent blank) and the
+  buyer's FAFO polls them (`pollSellerRaffle`, `GET /raffles`, `raffleSince`, merged by the pure `raffleMergeSeller`): the
+  product and the deadline only.
+- **The data:** settings `raffleWins` (`{key: {v:1, src:"own"|"seller", …}}`), `raffleTold` (the seller's results),
+  `raffleChecked` (per mailbox when a desktop 16 last checked it, and `old` from desktops before 16), all merged per entry, and
+  `raffleSince`; `raffleView` this device only (`LOCAL_SETTINGS`); inboxes `raffleOk` per device (`SYNC_DEVICE_FIELDS`).
+  **Rules every later page keeps** (devices keep 1.9.167 for weeks): every `raffleWins` entry keeps a finite `won` in ms; 600
+  entries and 60 days never change (more goes under a new key); tidy (`raffleTidy`) deletes only by those and never rewrites
+  what it doesn't know (`raffleV1` is only for acting); a new kind of entry, or a new reason not to pass a win on or post it,
+  takes a new `src` or `v`, never a new flag on a v1 entry; `raffleTold`'s keys are `raffleWins`'; `raffleChecked`'s values are
+  numbers.
+- **Multi-device:** checks, the seller's report, the buyer's poll and Discord posts run only from a copy that has caught up
+  (`raffleCaughtUp`, `raffleWait`, `raffleSynced` in `syncExclusive`'s finally; the automatic check asks again before each
+  mailbox, as an email sync meanwhile holds merges back, and Check inboxes waits at most 20 seconds at its start, then goes
+  anyway); each device notifies only for wins its own
+  apply added (`raffleNotify`); a win's folder and warning only improve (`skipped`: moved out of Spam, it's passed on); at 600
+  wins a check doesn't look past the oldest kept.
+- **Discord:** Settings → Target Raffle (`#s-raffle`, after Backups; the owner: "Can you move that 'post in discord' into
+  setting"): the link (kept on the worker, shown masked), Send test, Save, Turn off and sample posts; the tab says whether new
+  wins post. Every device posts its open wins through `POST /raffles/mine` (`raffleHookReport`); the worker posts each once.
+  The worker's 400 and 429 words show as they are; a 5xx is "The license server couldn't take it just now. Try again." and a
+  401 "Your license wasn't recognized."
+- Clean emails never offers a win (`CLEAN_PROTECT`, `SPAM_KEEP`). `parseCardTable`'s byte order mark is written as an escape,
+  so the page has no raw invisible character.
+- **From the review of 1.9.167:** Check inboxes' toast counts new wins as the notification does (`raffleFresh`: a second email
+  about a win already kept isn't one), also those the automatic check after an email sync adds while the button runs (each of
+  its calls hands them over as it applies them, `RAFFLE.handoff`; what it added before the press was announced then and isn't
+  counted again); every check announces the wins each answer adds as it's applied (`raffleNotify` in `raffleCheckBox`, before
+  the next await), so a lock or FAFO closing before a run ends loses no open win's notice (it would be kept and never
+  announced, as `raffleSkip` hides it from later checks). The exception is a past win counted only by Check inboxes' toast
+  (one it found, or one an automatic check added while it ran): one locked away before that toast is kept and listed but never
+  announced. A win whose emails two calls or runs find is announced once (`raffleFresh`). A known limit for a page that raises
+  `RAFFLE_PV`: a check reads the older parse's wins again with the rest, 200 a call, newest first, so another email of such a
+  win that comes in an earlier call than the win's own (when the check needs more than one call: over 200 wins to read, or a
+  call that ran out of its 120 seconds before the win's own email, as on a slow server or for one in Trash or Spam, which are
+  read after the main folder) reads as a new win and is announced; holding new wins out of the vault until then, tried in
+  review rounds 5 to 7, could keep a busy mailbox's wins out for good, so that page decides how to handle it. The notification
+  has one tag, so each replaces the last: it lists every win still open that this FAFO announced in the last day (across a
+  lock, since FAFO started; the vault keeps 600 at most), the newest first (`RAFFLE.told`), and the toast names the one new
+  win, or counts several. Each vault opened starts with none of the last one's checks, notes or timers (`scheduleRaffle` runs
+  `raffleReset`, so also after Erase vault or a restore while unlocked), and the tab's notes about checks name only mailboxes
+  still saved in this vault (a refused check's note shows while the inbox it was refused on still has that mailbox, or another
+  copy of it with an app password does, until that copy's next check; it goes once that inbox's address is changed to another
+  mailbox or it's deleted). A desktop before 16 gets no "FAFO looks in each inbox…" under its banner; and the keyboard's focus
+  stays on Target Raffle's controls across their redraws (`raffleFocusOf` and `raffleFocusBack` in `renderMain`, by data-act,
+  data-id and place), with Check inboxes and Settings' buttons marked busy by `aria-disabled` (`.btn[aria-disabled="true"]`
+  looks as `disabled` did), Turn off's focus going to the link field, as does the tab's link to Settings.
+- **Tests:** `raffle.test.mjs` (in CI after the address sort's; it fails if the newest page has no `RAFFLE-START` block): the
+  pure block in node (the reading, tidy, the sync merge of the four settings, Clean emails' protection), the web version
+  against a pretend license worker (wins seeded by sync, a seller's wins, Settings → Target Raffle, the keyboard's focus,
+  phones at 375 and 320 px), and the desktop app with `window.pvDesktop` stubbed as desktop 16 and as 15 (with wins too).
+  `clean-rules.test.mjs` (`HAS_RAFFLE`, by the page's `RAFFLE-START`, so a reworded protection still runs it; the newest page
+  must have it) runs win emails in the Inbox and Spam through the desktop's own `scanPromos`, Scan and auto-clean: none is ever
+  offered or moved, with Clear all of Spam on and off.
+- Settings gain `raffleWins`, `raffleTold`, `raffleChecked` and `raffleSince` (which 1.9.112 syncs as they are), `raffleView`
+  (this device only), and inboxes `raffleOk` (per device).
 
 From 1.9.65, Settings → Web version & sync keeps a vault in step across the
 desktop app, the web version and other computers. The license worker stores

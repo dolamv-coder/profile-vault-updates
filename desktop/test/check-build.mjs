@@ -62,13 +62,16 @@ try {
   ok(have.join() === want.join(), `libraries: exactly the ${want.length} locked production packages`, { missing: want.filter(x => !have.includes(x)), extra: have.filter(x => !want.includes(x)) });
   ok(!files.some(f => /^node_modules\/(electron|@electron\/asar)\//.test(f)), "no dev packages inside");
 
-  // Load the email code from inside app.asar, as the app's main process does.
+  // Load the email code from inside app.asar, as the app's main process does. Target Raffle's reader decodes an entity there,
+  // which requires `he` (mailparser's own, required on first use) from app.asar's node_modules.
   if (process.env.ELECTRON) {
     const probe = `const m = require(${JSON.stringify(appAsar + "/imap-sync.js")}), t = require(${JSON.stringify(appAsar + "/trust.js")});`
-      + `t.ready.then(() => console.log(JSON.stringify({exports: Object.keys(m).sort(), cert: m.CERT_ERROR, trust: typeof t.tlsOptions, electron: process.versions.electron})));`;
+      + `t.ready.then(() => console.log(JSON.stringify({exports: Object.keys(m).sort(), cert: m.CERT_ERROR, trust: typeof t.tlsOptions, electron: process.versions.electron,`
+      + ` raffle: m._raffle.decodeAll("Pok&amp;#233;mon") === "Pok\\u00e9mon"})));`;
     const out = JSON.parse(execFileSync(process.env.ELECTRON, ["-e", probe], { env: { ...process.env, ELECTRON_RUN_AS_NODE: "1" } }).toString());
-    ok(out.exports.includes("sync") && out.exports.includes("scanPromos") && out.trust === "function" && out.electron === BASE.electron,
+    ok(out.exports.includes("sync") && out.exports.includes("scanPromos") && out.exports.includes("findRaffleWins") && out.trust === "function" && out.electron === BASE.electron,
       `imap-sync.js and trust.js load from app.asar in Electron ${out.electron}`, out);
+    ok(out.raffle === true, "Target Raffle's reader decodes entities inside app.asar (he resolves there)", out);
   } else console.log("skip: set ELECTRON to load the code from app.asar");
 } finally { fs.rmSync(work, { recursive: true, force: true }); }
 console.log(`\n${passed} passed, ${failed} failed`);
