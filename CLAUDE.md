@@ -455,6 +455,39 @@ alone (every store's rows of one account) from reading the whole table. Only
   buyer's synced cursors past them, so a 1.9.164 page also asks from a cursor of its own (`sellerTrkSince`, page section
   below). A row Send to buyer wrote goes to every page as before. The buyer's Discord posts carry no tracking, as before. The review page
   (`/alerts/review/:id`) says the alerts carry the tracking numbers.
+  Since 2026-12-07 (the owner: "make a new tab before 'settings' labeled Target Raffle… check what emails in each inbox won the
+  raffle from Target", wins on accounts the seller gave a buyer reaching that buyer with the product and the deadline only, then
+  "Can you add a webhook function in Target Raffle that also send winnings to a discord server using API link?", "Everyone sets
+  their own", "Product, deadline, email") the worker passes on **Target drawing wins** and posts wins to each license's own
+  Discord webhook (page 1.9.167, desktop 16):
+  - **`POST /raffles {wins:[{mail, account, store, product, cut, wonAt, due, tz, pv}]}`** (the alert sender only, 1 to 200, the
+    body at most 300,000 characters, read with a cap): a win on a Target slot row given out and sent with that exact address
+    (`email_norm`, never folded: accounts given out are often dot versions of one mailbox) is kept in D1 `raffle_wins` for that
+    buyer: the product (`raffleText`, 200 code points, `""` allowed; refused when it carries the account, `raffleLeaks`), when it
+    was won, the deadline (within 30 days of the win, else none) and its zone (CT, ET, MT or PT), their profile; never the
+    account (`acct` is a hash) or the email's id (`mail`, a hash of its Message-ID). The id buyers get (`wid`) is random. A
+    `store` or `pv` that's null counts as left out. Per win `sent`, `updated` (a higher `pv`, a newer page's reading, rewrites
+    it under the same id), `already` (the same email, or another about the same win: that buyer, account and product, with the
+    same deadline, or with none won within 2 days), `unknown`, `own` (the sender's own slot), `before` (won before `assigned_at`,
+    exactly), `old` (over 60 days) or `bad`, and `to` (`{id, profile}`, never the account). A win kept stays with its buyer.
+    Three reads and one D1 batch. `created_at`, which the buyer's cursor goes by, is now plus its place in the request, or one
+    after that buyer's newest row when that's later (an update moves it on too), so a buyer's rows never tie or go back and a
+    cursor can't pass a row it hadn't read.
+  - **`GET /raffles?since=`** (any license; 503 while GitHub's list can't be read): its wins newer than the cursor and won in the
+    last 60 days, 200 at a time (`{wins:[{id, store, storeName, profile, product, cut, wonAt, due, tz, createdAt}], now}`); rows
+    go 60 days after the win (purged by POST, GET and the webhook test at most hourly; `RAFFLE_PURGE_MS` is for `e2e.mjs`,
+    which checks `wrangler.toml` doesn't set it).
+  - **`GET`/`PUT /raffles/webhook`** (each license's own: Discord's links only, a test post first, one change per 5 seconds,
+    `masked` never the link), **`POST /raffles/webhook/test`** (a sample post to the link given or the saved one, 10 a UTC day,
+    D1 `raffle_tests`), **`POST /raffles/mine {wins, passed}`** (50 of each: a license's own open wins, with their account, and the
+    ids of open wins passed to it), each posted once as an embed "🎉 Target drawing won" with Product, Won by (the account, or "An
+    account your seller gave you") and Buy by (the deadline in its zone, and Discord's countdown); a win is open while its
+    deadline is ahead, or with none for 2 days after it was won (`raffleOpen`). `raffle_posts` by license, email id and account
+    hash; 200 posts a day; embeds go 10 to a message, under 5,500 characters (`raffleChunks`: Discord takes 6,000); a refused
+    post gives its claims back, so the next run tries it again. A buyer's `sent` win also posts to their webhook at once.
+    Nothing is billed or posted to the owner's channel.
+  - `/admin/raffles` (each buyer's wins and open ones, the webhooks; never a product or an account); the order alerts' review
+    page says the drawings' wins go on too. Tests: `e2e.mjs`'s Target drawing wins section.
   Since 2026-11-06 (the owner's request, with a screenshot of two Target orders shipping to a buyer: "a function to share
   this a specific buyer that has FAFO… I want to send this to his Order page"; their choices: its updates too, the ship-to name
   and address with the tracking, remembering the address for future orders, never billed) the sender can also send any order
@@ -989,7 +1022,16 @@ a retry: Test, Delete canceled's Trash and Find in Spam's Move show it as it is)
 holding its inbox's lock (the review's find, older than this download). `main.js` adds a process
 `uncaughtException` handler that only logs an error with a network code (`netError`, `NET_CODES`) and shows Electron's box for
 anything else. `desktop/test/stall.test.cjs` (a pretend server that stops answering) shows the bug with a client that doesn't
-listen and none with FAFO's. It keeps Profile Vault's data folder
+listen and none with FAFO's. 16 from the v1.9.167 download (`findRaffleWins`, for Target Raffle; the owner said a new download
+was OK): it reads, never changes (EXAMINE, BODY.PEEK), each inbox's main folder (Gmail's All Mail), Trash and Spam for Target's
+"You were selected in the drawing!" emails by the rules the page sends (`RAFFLE_RULES`; its built-ins only for a rule missing or
+refused), searching for wins only (`subject:(selected drawing)` on Gmail; SUBJECT `selected` plus the newest 200 of SINCE
+elsewhere; a server that refuses SUBJECT gets the newest 3,000 of the look-back, `partial`) and never cutting a search's
+matches at 3,000, in three stages (envelopes, headers, then new ones whole, 200 a call, 120
+seconds), and returns each win's parts and the known ids it met with their folder and verification (`skipped`). Entities are
+decoded with `he`, required lazily. The same download makes the HTML regexes that were quadratic linear (`productImages`,
+`sync`, `scanPromos`, `mailText`, `forwardOf`: `stripTags`, `imgTags`, `dropScriptStyle`, `blockSpans`), so a hostile email
+can't hold the main process (`linear-html.test.cjs`; its own commit). It keeps Profile Vault's data folder
 and Windows app ID, and on its first start `shortcuts.js` replaces the Orbit
 Start menu shortcut with FAFO and points desktop and pinned shortcuts to an
 older `Orbit.exe` or `Profile Vault.exe` at it.
