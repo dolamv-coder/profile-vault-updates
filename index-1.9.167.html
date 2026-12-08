@@ -4963,9 +4963,10 @@ function renderMain(){
   if (leaveInterests()) renderSide();
   if (leaveRaffle()) renderSide();
   if (UI.view === "imap"){ UI.view = "logins"; renderSide(); }   // IMAP's tab is gone (1.9.157): its things are on Store logins
-  // Find in Spam's search box keeps the cursor through a redraw (a sync or auto-clean finishing while someone types, 1.9.136).
+  // Find in Spam's search box keeps the cursor through a redraw (a sync or auto-clean finishing while someone types, 1.9.136),
+  // and Target Raffle's controls keep the keyboard's focus (1.9.167, raffleFocusOf).
   const ae = document.activeElement, fx = ae && ae.id === "sp-q" ? {s:ae.selectionStart, e:ae.selectionEnd} : null;
-  const rf = UI.view === "raffle" ? raffleFocusOf(m) : null;   // and Target Raffle's controls the keyboard's focus (1.9.167)
+  const rf = UI.view === "raffle" ? raffleFocusOf(m) : null;
   m.innerHTML = UI.view === "invoice" ? renderInvoice() : UI.view === "clean" ? renderClean() : UI.view === "orders" ? renderOrders() : UI.view === "settings-view" ? renderSettingsView() : UI.view === "inbox" ? renderInbox() : UI.view === "submit" ? renderSubmit() : UI.view === "logins" ? renderLogins() : UI.view === "interests" ? renderInterests() : UI.view === "raffle" ? renderRaffle() : UI.view === "cards" ? renderCards() : UI.view === "generate" ? renderGenerate() : renderProfiles();
   // group chips only on small screens
   const chips = $(".mobile-only", m);

@@ -489,7 +489,7 @@ const PAGE = pageOf(HTML);
 
 // ---- The pretend license worker, and its copy of a synced vault ----
 const LIC = "PVLT-TEST-TEST-TEST-TEST";
-const W = { premium: { premium: false, owner: false }, raffles: [], rafflesStatus: 200, rafflesWait: 0, gets: [], hook: { set: false }, hookWait: 0, hookGets: 0, puts: [], putAnswer: null, actWait: 0,
+const W = { premium: { premium: false, owner: false }, raffles: [], rafflesStatus: 200, rafflesWait: 0, gets: [], hook: { set: false }, hookWait: 0, hookGets: 0, puts: [], putAnswer: null, actHold: null,
   tests: [], testAnswer: null, mine: [], mineAnswer: null, posts: [], postAnswer: null, postStatus: 200, accounts: [], accountsGets: 0, senderGets: 0,
   vault: { rev: 1, created: 777, record: null, wait: 0, gets: [], puts: 0 } };
 const CORS = { "access-control-allow-origin": "*" };
@@ -513,13 +513,13 @@ async function worker(route, req, u) {
   if (p === "/raffles/webhook" && m === "GET") { W.hookGets++; if (W.hookWait) await sleep(W.hookWait); return json(route, 200, W.hook); }
   if (p === "/raffles/webhook" && m === "PUT") {
     const b = body(); W.puts.push(b);
-    if (W.actWait) await sleep(W.actWait);
+    if (W.actHold) await W.actHold;   // held until the test opens it, to see the page while it waits
     if (W.putAnswer) { const [s, d] = W.putAnswer(b); if (s === 200) W.hook = Object.assign({ posted: 0, lastError: null }, d); return json(route, s, d); }
     if (!b.url) { W.hook = { set: false }; return json(route, 200, { set: false }); }
     W.hook = { set: true, setAt: Date.now(), lastOk: Date.now(), lastError: null, posted: 0, masked: mask(b.url) };
     return json(route, 200, { set: true, masked: mask(b.url) });
   }
-  if (p === "/raffles/webhook/test") { const b = body(); W.tests.push(b); if (W.actWait) await sleep(W.actWait); const [s, d] = W.testAnswer ? W.testAnswer(b) : [200, { ok: true }]; return json(route, s, d); }
+  if (p === "/raffles/webhook/test") { const b = body(); W.tests.push(b); if (W.actHold) await W.actHold; const [s, d] = W.testAnswer ? W.testAnswer(b) : [200, { ok: true }]; return json(route, s, d); }
   if (p === "/raffles/mine") {
     const b = body(); W.mine.push(b);
     const ws = Array.isArray(b.wins) ? b.wins : [], ps = Array.isArray(b.passed) ? b.passed : [];
@@ -582,6 +582,8 @@ const rows = () => page.$$eval("#main .rf-list > *", (els) => els.map((e) => e.c
   : { k: e.dataset.rf, title: e.querySelector(".rf-title").textContent, sub: e.querySelector(".rf-sub").textContent.replace(/\s+/g, " ").trim(), told: (e.querySelector(".rf-told") || {}).textContent || "",
       pill: e.querySelector("[data-rf-due]").textContent, cls: e.querySelector("[data-rf-due]").className, due: e.querySelector(".rf-due").textContent,
       copy: (e.querySelector('[data-act="raffle-copy"]') || { getAttribute: () => null }).getAttribute("aria-label"), tip: e.querySelector(".rf-sub").getAttribute("title") || "" }));
+// Where the keyboard's focus is: a control's data-act and data-id, else "#" and the element's id; null on the page itself.
+const focused = () => ev(() => { const a = document.activeElement; return !a || a === document.body ? null : a.dataset && a.dataset.act ? [a.dataset.act, a.dataset.id || ""] : ["#" + (a.id || a.tagName.toLowerCase()), ""]; });
 const NOWW = Date.UTC(2026, 11, 7, 11, 0);   // Mon, Dec 7, 2026, 5 AM CT, the clock of the Chromium parts
 const PW = "sample-pass-167";
 const unlockNew = async () => {
@@ -737,6 +739,34 @@ try {
     assert.equal(await page.$('#side [data-id="raffle"] .nav-light'), null);
     await page.clock.setFixedTime(NOWW);
     await ev(() => window.__t.raffleTick());
+  });
+
+  await test("web: the keyboard's focus stays put: Show pressed with Enter and Space, a row's Copy email when a deadline passing draws the view again; never taken from elsewhere", async () => {
+    await view();
+    await page.focus('#main [data-act="raffle-view"][data-id="product"]');
+    await page.keyboard.press("Enter");
+    await page.waitForFunction(() => window.__t.S.settings.raffleView === "product");
+    assert.deepEqual(await focused(), ["raffle-view", "product"]);
+    assert.equal(await page.$eval('#main [data-act="raffle-view"][data-id="product"]', (b) => b.getAttribute("aria-pressed")), "true");
+    await page.focus('#main [data-act="raffle-view"][data-id="date"]');
+    await page.keyboard.press(" ");
+    await page.waitForFunction(() => window.__t.S.settings.raffleView === "date");
+    assert.deepEqual(await focused(), ["raffle-view", "date"]);
+    assert.equal(await page.$eval('#main [data-act="raffle-view"][data-id="date"]', (b) => b.getAttribute("aria-pressed")), "true");
+    // Another win's deadline passing changes the counts, so the tick draws the whole view again: Copy email keeps the focus.
+    await page.focus(`#main [data-rf="${K.F}"] [data-act="raffle-copy"]`);
+    const drawn = async (fn) => { await ev(() => { document.querySelector("#main .rf-list").dataset.mark = "1"; }); await fn(); return (await ev(() => document.querySelector("#main .rf-list").dataset.mark)) === undefined; };
+    assert.ok(await drawn(async () => { await page.clock.setFixedTime(NOWW + 6 * HOUR); await ev(() => window.__t.raffleTick()); }), "drawn again");
+    assert.deepEqual(await focused(), ["raffle-copy", K.F]);
+    assert.ok(await drawn(async () => { await page.clock.setFixedTime(NOWW); await ev(() => window.__t.raffleTick()); }));
+    assert.deepEqual(await focused(), ["raffle-copy", K.F]);
+    // The search box keeps it: a redraw never takes it from outside the view.
+    await page.focus("#q");
+    assert.ok(await drawn(async () => { await page.clock.setFixedTime(NOWW + 6 * HOUR); await ev(() => window.__t.raffleTick()); }));
+    assert.deepEqual(await focused(), ["#q", ""]);
+    await page.clock.setFixedTime(NOWW);
+    await ev(() => window.__t.raffleTick());
+    await ev(() => document.activeElement.blur());
   });
 
   await test("web: Settings → Target Raffle needs the vault's license key", async () => {
@@ -956,6 +986,80 @@ try {
     assert.equal(await text("#main .rf-hook-line"), "Post new wins to your Discord channel too: add its link in Settings");
   });
 
+  await test("web: the keyboard's focus in Settings → Target Raffle: the tab's link goes to the field; Send test, Save and Turn off keep it while they wait (off by aria-disabled, looking as before), Turn off then the field", async () => {
+    // The tab's line: its link (Enter) opens Settings at Target Raffle with the cursor in the link field.
+    await view();
+    await page.focus('#main .rf-hook-line [data-act="raffle-hook-go"]');
+    await page.keyboard.press("Enter");
+    await page.waitForSelector("#s-raffle");
+    await until(async () => JSON.stringify(await focused()) === JSON.stringify(["#f_rf_hook", ""]), "the link field");
+    await until(async () => Math.abs(await page.$eval("#s-raffle", (e) => e.getBoundingClientRect().top)) < 160, "scrolled to it");
+    const LINK2 = "https://discord.com/api/webhooks/2345678901/sampleTokenEFGH";
+    await page.fill("#f_rf_hook", LINK2);
+    const look = () => page.$$eval('#s-raffle [data-act^="raffle-hook-"]', (l) => l.map((b) => [b.dataset.act, b.getAttribute("aria-disabled"), b.disabled, getComputedStyle(b).opacity, getComputedStyle(b).cursor]));
+    assert.deepEqual(await look(), [["raffle-hook-test", null, false, "1", "pointer"], ["raffle-hook-save", null, false, "1", "pointer"]]);
+    // Send test (Enter): every button off while it waits, as disabled looked, and the focus stays on it; a press meanwhile sends nothing.
+    const hold = () => { let open; W.actHold = new Promise((r) => { open = r; }); return () => { W.actHold = null; open(); }; };
+    let release = hold();
+    const t0 = W.tests.length;
+    await page.focus('#s-raffle [data-act="raffle-hook-test"]');
+    await page.keyboard.press("Enter");
+    await until(() => W.tests.length > t0, "the request");
+    assert.deepEqual(await look(), [["raffle-hook-test", "true", false, "0.5", "not-allowed"], ["raffle-hook-save", "true", false, "0.5", "not-allowed"]]);
+    assert.deepEqual(await focused(), ["raffle-hook-test", ""]);
+    await page.keyboard.press("Enter");
+    await sleep(150);
+    release();
+    await until(async () => (await text("#rf-hook-msg")) === "Sent. Check your Discord channel.", "sent");
+    assert.equal(W.tests.length, t0 + 1, "a press while it waits sends nothing");
+    assert.deepEqual(W.tests[t0], { url: LINK2 });
+    assert.deepEqual(await look(), [["raffle-hook-test", null, false, "1", "pointer"], ["raffle-hook-save", null, false, "1", "pointer"]]);
+    assert.deepEqual(await focused(), ["raffle-hook-test", ""]);
+    // Save (Enter): the section is drawn again (On), then again once the state is read: the focus stays on Save.
+    const p0 = W.puts.length, g0 = W.hookGets;
+    release = hold();
+    await page.focus('#s-raffle [data-act="raffle-hook-save"]');
+    await page.keyboard.press("Enter");
+    await until(() => W.puts.length > p0, "the request");
+    assert.deepEqual(await focused(), ["raffle-hook-save", ""]);
+    assert.equal(await page.$eval('#s-raffle [data-act="raffle-hook-save"]', (b) => b.getAttribute("aria-disabled")), "true");
+    release();
+    await until(async () => (await text("#s-raffle .rf-hook-state")) === "On " + cp(0xb7) + " posted 0 wins", "On");
+    assert.deepEqual(W.puts[p0], { url: LINK2 });
+    await until(async () => W.hookGets > g0 && !(await ev(() => window.__t.RAFFLE_HOOK.busy)), "the state read again");
+    assert.deepEqual(await focused(), ["raffle-hook-save", ""]);
+    assert.deepEqual((await look()).map((x) => x.slice(0, 3)), [["raffle-hook-test", null, false], ["raffle-hook-save", null, false], ["raffle-hook-off", null, false]]);
+    // The state coming in again while the focus is on Send test: the section drawn again, the focus still there.
+    const marked = (sel) => ev((sel) => { document.querySelector(sel).dataset.mark = "1"; }, sel), redrawn = (sel) => ev((sel) => document.querySelector(sel).dataset.mark === undefined, sel);
+    await until(async () => !(await ev(() => window.__t.RAFFLE_HOOK.busy || window.__t.RAFFLE_HOOK.acting)), "nothing under way");
+    await page.focus('#s-raffle [data-act="raffle-hook-test"]');
+    await marked("#s-raffle .set-actions");
+    await ev(() => { window.__t.RAFFLE_HOOK.askedAt = 0; return window.__t.loadRaffleHook(); });
+    assert.ok(await redrawn("#s-raffle .set-actions"), "drawn again");
+    assert.deepEqual(await focused(), ["raffle-hook-test", ""]);
+    // Turn off (Enter): off while it waits with the focus on it; once off, its button is gone and the focus is in the field.
+    const p1 = W.puts.length;
+    release = hold();
+    await page.focus('#s-raffle [data-act="raffle-hook-off"]');
+    await page.keyboard.press("Enter");
+    await until(() => W.puts.length > p1, "the request");
+    assert.deepEqual(await focused(), ["raffle-hook-off", ""]);
+    assert.deepEqual((await look()).map((x) => x.slice(0, 2)), [["raffle-hook-test", "true"], ["raffle-hook-save", "true"], ["raffle-hook-off", "true"]]);
+    release();
+    await until(async () => (await text("#s-raffle .rf-hook-state")) === "Off", "off");
+    assert.deepEqual(W.puts[p1], { url: "" });
+    assert.deepEqual(await focused(), ["#f_rf_hook", ""]);
+    // On the tab, the Discord state coming in draws it again: a row's Copy email keeps the focus.
+    await view();
+    await until(async () => !(await ev(() => window.__t.RAFFLE_HOOK.busy)), "nothing under way");
+    await page.focus(`#main [data-rf="${K.F}"] [data-act="raffle-copy"]`);
+    await marked("#main .rf-list");
+    await ev(() => { window.__t.RAFFLE_HOOK.askedAt = 0; return window.__t.loadRaffleHook(); });
+    assert.ok(await redrawn("#main .rf-list"), "drawn again");
+    assert.deepEqual(await focused(), ["raffle-copy", K.F]);
+    await ev(() => document.activeElement.blur());
+  });
+
   await test("web: posting to Discord: off stops it for 10 minutes; what was posted isn't sent again; a closed win never is", async () => {
     let m0 = W.mine.length;
     await ev(() => { window.__t.RAFFLE.hookOffAt = 0; window.__t.RAFFLE.hookDone.clear(); return window.__t.raffleHookReport(); });
@@ -1113,7 +1217,8 @@ try {
   const addInbox = (ib) => ev((ib) => { window.__t.S.inboxes.push(ib); window.__t.persist(); }, ib);
   const sigOf = (w) => ev((w) => window.__t.raffleSig(w), w);
   const AUTH = "Sign-in failed. Use an app password, not your normal password, and check the email address.";
-  const checkBtn = () => page.$eval('#main [data-act="raffle-check"]', (b) => [b.disabled, b.textContent.trim()]);
+  // Check inboxes with an inbox: [off while it runs (aria-disabled), its words]. Never disabled, which drops a keyboard's focus.
+  const checkBtn = () => page.$eval('#main [data-act="raffle-check"]', (b) => { if (b.disabled) throw new Error("Check inboxes is disabled: a keyboard's focus would drop to the page"); return [b.getAttribute("aria-disabled") === "true", b.textContent.trim()]; });
   const deskOpen = async (v) => {
     ({ page } = await context({ init: DESK_INIT, arg: { v, lic: LIC } }));
     CLOCK = NOWW;
@@ -1264,6 +1369,29 @@ try {
     await until(async () => (await toasts()).slice(t0).some((x) => x.startsWith("Checked")), "Check inboxes");
     assert.deepEqual((await toasts()).slice(t0).filter((x) => /drawing|Checked/.test(x)), ["Checked 1 inbox: 1 new win"]);
     assert.equal((await notes()).length, n0 + 1);
+    assert.match(await text("#main p.rf-note:not(.rf-hook-line)"), /^FAFO looks in each inbox you've set up for Target's /);
+    // Another email about a win already here (hx(10)'s: the same To, product and deadline, another id): no new win, as no
+    // notification says either (the toast counts as raffleNotify does).
+    const winRows = async () => (await rows()).filter((r) => r.k).length, wins0 = (await kpis()).find(([l]) => l === "Wins"), rows0 = await winRows();
+    t0 = (await toasts()).length;
+    await addMail("sam.sample@gmail.com", [dmail(12, { at: CLOCK - 2 * MIN })]);
+    await page.click('#main [data-act="raffle-check"]');
+    await until(async () => (await toasts()).slice(t0).some((x) => x.startsWith("Checked")), "Check inboxes");
+    assert.ok((await wins())[hx(12)], "the email is kept");
+    assert.deepEqual((await toasts()).slice(t0).filter((x) => /drawing|Checked/.test(x)), ["Checked 1 inbox: no new wins"]);
+    assert.equal((await notes()).length, n0 + 1);
+    assert.equal(await winRows(), rows0);
+    assert.deepEqual((await kpis()).find(([l]) => l === "Wins"), wins0);
+    // A new win and another email about one already here: one new win, one notification.
+    t0 = (await toasts()).length;
+    await addMail("sam.sample@gmail.com", [dmail(13, { at: CLOCK - MIN, p: "Sample Holiday Tin" }), dmail(14, { at: CLOCK - MIN, p: "Sample Night Collection" })]);
+    await page.click('#main [data-act="raffle-check"]');
+    await until(async () => (await toasts()).slice(t0).some((x) => x.startsWith("Checked")), "Check inboxes");
+    assert.ok((await wins())[hx(13)] && (await wins())[hx(14)]);
+    assert.deepEqual((await toasts()).slice(t0).filter((x) => /drawing|Checked/.test(x)), ["You won Target's drawing: Sample Holiday Tin " + cp(0xb7) + " buy by Tue, Dec 8, 10 AM CT", "Checked 1 inbox: 1 new win"]);
+    assert.deepEqual((await notes()).slice(n0 + 1), [{ title: "You won Target's drawing", body: "Sample Holiday Tin " + cp(0xb7) + " buy by Tue, Dec 8, 10 AM CT", tag: "pv-raffle" }]);
+    assert.equal(await winRows(), rows0 + 1);
+    assert.deepEqual((await kpis()).find(([l]) => l === "Wins"), ["Wins", String(+wins0[1] + 1), false]);
   });
 
   await test("desktop 16: Check inboxes: off while it runs, its progress, a copy that can't sign in then the next, the toast, wins left and folders it couldn't open", async () => {
@@ -1313,6 +1441,27 @@ try {
     assert.equal((await errToasts()).length, e0 + 1);
     assert.deepEqual(await press(), ["Checked 2 inboxes: no new wins"]);
     assert.equal(await page.$("#main .rf-fail"), null);
+    // Pressed with Enter: the focus stays on it through every redraw (its start, each mailbox's, the end); off while it runs,
+    // looking as disabled did, and a press meanwhile starts nothing.
+    await ev(() => { window.__desk.hold = true; });
+    const t1 = (await toasts()).length, n1 = await callsNow();
+    await page.focus('#main [data-act="raffle-check"]');
+    await page.keyboard.press("Enter");
+    await until(async () => (await callsNow()) > n1 && (await ev(() => !!window.__desk.release)), "the first call");
+    assert.deepEqual(await checkBtn(), [true, "Checking" + cp(0x2026)]);
+    assert.deepEqual(await page.$eval('#main [data-act="raffle-check"]', (b) => [getComputedStyle(b).opacity, getComputedStyle(b).cursor]), ["0.5", "not-allowed"]);
+    assert.deepEqual(await focused(), ["raffle-check", ""]);
+    await page.keyboard.press("Enter");
+    await ev(() => window.__desk.release());
+    await until(async () => (await callsNow()) > n1 + 1 && (await ev(() => !!window.__desk.release)), "the second call");
+    assert.deepEqual(await focused(), ["raffle-check", ""]);
+    await ev(() => { window.__desk.hold = false; window.__desk.release(); });
+    await until(async () => (await toasts()).slice(t1).some((x) => x.startsWith("Checked")), "the toast");
+    assert.deepEqual((await toasts()).slice(t1).filter((x) => x.startsWith("Checked")), ["Checked 2 inboxes: no new wins"]);
+    assert.equal(await callsNow(), n1 + 2, "one run: the press while it ran started nothing");
+    assert.deepEqual(await checkBtn(), [false, "Check inboxes"]);
+    assert.deepEqual(await focused(), ["raffle-check", ""]);
+    await ev(() => document.activeElement.blur());
   });
 
   await test("desktop 16: locking while a check runs writes nothing", async () => {
@@ -1617,6 +1766,35 @@ try {
     await view();
     assert.equal(await text("#main .view-sub"), "Drawings your inboxes won " + cp(0xb7) + " needs the newest FAFO download");
     await ev(() => { window.__t.S._local.on = false; window.__t.persist(); });
+  });
+
+  await test("desktop 15 with wins (another computer's, the seller's): the banner, and the note never says this copy looks; the buyer's or the seller's sentence, else none", async () => {
+    const SK = "s" + "7e".repeat(10);
+    await seedD({ [hx(70)]: own({ p: "Sample Synced Tin" }), [SK]: { v: 1, src: "seller", p: "Sample Seller Tin", due: DUE8, tz: "CT", won: CLOCK - 2 * HOUR, at: CLOCK - 2 * HOUR + MIN } });
+    const note = () => page.$$eval("#main p.rf-note:not(.rf-hook-line)", (l) => l.map((e) => e.textContent.replace(/\s+/g, " ").trim()));
+    W.premium = { premium: false, owner: false };
+    await ev(() => window.__t.refreshPremium(true));
+    await page.waitForFunction(() => !window.__t.isPremiumOwner());
+    await view();
+    assert.equal(await text("#main .upd-banner strong"), "Get the newest FAFO download to check your inboxes for wins");
+    assert.deepEqual((await rows()).filter((r) => r.k).map((r) => r.k).sort(), [hx(70), SK].sort());
+    assert.deepEqual(await note(), ["Wins on accounts your seller gave you show the product and the deadline; the account stays with your seller."]);
+    // The seller's own FAFO: its sentence alone.
+    W.premium = { premium: true, owner: true };
+    await ev(() => window.__t.refreshPremium(true));
+    await page.waitForFunction(() => window.__t.isPremiumOwner());
+    await view();
+    assert.ok(await page.$("#main .upd-banner"));
+    assert.deepEqual(await note(), ["A win on an account you gave a buyer also goes to their FAFO, with the product and the deadline, never the account, while Order alerts for buyers is on (Settings)."]);
+    // Neither (no license on this computer): no paragraph at all, not an empty one.
+    const none = await ev(() => {
+      const k = localStorage.getItem("pv-license");
+      localStorage.removeItem("pv-license");
+      try { window.__t.renderMain(); return [document.querySelectorAll("#main p.rf-note").length, !!document.querySelector("#main .upd-banner"), document.querySelectorAll("#main .rf-row").length]; }
+      finally { localStorage.setItem("pv-license", k); window.__t.renderMain(); }
+    });
+    assert.deepEqual(none, [0, true, 2]);
+    assert.ok(!(await page.$eval("#main", (m) => m.textContent)).includes("FAFO looks in each inbox"));
   });
   await page.context().close();
 
