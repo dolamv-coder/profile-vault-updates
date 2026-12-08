@@ -1158,7 +1158,7 @@ try {
     try { if (!sessionStorage.getItem("rf-seeded")) { localStorage.setItem("pv-license", JSON.stringify({ key: o.lic, list: null, src: "gh", checkedAt: 0 })); sessionStorage.setItem("rf-seeded", "1"); } } catch (e) {}
     const none = async () => null, noop = () => {};
     const mk = (e) => { e = String(e || "").trim().toLowerCase(); const at = e.lastIndexOf("@"); let l = e.slice(0, at).replace(/\+.*$/, ""), d = e.slice(at + 1); if (d === "gmail.com" || d === "googlemail.com") { l = l.replace(/\./g, ""); d = "gmail.com"; } return l + "@" + d; };
-    const D = window.__desk = { mk, calls: [], answers: [], byId: {}, mail: {}, hold: false, release: null, syncs: [] };
+    const D = window.__desk = { mk, calls: [], answers: [], byId: {}, mail: {}, hold: false, release: null, waiting: [], syncs: [] };
     window.pvDesktop = { version: o.v, onSyncProgress: noop, onUpdateStatus: noop, updateInfo: none, checkForUpdates: none, setUpdateSource: none,
       restartToUpdate: none, appReady: noop, focusApp: noop, attention: async () => {}, scanPromos: none, trashPromos: none, rescueSpam: none,
       listSpam: none, spamToInbox: none, trashOrderMail: none, testInbox: none, findOrderMail: none, forwardMail: none,
@@ -1167,7 +1167,8 @@ try {
     window.pvDesktop.findRaffleWins = async (cfg, opts) => {
       const call = { cfg: JSON.parse(JSON.stringify(cfg)), opts: JSON.parse(JSON.stringify(opts)), wins: [] };
       D.calls.push(call);
-      if (D.hold) await new Promise((r) => { D.release = () => { D.release = null; r(); }; });
+      // Held calls wait in order: release() lets the oldest go (null once none waits); a test can let any go from waiting.
+      if (D.hold) await new Promise((r) => { D.waiting.push(r); D.release = () => { const f = D.waiting.shift(); if (!D.waiting.length) D.release = null; if (f) f(); }; });
       const out = { ok: true, wins: [], skipped: [], known: 0, scanned: 0, partial: false, boxes: ["INBOX", "[Gmail]/Spam", "[Gmail]/Trash"], missed: [], checked: [], fallback: [] };
       const q = D.byId[cfg.id], a = q && q.length ? q.shift() : D.answers.length ? D.answers.shift() : null;
       if (a && a.throw) throw new Error(a.throw);
@@ -1767,6 +1768,69 @@ try {
       assert.equal(await callsNow(), c0 + 1, "the button waited for the automatic check of that mailbox: one call");
       assert.ok((await wins())[hx(n)], p);
     }
+  });
+
+  // What the automatic check finds while Check inboxes runs is notified as its check ends, not when the button's run does, so a
+  // lock before the button ends loses nothing (the third review of 1.9.167). Two inboxes, in a vault of their own.
+  await page.context().close();
+  await deskOpen(16);
+  await test("desktop 16: a win the automatic check finds while Check inboxes runs is notified then: a lock before the button ends loses nothing", async () => {
+    await addInbox(INB("ibX", "x.one@gmail.com"));
+    await addInbox(INB("ibY", "y.two@example.com"));
+    await view();
+    await tick(6 * MIN);
+    await setMail("x.one@gmail.com", [dmail(41, { at: CLOCK - HOUR, to: "x.one+t1@gmail.com", p: "Sample Handoff A", x: { deliveredTo: ["x.one@gmail.com"] } })]);
+    const t0 = (await toasts()).length, n0 = (await notes()).length, W1 = "You won Target's drawing: Sample Handoff A " + cp(0xb7) + " buy by Tue, Dec 8, 10 AM CT";
+    await ev(() => { window.__desk.hold = true; });
+    ev(() => window.__t.syncOneInbox(window.__t.S.inboxes.find((i) => i.id === "ibX"), true)).catch(() => {});
+    await until(() => ev(() => window.__desk.waiting.length === 1), "the automatic check of X");
+    await page.focus('#main [data-act="raffle-check"]');
+    await page.keyboard.press("Enter");
+    await until(() => ev(() => window.__t.RAFFLE.busy === "manual"), "Check inboxes");
+    await ev(() => window.__desk.release());   // X's automatic check ends, with its win
+    await until(async () => (await ev(() => window.__desk.waiting.length)) === 1 && (await callsFrom(0)).some((c) => c.cfg.id === "ibY"), "the button's check of Y");
+    await sleep(300);
+    assert.ok((await wins())[hx(41)], "the win is kept");
+    assert.deepEqual((await notes()).slice(n0).map((x) => x.title), ["You won Target's drawing"], "notified as its check ended");
+    await ev(() => window.__t.lock());
+    await page.waitForSelector("#pw1");
+    await ev(() => { window.__desk.hold = false; window.__desk.release(); });
+    await sleep(400);
+    await deskUnlock();
+    await sleep(1000);
+    assert.deepEqual((await notes()).slice(n0).map((x) => x.title), ["You won Target's drawing"], "once, across the lock");
+    assert.deepEqual((await toasts()).slice(t0).filter((x) => /drawing|Checked/.test(x)), [W1], "its toast; the stopped run toasts nothing");
+  });
+
+  // One win's two emails in two mailboxes: Check inboxes finds the first (Y, before X), the automatic check it waits for the
+  // second. Neither run has the whole win alone, so the button's end notifies it, once, and counts it once.
+  await page.context().close();
+  await deskOpen(16);
+  await test("desktop 16: one win's two emails, one found by Check inboxes and one by the automatic check it waited for: one notification, counted once", async () => {
+    await addInbox(INB("ibY", "y.two@example.com"));
+    await addInbox(INB("ibX", "x.one@gmail.com"));
+    await view();
+    await tick(6 * MIN);
+    const o = { at: CLOCK - HOUR, to: "shared+t1@example.com", p: "Sample Split Win" };
+    await setMail("y.two@example.com", [dmail(61, Object.assign({ x: { deliveredTo: ["y.two@example.com"] } }, o))]);
+    await setMail("x.one@gmail.com", [dmail(62, Object.assign({ x: { deliveredTo: ["x.one@gmail.com"] } }, o))]);
+    const t0 = (await toasts()).length, n0 = (await notes()).length;
+    await ev(() => { window.__desk.hold = true; });
+    ev(() => window.__t.syncOneInbox(window.__t.S.inboxes.find((i) => i.id === "ibX"), true)).catch(() => {});
+    await until(() => ev(() => window.__desk.waiting.length === 1), "the automatic check of X");
+    await page.focus('#main [data-act="raffle-check"]');
+    await page.keyboard.press("Enter");
+    await until(() => ev(() => window.__desk.waiting.length === 2), "the button's check of Y");
+    await ev(() => window.__desk.waiting.splice(1, 1)[0]());   // the button's call on Y first
+    await until(async () => !!(await wins())[hx(61)], "Y's email kept");
+    await sleep(300);
+    await ev(() => { window.__desk.hold = false; window.__desk.release(); });   // then X's automatic check
+    await until(async () => (await toasts()).slice(t0).some((x) => x.startsWith("Checked")), "the toast");
+    await idle();
+    await sleep(800);
+    assert.ok((await wins())[hx(62)], "X's email kept too");
+    assert.deepEqual((await notes()).slice(n0).map((x) => x.title), ["You won Target's drawing"], "one notification");
+    assert.deepEqual((await toasts()).slice(t0).filter((x) => x.startsWith("Checked")), ["Checked 2 inboxes: 1 new win"]);
   });
   await page.context().close();
 

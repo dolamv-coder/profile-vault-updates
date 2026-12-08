@@ -4571,13 +4571,18 @@ async function rafflePostWins(env, keyHash, items, now, hook) {
   if (take.length) {
     // A claim takes a new row, or one never sent whose claim is stale, and RETURNING says which (not meta.changes, which local
     // D1 counts a trigger's writes in). The read after them, in the same transaction, tells the others apart.
-    const claims = await env.DB.batch([...take.map((i) => env.DB.prepare(`INSERT INTO raffle_posts (key_hash, mail, acct, posted_at) VALUES (?1, ?2, ?3, ?4)
+    // The day's 200 are checked again in each claim, in the batch's one transaction, so calls at once can't pass them together: a
+    // row the day already has (sent, or a lease in the last day) takes none; a new row, or a lease older than a day, only while
+    // the day has room.
+    const claims = await env.DB.batch([...take.map((i) => env.DB.prepare(`INSERT INTO raffle_posts (key_hash, mail, acct, posted_at)
+      SELECT ?1, ?2, ?3, ?4 WHERE EXISTS (SELECT 1 FROM raffle_posts WHERE key_hash = ?1 AND mail = ?2 AND acct = ?3 AND (sent IS NOT NULL OR posted_at > ?6))
+        OR (SELECT count(*) FROM raffle_posts WHERE key_hash = ?1 AND posted_at > ?6) < ?7
       ON CONFLICT (key_hash, mail, acct) DO UPDATE SET posted_at = excluded.posted_at WHERE raffle_posts.sent IS NULL AND raffle_posts.posted_at < ?5
-      RETURNING posted_at`).bind(keyHash, items[i].mail, items[i].acct, now, now - RAFFLE_CLAIM_STALE_MS)),
-      env.DB.prepare(`SELECT mail, acct, sent FROM raffle_posts WHERE ${RAFFLE_POST_ROWS}`).bind(keyHash, rafflePostPairs(items, take))]);
-    const sent = new Set(claims[take.length].results.filter((r) => r.sent).map((r) => r.mail + "|" + r.acct));
+      RETURNING posted_at`).bind(keyHash, items[i].mail, items[i].acct, now, now - RAFFLE_CLAIM_STALE_MS, now - 86400000, RAFFLE_POSTS_PER_DAY)),
+      env.DB.prepare(`SELECT mail, acct, sent, posted_at FROM raffle_posts WHERE ${RAFFLE_POST_ROWS}`).bind(keyHash, rafflePostPairs(items, take))]);
+    const row = new Map(claims[take.length].results.map((r) => [r.mail + "|" + r.acct, r]));
     const mine = take.filter((i, t) => claims[t].results.length > 0);
-    take.forEach((i, t) => { if (!claims[t].results.length) out[i] = sent.has(key(i)) ? "already" : "failed"; });
+    take.forEach((i, t) => { if (claims[t].results.length) return; const r = row.get(key(i)); out[i] = r && r.sent ? "already" : r && r.posted_at > now - 86400000 ? "failed" : "limit"; });
     const all = raffleEmbeds(mine.map((i) => items[i])), groups = raffleChunks(all.embeds);
     for (let g = 0; g < groups.length; g++) {
       const at = groups[g].map((j) => mine[j]);

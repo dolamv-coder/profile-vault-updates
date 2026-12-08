@@ -490,7 +490,8 @@ alone (every store's rows of one account) from reading the whole table. Only
     15 minutes (`RAFFLE_CLAIM_STALE_MS`; it may post twice if Discord took it just before the stop), and a refused post gives
     back only its own call's claims, so the next run tries it again. The day's 200 count only the rows a call adds: a win whose
     row the day already has (sent, or a claim never sent) takes no room, so a cut-off call's claims are taken over at the cap
-    too, while a new win waits (the second review). A buyer's `sent` win also posts to their webhook at once.
+    too, while a new win waits (the second review), and each claim checks the day's 200 again in the claim batch's own
+    transaction, so two calls at once never pass them together (the third review: they could post 210). A buyer's `sent` win also posts to their webhook at once.
     Nothing is billed or posted to the owner's channel.
   - `/admin/raffles` (each buyer's wins and open ones, the webhooks; never a product or an account); the order alerts' review
     page says the drawings' wins go on too. Tests: `e2e.mjs`'s Target drawing wins section.
@@ -3691,8 +3692,10 @@ and a buyer sees the account only for wins in their own inboxes), right before S
 - Clean emails never offers a win (`CLEAN_PROTECT`, `SPAM_KEEP`). `parseCardTable`'s byte order mark is written as an escape,
   so the page has no raw invisible character.
 - **From the review of 1.9.167:** Check inboxes' toast counts new wins as the notification does (`raffleFresh`: a second email
-  about a win already kept isn't one), also those the automatic check after an email sync finds while the button waits for it
-  (`RAFFLE.handoff`: that run hands them to Check inboxes, which notifies and counts them once); a desktop before 16 gets no "FAFO looks in each inbox…" under its banner; and the
+  about a win already kept isn't one), also those the automatic check after an email sync finds while the button runs
+  (`RAFFLE.handoff`): that run notifies them as its check ends, as Check inboxes would (a past win gets no toast of its own),
+  so a lock before the button ends loses none, and hands them to the button, whose toast counts them and which notifies only a
+  win neither run had whole (`told`: one win's two emails, one found by each); a desktop before 16 gets no "FAFO looks in each inbox…" under its banner; and the
   keyboard's focus stays on Target Raffle's controls across their redraws (`raffleFocusOf` and `raffleFocusBack` in
   `renderMain`, by data-act, data-id and place), with Check inboxes and Settings' buttons marked busy by `aria-disabled`
   (`.btn[aria-disabled="true"]` looks as `disabled` did), Turn off's focus going to the link field, as does the tab's link to

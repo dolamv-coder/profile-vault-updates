@@ -4397,6 +4397,25 @@ try {
       assert.deepEqual((await rafMine(ginaKey, { wins: [wins[11], fresh] })).body.res, ["already", "limit"]);
     } finally { sqlRun("DELETE FROM raffle_posts WHERE acct = 'fill'"); }
   });
+  // Two calls at once, both read before either claims (the seller's posts to a buyer and the buyer's own FAFO, or two of its
+  // computers): each claim checks the day's 200 in the claim batch's own transaction, so together they never pass them (the
+  // third review of 1.9.167: they could post 210 in a day).
+  await test("two calls at once near 200 a day: together they never pass the day's 200", async () => {
+    const day = () => dbRows(`SELECT COUNT(*) AS n FROM raffle_posts WHERE key_hash = '${gHash}' AND posted_at > ${Date.now() - 86400000}`)[0].n;
+    const used = day();
+    assert.ok(used <= 195, "room for the test's own");
+    sqlRun(`INSERT INTO raffle_posts (key_hash, mail, acct, posted_at, sent) VALUES ${Array.from({ length: 195 - used }, (_, i) => `('${gHash}', 'race${i}', 'fill', ${Date.now() - 2 * 3600e3}, 1)`).join(", ")}`);
+    try {
+      const a = Array.from({ length: 10 }, (_, i) => rafOwn("Sample Race A " + (i + 1))), b = Array.from({ length: 10 }, (_, i) => rafOwn("Sample Race B " + (i + 1)));
+      const t0 = buyerHookPosts.length;
+      const [ra, rb] = await Promise.all([rafMine(ginaKey, { wins: a }), rafMine(ginaKey, { wins: b })]);
+      const res = [...ra.body.res, ...rb.body.res];
+      assert.ok(res.every((r) => r === "posted" || r === "limit"), res.join(","));
+      assert.equal(res.filter((r) => r === "posted").length, 5, res.join(","));
+      assert.equal(day(), 200, "the day's 200");
+      assert.equal(rafPosted(t0).flat().length, 5, "5 reached Discord");
+    } finally { sqlRun("DELETE FROM raffle_posts WHERE acct = 'fill'"); }
+  });
   await test("admin counts each buyer's wins and the webhooks, never a product, an account, an email's id or a win's id", async () => {
     const r = await fetchOnce(BASE + "/admin/raffles", { headers: { authorization: "Bearer test-admin-token" } });
     const text = await r.text(), d = JSON.parse(text), now = Date.now();
