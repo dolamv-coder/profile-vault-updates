@@ -706,10 +706,15 @@ module.exports._spam = { listSpamOn, spamToInboxOn, SPAM_LIST_MAX, verifiedBy };
 const ORDER_NO = /^(?=(?:[^0-9]*[0-9]){5})[A-Za-z0-9-]{6,40}$/;
 const orderNoList = (a, max) => Array.from(new Set((Array.isArray(a) ? a : []).map(x => String(x == null ? "" : x).trim().toUpperCase()).filter(n => ORDER_NO.test(n)))).slice(0, max);
 // The words of an email that could be order numbers: runs of letters, digits and dashes, and their parts between dashes.
+// The dashes at a run's ends come off by index: /^-+|-+$/ took time with the square of a long run of dashes inside one
+// ("A" + 600,000 dashes + "B" held the main process for minutes; the review of the v1.9.167 download).
 function orderTokens(text) {
   const out = new Set();
   for (const t of String(text || "").toUpperCase().match(/[A-Z0-9-]{6,}/g) || []) {
-    out.add(t.replace(/^-+|-+$/g, ""));
+    let a = 0, b = t.length;
+    while (a < b && t.charCodeAt(a) === 45) a++;
+    while (b > a && t.charCodeAt(b - 1) === 45) b--;
+    out.add(t.slice(a, b));
     for (const p of t.split("-")) if (p.length >= 6) out.add(p);
   }
   return out;

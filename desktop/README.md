@@ -47,7 +47,8 @@ license, inboxes and page updates over, and `shortcuts.js` moves the older copie
   the emails' entities). The same download reads an email's HTML in linear time where order sync, Clean emails, a canceled
   order's emails and Send to buyer's forwards used regexes that took quadratic time on hostile HTML (seconds on 600 KB, on the
   main process): `stripTags`, `imgTags`, `dropScriptStyle`, `blockSpans` and `dropTagsLike` give the same output
-  (`test/linear-html.test.cjs`).
+  (`test/linear-html.test.cjs`), and `orderTokens`, which reads the order numbers in that text, trims a word's dashes by
+  index (its `/^-+|-+$/` took minutes on a long run of dashes inside a word).
 
 ## Test, build, release
 
@@ -70,7 +71,7 @@ wins only, never cut; what each stage reads; a win's every field; known ids and 
 the built-ins; the time budget; hostile HTML read in linear time), then through the real imapflow against a plain-TCP pretend
 server, to see that only EXAMINE and BODY.PEEK go on the wire. `test/linear-html.test.cjs` checks each linear HTML helper
 against the regex it replaced (300,000 random strings, the same output), and that each reads 600 KB of hostile HTML in under
-200 ms. `test/powershell.test.cjs` checks the
+200 ms, and `orderTokens` the same way (600,000 dashes inside a word). `test/powershell.test.cjs` checks the
 PowerShell that reads Windows' certificates (skipped without `pwsh`). `test/shortcuts.test.cjs` runs
 `shortcuts.js` against a pretend Windows profile: Orbit and Profile Vault shortcuts moving to FAFO.exe.
 

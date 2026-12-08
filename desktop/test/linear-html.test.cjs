@@ -3,7 +3,8 @@
 // hostile HTML they took seconds. Each is now a linear helper. Here each helper gives exactly what its regex gave, on 300,000
 // random strings (U+0130 and U+212A among them: a lowercase copy can change a string's length, and case-insensitive
 // matching must stay ASCII); each reads 600 KB of hostile HTML in under 200 ms; the functions that use them give what they gave
-// before; and no old regex is left in imap-sync.js's code.
+// before; orderTokens trims a word's dashes as it did, at once on a long run of them; and no old regex is left in
+// imap-sync.js's code.
 "use strict";
 const assert = require("assert");
 const fs = require("fs");
@@ -105,6 +106,29 @@ const randomHtml = () => { let x = ""; const n = 1 + rnd(24); for (let i = 0; i 
       })) { const t0 = Date.now(); run(); const ms = Date.now() - t0; if (ms >= 1000) slow.push(`${fn}(${name}) ${ms} ms`); }
     }
     assert.deepStrictEqual(slow, []);
+  });
+
+  // orderTokens (a canceled order's emails and Send to buyer's forwards read mailText's text with it): its dashes trimmed as
+  // /^-+|-+$/g trimmed them, and a long run of dashes inside a word read at once (the review of the v1.9.167 download).
+  await t("orderTokens gives what it gave, and reads 600,000 dashes inside a word at once", () => {
+    const OLD_TOKENS = (text) => {
+      const out = new Set();
+      for (const w of String(text || "").toUpperCase().match(/[A-Z0-9-]{6,}/g) || []) {
+        out.add(w.replace(/^-+|-+$/g, ""));
+        for (const p of w.split("-")) if (p.length >= 6) out.add(p);
+      }
+      return out;
+    };
+    const tok = imap._orderMail.orderTokens, chars = "-----ab12-90X ";
+    let seed = 7;
+    const rnd = (n) => { seed = (seed * 1103515245 + 12345) & 0x7fffffff; return seed % n; };
+    const cases = ["------", "--A1B2C3D4--", "-102000123456", "102000123456-", "a-b-c-d-e-f-g", "order-slug-for-902003840648514-x-y-z-the-sample-product-name-here-ok"];
+    for (let k = 0; k < 300000; k++) { let x = ""; for (let n = rnd(24); n > 0; n--) x += chars[rnd(chars.length)]; cases.push(x); }
+    for (const x of cases) assert.deepStrictEqual([...tok(x)], [...OLD_TOKENS(x)], JSON.stringify(x));
+    const html = "<p>Order #102000123456</p><p>A" + "-".repeat(600000) + "B</p>";
+    const t0 = Date.now(), got = tok(L.mailText({ subject: "Your order 102000123456", html })), ms = Date.now() - t0;
+    assert.ok(got.has("102000123456"));
+    assert.ok(ms < 200, ms + " ms");
   });
 
   await t("no old regex is left in imap-sync.js's code", () => {
