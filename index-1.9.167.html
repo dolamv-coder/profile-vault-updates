@@ -19317,6 +19317,7 @@ async function raffleRunQueue(){
     }
   } finally { if (RAFFLE.gen === gen) RAFFLE.running = false; }
   if (S !== vault || RAFFLE.gen !== gen) return;
+  if (RAFFLE.busy === "manual" && RAFFLE.handoff){ RAFFLE.handoff.added.push(...added); RAFFLE.handoff.changed.push(...changed); return; }
   raffleAfterRun(added, changed, {auto:true});
   if (RAFFLE.queue.length && !RAFFLE.busy) raffleRunQueue();
 }
@@ -19377,7 +19378,7 @@ async function raffleCheckAll(){
   if (!boxes.length){ toast("Add an inbox first: Store logins, then Add inbox.", "err"); return; }
   if (!CAN_RAFFLE){ if (UI.view === "raffle") renderMain(); return; }
   const vault = S, gen = RAFFLE.gen, alive = () => S === vault && RAFFLE.gen === gen;
-  RAFFLE.busy = "manual"; RAFFLE.queue = []; RAFFLE.progress = "";
+  RAFFLE.busy = "manual"; RAFFLE.queue = []; RAFFLE.progress = ""; RAFFLE.handoff = {added:[], changed:[]};
   if (UI.view === "raffle") renderMain();
   const added = [], changed = [], failed = [], partial = [], missed = [];
   let n = 0;
@@ -19414,6 +19415,7 @@ async function raffleCheckAll(){
     RAFFLE.last = {at:Date.now(), n, m:boxes.length, failed, partial, missed};
   } finally { if (RAFFLE.gen === gen){ RAFFLE.busy = ""; RAFFLE.progress = ""; } }
   if (!alive()) return;
+  { const ho = RAFFLE.handoff; RAFFLE.handoff = null; if (ho){ added.push(...ho.added); changed.push(...ho.changed); } }
   raffleAfterRun(added, changed, {manual:true});
   const won = raffleFresh(added).length, news = won ? plural(won, "new win") : "no new wins";
   const head = n === boxes.length ? `Checked ${plural(boxes.length, "inbox", "inboxes")}` : `Checked ${n} of ${plural(boxes.length, "inbox", "inboxes")}`;
@@ -19841,7 +19843,7 @@ function raffleReset(){
   clearInterval(RAFFLE.tick);
   for (const k of Object.keys(RAFFLE.timers)) clearTimeout(RAFFLE.timers[k].id);
   Object.assign(RAFFLE, {busy:"", running:false, queue:[], want:new Set(), skipIds:new Set(), fail:{}, last:null, reporting:false, polling:false, pollAt:0, pollQuiet:0,
-    hookBusy:false, hookDone:new Set(), hookOffAt:0, timers:{}, tick:null, tenAt:0, progress:"", navSig:"", again:new Set()});
+    hookBusy:false, hookDone:new Set(), hookOffAt:0, timers:{}, tick:null, tenAt:0, progress:"", navSig:"", again:new Set(), handoff:null});
   RAFFLE_CHECKING.clear(); RAFFLE_AT.clear();
   Object.assign(RAFFLE_HOOK, {known:false, set:false, posted:0, lastError:"", masked:"", at:0, busy:false, askedAt:0, acting:false});
   RAFFLE_MEMO = null;

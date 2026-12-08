@@ -1756,7 +1756,10 @@ if (VER && cmp(VER, "1.9.142") >= 0) {
 // applyCleanSafety, so a change in that plumbing (a Target sender added to the survey senders, say) can't trash a win while the
 // subject rule still reads right. Target's entry email ("You're in the drawing") and its sales still go, as 1.9.166 had them;
 // 1.9.166 offered and moved every win here too.
-const HAS_RAFFLE = readFileSync(file, "utf8").includes("selected\\s+in\\s+(?:the|today");
+// Keyed on the feature, not on the protection's own text, so a rewording of CLEAN_PROTECT or SPAM_KEEP still runs these (the
+// review of 1.9.167), and the newest page must have it.
+const HAS_RAFFLE = readFileSync(file, "utf8").includes("/* RAFFLE-START");
+if (!HAS_RAFFLE && !process.argv[2]) assert.fail(`${file} has no Target Raffle (RAFFLE-START): Clean emails can't be checked against drawing wins (update this test if that's on purpose)`);
 if (HAS_RAFFLE) {
   const TGT1 = "orders@oe1.target.com";
   const drawing = (p = "") => [

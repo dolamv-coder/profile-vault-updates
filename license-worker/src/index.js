@@ -4559,10 +4559,15 @@ async function rafflePostWins(env, keyHash, items, now, hook) {
   if (!hook) return items.map(() => "off");
   const key = (i) => items[i].mail + "|" + items[i].acct, first = new Map(), uniq = [];
   items.forEach((_, i) => { if (!first.has(key(i))) { first.set(key(i), i); uniq.push(i); } });
-  const used = await env.DB.prepare("SELECT count(*) AS n FROM raffle_posts WHERE key_hash = ?1 AND posted_at > ?2").bind(keyHash, now - 86400000).first();
-  const room = Math.max(0, RAFFLE_POSTS_PER_DAY - (used ? used.n : 0)), out = items.map(() => "");
-  const take = uniq.slice(0, room);
-  uniq.slice(room).forEach((i) => { out[i] = "limit"; });
+  // The day's room is for the rows a call adds: a win whose row the day's count already has (one sent: already; a claim never
+  // sent: taken over once stale, which only moves it on) takes none, so a cut-off request's claims are taken over at the cap too.
+  const [used, had] = await env.DB.batch([
+    env.DB.prepare("SELECT count(*) AS n FROM raffle_posts WHERE key_hash = ?1 AND posted_at > ?2").bind(keyHash, now - 86400000),
+    env.DB.prepare(`SELECT mail, acct FROM raffle_posts WHERE ${RAFFLE_POST_ROWS} AND (sent IS NOT NULL OR posted_at > ?3)`).bind(keyHash, rafflePostPairs(items, uniq), now - 86400000)]);
+  const has = new Set(had.results.map((r) => r.mail + "|" + r.acct)), out = items.map(() => "");
+  let room = Math.max(0, RAFFLE_POSTS_PER_DAY - used.results[0].n);
+  const take = uniq.filter((i) => has.has(key(i)) || room-- > 0);
+  uniq.forEach((i) => { if (!take.includes(i)) out[i] = "limit"; });
   if (take.length) {
     // A claim takes a new row, or one never sent whose claim is stale, and RETURNING says which (not meta.changes, which local
     // D1 counts a trigger's writes in). The read after them, in the same transaction, tells the others apart.

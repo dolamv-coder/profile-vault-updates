@@ -4373,6 +4373,30 @@ try {
     mineTally(two.body);
     assert.deepEqual(rafPosted(t1), [["Sample Lease Mug"]], "one embed");
   });
+  // At 200 posts a day, a cut-off call's claims are among the day's 200 already, and taking one over adds no row: they're taken
+  // over (whatever their place in the call), while a new win waits, and one posted before is already, not limit.
+  await test("at 200 posts a day, a cut-off call's claims are taken over once stale; a new win waits; one posted is already", async () => {
+    const used = dbRows(`SELECT COUNT(*) AS n FROM raffle_posts WHERE key_hash = '${gHash}' AND posted_at > ${Date.now() - 86400000}`)[0].n;
+    assert.ok(used <= 188, "room for the test's own");
+    sqlRun(`INSERT INTO raffle_posts (key_hash, mail, acct, posted_at, sent) VALUES ${Array.from({ length: 188 - used }, (_, i) => `('${gHash}', 'fill${i}', 'fill', ${Date.now() - 2 * 3600e3}, 1)`).join(", ")}`);
+    try {
+      const wins = Array.from({ length: 12 }, (_, i) => rafOwn("Sample Cap Box " + (i + 1))), t0 = buyerHookPosts.length;
+      sqlRun(RAF_LEASE_FAIL);
+      try { await rafMine(ginaKey, { wins }); } finally { sqlRun("DROP TRIGGER IF EXISTS raf_lease_fail"); }
+      assert.deepEqual(rafPosted(t0), [wins.slice(0, 10).map((w) => w.product)], "message 1 went, message 2 never did");
+      assert.equal(dbRows(`SELECT COUNT(*) AS n FROM raffle_posts WHERE key_hash = '${gHash}' AND posted_at > ${Date.now() - 86400000}`)[0].n, 200, "the day's 200");
+      rafAge(wins);
+      const fresh = rafOwn("Sample Cap New");
+      const later = await rafMine(ginaKey, { wins: [fresh, ...wins] });
+      assert.deepEqual(later.body.res, ["limit", ...wins.map(() => "posted")], "the claims taken over at the cap, the new one first or not");
+      mineTally(later.body);
+      const got = new Set(rafPosted(t0).flat());
+      assert.deepEqual(wins.filter((w) => !got.has(w.product)), [], "each of the 12 reached Discord");
+      assert.ok(!got.has("Sample Cap New"), "not past 200");
+      assert.deepEqual(rafClaims(wins), { n: 12, sent: 12 });
+      assert.deepEqual((await rafMine(ginaKey, { wins: [wins[11], fresh] })).body.res, ["already", "limit"]);
+    } finally { sqlRun("DELETE FROM raffle_posts WHERE acct = 'fill'"); }
+  });
   await test("admin counts each buyer's wins and the webhooks, never a product, an account, an email's id or a win's id", async () => {
     const r = await fetchOnce(BASE + "/admin/raffles", { headers: { authorization: "Bearer test-admin-token" } });
     const text = await r.text(), d = JSON.parse(text), now = Date.now();

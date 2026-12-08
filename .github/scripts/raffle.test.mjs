@@ -1457,6 +1457,9 @@ try {
     assert.deepEqual(await focused(), ["raffle-check", ""]);
     await ev(() => { window.__desk.hold = false; window.__desk.release(); });
     await until(async () => (await toasts()).slice(t1).some((x) => x.startsWith("Checked")), "the toast");
+    // Longer than raffleCheckAll's 250 ms wait for a mailbox another check holds: a second run would have toasted and called by
+    // now (the review of 1.9.167: without this, a raffleCheckAll with no busy guard still passed).
+    await sleep(1000);
     assert.deepEqual((await toasts()).slice(t1).filter((x) => x.startsWith("Checked")), ["Checked 2 inboxes: no new wins"]);
     assert.equal(await callsNow(), n1 + 2, "one run: the press while it ran started nothing");
     assert.deepEqual(await checkBtn(), [false, "Check inboxes"]);
@@ -1732,6 +1735,38 @@ try {
       assert.ok(!c2[0].opts.skip.includes(Q1) && c2[0].opts.skip.includes(Q2));
       assert.deepEqual([w[Q1].pv, w[Q1].p], [2, "Sample Old Parse (Night)"]);
     } finally { SERVE.page = null; }
+  });
+
+  // Check inboxes pressed while the automatic check after an email sync is under way on the same mailbox (the review of
+  // 1.9.167): what that check finds is the button's own, so its toast counts it, with one notification as ever, and a past win
+  // has no toast of its own. In a vault of its own, with one inbox.
+  await page.context().close();
+  await deskOpen(16);
+  await test("desktop 16: Check inboxes pressed while the automatic check runs counts what that check finds", async () => {
+    await addInbox(INB("ibH", "hand.off@gmail.com"));
+    await view();
+    const cases = [[31, CLOCK - HOUR, "Dec 8 at 10am CT", "Sample Handoff Box", ["You won Target's drawing: Sample Handoff Box " + cp(0xb7) + " buy by Tue, Dec 8, 10 AM CT", "Checked 1 inbox: 1 new win"], 1],
+      [32, CLOCK - DAY, "Dec 6 at 10am CT", "Sample Handoff Past", ["Checked 1 inbox: 1 new win"], 0]];
+    for (const [n, at, until_, p, want, notices] of cases) {
+      await tick(6 * MIN);
+      await setMail("hand.off@gmail.com", [dmail(n, { at, to: "hand.off+t1@gmail.com", until: until_, p })]);
+      await view();
+      const t0 = (await toasts()).length, n0 = (await notes()).length, c0 = await callsNow();
+      await ev(() => { window.__desk.hold = true; });
+      ev(() => window.__t.syncOneInbox(window.__t.S.inboxes.find((i) => i.id === "ibH"), true)).catch(() => {});
+      await until(async () => (await callsNow()) > c0 && (await ev(() => !!window.__desk.release)), "the automatic check");
+      await page.focus('#main [data-act="raffle-check"]');
+      await page.keyboard.press("Enter");
+      await until(() => ev(() => window.__t.RAFFLE.busy === "manual"), "Check inboxes");
+      await ev(() => { window.__desk.hold = false; window.__desk.release(); });
+      await until(async () => (await toasts()).slice(t0).some((x) => x.startsWith("Checked")), "the toast");
+      await idle();
+      await sleep(500);
+      assert.deepEqual((await toasts()).slice(t0).filter((x) => /drawing|Checked/.test(x)), want, p);
+      assert.equal((await notes()).length, n0 + notices, p);
+      assert.equal(await callsNow(), c0 + 1, "the button waited for the automatic check of that mailbox: one call");
+      assert.ok((await wins())[hx(n)], p);
+    }
   });
   await page.context().close();
 
