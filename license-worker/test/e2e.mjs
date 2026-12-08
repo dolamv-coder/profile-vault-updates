@@ -4397,24 +4397,42 @@ try {
       assert.deepEqual((await rafMine(ginaKey, { wins: [wins[11], fresh] })).body.res, ["already", "limit"]);
     } finally { sqlRun("DELETE FROM raffle_posts WHERE acct = 'fill'"); }
   });
-  // Two calls at once, both read before either claims (the seller's posts to a buyer and the buyer's own FAFO, or two of its
-  // computers): each claim checks the day's 200 in the claim batch's own transaction, so together they never pass them (the
-  // third review of 1.9.167: they could post 210 in a day).
+  // Two calls at once, both reading before either claims (the seller's posts to a buyer and the buyer's own FAFO, or two of its
+  // computers): requests to the local runtime don't interleave there, so rafflePostWins runs here in Node, on one SQLite
+  // database made from schema.sql whose calls yield as a remote D1's do. Each claim checks the day's 200 in the claim batch's
+  // own transaction, so together they never pass them (the third review of 1.9.167: they posted 210 in a day).
   await test("two calls at once near 200 a day: together they never pass the day's 200", async () => {
-    const day = () => dbRows(`SELECT COUNT(*) AS n FROM raffle_posts WHERE key_hash = '${gHash}' AND posted_at > ${Date.now() - 86400000}`)[0].n;
-    const used = day();
-    assert.ok(used <= 195, "room for the test's own");
-    sqlRun(`INSERT INTO raffle_posts (key_hash, mail, acct, posted_at, sent) VALUES ${Array.from({ length: 195 - used }, (_, i) => `('${gHash}', 'race${i}', 'fill', ${Date.now() - 2 * 3600e3}, 1)`).join(", ")}`);
-    try {
-      const a = Array.from({ length: 10 }, (_, i) => rafOwn("Sample Race A " + (i + 1))), b = Array.from({ length: 10 }, (_, i) => rafOwn("Sample Race B " + (i + 1)));
-      const t0 = buyerHookPosts.length;
-      const [ra, rb] = await Promise.all([rafMine(ginaKey, { wins: a }), rafMine(ginaKey, { wins: b })]);
-      const res = [...ra.body.res, ...rb.body.res];
-      assert.ok(res.every((r) => r === "posted" || r === "limit"), res.join(","));
-      assert.equal(res.filter((r) => r === "posted").length, 5, res.join(","));
-      assert.equal(day(), 200, "the day's 200");
-      assert.equal(rafPosted(t0).flat().length, 5, "5 reached Discord");
-    } finally { sqlRun("DELETE FROM raffle_posts WHERE acct = 'fill'"); }
+    const { DatabaseSync } = await import("node:sqlite");
+    const src = readFileSync(join(root, "src", "index.js"), "utf8");
+    const cut = (head) => { const s = src.indexOf(head); assert.ok(s >= 0, head); let i = src.indexOf("{", s), d = 0; do { d += src[i] === "{" ? 1 : src[i] === "}" ? -1 : 0; i++; } while (d); return src.slice(s, i); };
+    const line = (re) => { const m = src.match(re); assert.ok(m, String(re)); return m[0]; };
+    const code = [line(/^const RAFFLE_POST_ROWS = .*$/m), line(/^const rafflePostPairs = .*$/m), cut("async function rafflePostWins(")].join("\n");
+    const tick = () => new Promise((r) => setImmediate(r)), posted = [];
+    const postWins = new Function("RAFFLE_POSTS_PER_DAY", "RAFFLE_CLAIM_STALE_MS", "raffleEmbeds", "raffleChunks", "raffleHookSend", code + "\nreturn rafflePostWins;")(
+      200, 15 * 60000, (wins) => ({ embeds: wins.map((w) => ({ title: w.product })) }),
+      (embeds) => { const out = []; for (let i = 0; i < embeds.length; i += 10) out.push(embeds.slice(i, i + 10).map((_, j) => i + j)); return out; },
+      async (url, payload) => { await tick(); posted.push(...payload.embeds.map((e) => e.title)); return { ok: true }; });
+    const db = new DatabaseSync(":memory:");
+    db.exec(readFileSync(join(root, "schema.sql"), "utf8"));
+    // D1's shape: prepare().bind() then first, all or run, and batch() in one transaction; each call yields first.
+    const stmt = (sql, args = []) => ({ sql, args, bind: (...a) => stmt(sql, a),
+      all: async () => { await tick(); return { results: db.prepare(sql).all(...args) }; },
+      first: async () => { await tick(); return db.prepare(sql).get(...args) ?? null; },
+      run: async () => { await tick(); return { meta: db.prepare(sql).run(...args) }; } });
+    const env = { DB: { prepare: (sql) => stmt(sql), batch: async (list) => {
+      await tick(); db.exec("BEGIN");
+      try { const out = list.map((x) => ({ results: db.prepare(x.sql).all(...x.args) })); db.exec("COMMIT"); return out; } catch (e) { db.exec("ROLLBACK"); throw e; } } } };
+    const K = "k".repeat(64), now = Date.now(), hook = { url: "https://discord.com/api/webhooks/1/sample" };
+    db.prepare("INSERT INTO raffle_webhooks (key_hash, url, set_at, last_ok, last_error, posted) VALUES (?, ?, ?, ?, NULL, 0)").run(K, hook.url, now, now);
+    const fill = db.prepare("INSERT INTO raffle_posts (key_hash, mail, acct, posted_at, sent) VALUES (?, ?, ?, ?, 1)");
+    for (let i = 0; i < 195; i++) fill.run(K, "fill" + i, "fill", now - 3600e3);
+    const win = (p) => ({ mail: "m-" + p, acct: "a-" + p, product: p, cut: 0, due: now + 86400e3, tz: "CT", account: null });
+    const [ra, rb] = await Promise.all([postWins(env, K, ["A1", "A2", "A3", "A4", "A5"].map(win), now, hook),
+      postWins(env, K, ["B1", "B2", "B3", "B4", "B5"].map(win), now + 1, hook)]);
+    const res = [...ra, ...rb], day = db.prepare("SELECT count(*) AS n FROM raffle_posts WHERE key_hash = ? AND posted_at > ?").get(K, Date.now() - 86400e3).n;
+    assert.equal(day, 200, "the day's 200: " + res.join(","));
+    assert.equal(posted.length, 5, posted.join(","));
+    assert.deepEqual(res.filter((r) => r !== "posted" && r !== "limit"), [], res.join(","));
   });
   await test("admin counts each buyer's wins and the webhooks, never a product, an account, an email's id or a win's id", async () => {
     const r = await fetchOnce(BASE + "/admin/raffles", { headers: { authorization: "Bearer test-admin-token" } });
