@@ -2173,6 +2173,61 @@ try {
     assert.deepEqual((await notes()).slice(n1).map(last), [["151 Target drawing wins", 4, "+ 148 more"]]);
   });
 
+  // A check refused on a mistyped address, then the address fixed in the inbox editor (the same inbox, another mailbox): the note
+  // naming the old address goes at once; a mailbox saved twice keeps its note while its other copy has it (the ninth review of
+  // 1.9.167).
+  await page.context().close();
+  await deskOpen(16);
+  await test("desktop 16: a refused check's note goes once the inbox's address is fixed; a mailbox saved twice keeps it on its other copy", async () => {
+    const raffleNotes = () => page.$$eval("#main .rf-fail", (els) => els.map((e) => e.textContent.replace(/\s+/g, " ").trim()));
+    const fixIds = () => page.$$eval('#main .rf-fail [data-act="edit-inbox"]', (els) => els.map((e) => e.dataset.id));
+    const AUTH_ERR = "Invalid credentials (Failure)", REFUSED = (e) => `Couldn't check ${e}: the email or app password was refused.Fix password`;
+    const press = async () => {
+      const t0 = (await toasts()).length;
+      await page.click('#main [data-act="raffle-check"]');
+      await until(async () => (await toasts()).slice(t0).some((x) => x.startsWith("Checked")), "Check inboxes");
+      await idle();
+      await sleep(200);
+      return (await toasts()).slice(t0).filter((x) => x.startsWith("Checked"));
+    };
+    await addInbox(INB("ibX", "x.oen.sample@gmail.com"));
+    await view();
+    await tick(6 * MIN);
+    await answer([{ ok: false, error: AUTH_ERR }], "ibX");
+    assert.deepEqual(await press(), ["Checked 0 of 1 inbox: no new wins. Couldn't check x.oen.sample@gmail.com"]);
+    assert.deepEqual(await raffleNotes(), [REFUSED("x.oen.sample@gmail.com")]);
+    assert.deepEqual(await fixIds(), ["ibX"]);
+    // Fix password opens the editor; the address is corrected there and saved.
+    await page.click('#main .rf-fail [data-act="edit-inbox"]');
+    await page.waitForSelector("#i-save");
+    await sleep(400);
+    await page.fill('[name="i_email"]', "x.one.sample@gmail.com");
+    await page.click("#i-save");
+    await page.waitForSelector("#i-save", { state: "detached" });
+    await sleep(300);
+    if ((await ev(() => window.__t.UI.view)) !== "raffle") await view();
+    assert.deepEqual(await raffleNotes(), [], "no note naming the old address");
+    await tick(6 * MIN);
+    await answer([{ ok: true, wins: [] }], "ibX");
+    assert.deepEqual(await press(), ["Checked 1 inbox: no new wins"]);
+    assert.deepEqual(await raffleNotes(), []);
+    // A mailbox saved twice, refused: its copy named by the note moves to another mailbox, and the note stays on the other copy.
+    await ev(() => { const S = window.__t.S; S.inboxes = S.inboxes.filter((i) => i.id !== "ibX"); window.__t.persist(); });
+    await addInbox(INB("ibA", "sam.sample@gmail.com"));
+    await addInbox(INB("ibA2", "Sam.Sample+t2@gmail.com"));
+    await view();
+    await tick(6 * MIN);
+    await answer([{ ok: false, error: AUTH_ERR }], "ibA");
+    await answer([{ ok: false, error: AUTH_ERR }], "ibA2");
+    assert.deepEqual(await press(), ["Checked 0 of 1 inbox: no new wins. Couldn't check sam.sample@gmail.com"]);
+    const before = await raffleNotes();
+    assert.equal(before.length, 1);
+    const failed = await ev(() => (window.__t.RAFFLE.fail["samsample@gmail.com"] || {}).id), other = failed === "ibA" ? "ibA2" : "ibA";
+    await ev((id) => { const ib = window.__t.S.inboxes.find((i) => i.id === id); ib.email = "pat.other.sample@gmail.com"; window.__t.persist(); window.__t.renderMain(); }, failed);
+    assert.deepEqual(await raffleNotes(), before, "the mailbox is still saved, on its other copy");
+    assert.deepEqual(await fixIds(), [other], "Fix password on that copy");
+  });
+
   // A vault opened without a lock before it starts with none of the last one's Target Raffle state (the eighth review of
   // 1.9.167): a restore while unlocked, and Erase vault then a new vault, here with an inbox of the same address, so only that
   // reset keeps the old notes out; an inbox deleted since takes its notes with it.

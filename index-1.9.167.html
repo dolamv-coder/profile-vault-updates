@@ -19762,7 +19762,8 @@ function renderRaffle(){
   // A check that couldn't go through, Check inboxes' wins left to read and folders it couldn't open, and the progress.
   const notes = [];
   for (const box of Object.keys(RAFFLE.fail)){
-    const f = RAFFLE.fail[box], ib = inboxById(f.id) || (S.inboxes || []).find(i => cleanBoxKey(i.email) === box);
+    // Only while a saved inbox has that mailbox: one whose address was changed since (Fix password, then the email) is another.
+    const f = RAFFLE.fail[box], byId = inboxById(f.id), ib = byId && cleanBoxKey(byId.email) === box ? byId : (S.inboxes || []).find(i => cleanBoxKey(i.email) === box);
     if (!ib) continue;
     const me = mailError(f.provider, f.error, f.email), auth = me.kind === "auth";
     notes.push(`<div class="note note-warn rf-fail"><span>Couldn't check <strong>${esc(f.email)}</strong>: ${esc(auth ? "the email or app password was refused." : me.text)}</span>${auth ? `<button class="link" type="button" data-act="edit-inbox" data-id="${esc(ib.id)}">Fix password</button>` : ""}</div>`);
