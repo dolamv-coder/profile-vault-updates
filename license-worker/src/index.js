@@ -4394,6 +4394,9 @@ const RAFFLE_TZ = ["CT", "ET", "MT", "PT"];
 const RAFFLE_ZONE = { CT: "America/Chicago", ET: "America/New_York", MT: "America/Denver", PT: "America/Los_Angeles" };
 const RAFFLE_EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const RAFFLE_POSTS_PER_DAY = 200, RAFFLE_TESTS_PER_DAY = 10, RAFFLE_HOOK_EVERY_MS = 5000;
+// A claim in raffle_posts that Discord never took (its request stopped between the claim and the post) is taken over after
+// this long, as forward claims are after FWD_STALE_MS.
+const RAFFLE_CLAIM_STALE_MS = 15 * 60000;
 const RAFFLE_WID_RE = /^[0-9a-f]{20}$/;
 // The purges run at most once an hour per isolate (RAFFLE_PURGE_MS overrides it for tests).
 const rafflePurgeMs = (env) => String(env.RAFFLE_PURGE_MS ?? "").trim() !== "" && Number(env.RAFFLE_PURGE_MS) >= 0 ? Number(env.RAFFLE_PURGE_MS) : 3600000;
@@ -4539,36 +4542,57 @@ function rafflePurge(env, ctx, now) {
   ]).catch((e) => console.error("raffles purge", e)));
 }
 
-// Posts open wins ({mail, acct, product, cut, due, tz, account|null}) to that license's webhook, each once: claimed in
-// raffle_posts first (one already there is "already"), 200 a day ("limit" past it, nothing claimed). A message Discord refuses
-// gives its claims back, and the rest's, for the next run to try ("failed"). `hook`: its row, when the caller read it.
+// Posts open wins ({mail, acct, product, cut, due, tz, account|null}) to that license's webhook, each once, 200 a day ("limit"
+// past it, nothing claimed). Each is claimed in raffle_posts first: a lease (sent NULL) until Discord takes its message (then
+// sent 1, in one batch with the webhook's count). One sent before is "already"; one another request claimed and hasn't posted
+// is "failed", for the next run to try (it may yet be refused). A request that stops between its claim and its post (a D1
+// error, its client gone, waitUntil's 30 seconds) leaves its claims unsent, and a call after RAFFLE_CLAIM_STALE_MS takes them
+// over and posts them: a second post if Discord took one just before the stop. A message Discord refuses gives its claims
+// back, and the rest's, for the next run to try ("failed"). The same win twice in one call answers as the first does
+// ("already" once that one posted). `hook`: its row, when the caller read it.
+// RAFFLE_POST_ROWS: the rows of some of them by the primary key, ?1 the license and ?2 their [mail, acct] pairs as JSON
+// (rafflePostPairs: json_each, as D1 binds at most 100 values a query).
+const RAFFLE_POST_ROWS = "key_hash = ?1 AND (mail, acct) IN (SELECT json_extract(value, '$[0]'), json_extract(value, '$[1]') FROM json_each(?2))";
+const rafflePostPairs = (items, at) => JSON.stringify(at.map((i) => [items[i].mail, items[i].acct]));
 async function rafflePostWins(env, keyHash, items, now, hook) {
   if (hook === undefined) hook = await env.DB.prepare("SELECT url FROM raffle_webhooks WHERE key_hash = ?").bind(keyHash).first();
   if (!hook) return items.map(() => "off");
+  const key = (i) => items[i].mail + "|" + items[i].acct, first = new Map(), uniq = [];
+  items.forEach((_, i) => { if (!first.has(key(i))) { first.set(key(i), i); uniq.push(i); } });
   const used = await env.DB.prepare("SELECT count(*) AS n FROM raffle_posts WHERE key_hash = ?1 AND posted_at > ?2").bind(keyHash, now - 86400000).first();
-  const room = Math.max(0, RAFFLE_POSTS_PER_DAY - (used ? used.n : 0)), out = items.map((_, i) => i < room ? "" : "limit");
-  const take = items.slice(0, room);
-  if (!take.length) return out;
-  const claims = await env.DB.batch(take.map((x) => env.DB.prepare("INSERT OR IGNORE INTO raffle_posts (key_hash, mail, acct, posted_at) VALUES (?, ?, ?, ?)")
-    .bind(keyHash, x.mail, x.acct, now)));
-  const mine = [];
-  claims.forEach((r, i) => { if (r.meta && r.meta.changes) mine.push(i); else out[i] = "already"; });
-  const all = raffleEmbeds(mine.map((i) => items[i])), groups = raffleChunks(all.embeds);
-  for (let g = 0; g < groups.length; g++) {
-    const at = groups[g].map((j) => mine[j]);
-    const res = await raffleHookSend(hook.url, { ...all, embeds: groups[g].map((j) => all.embeds[j]) });
-    if (res.ok) {
-      at.forEach((i) => { out[i] = "posted"; });
-      await env.DB.prepare("UPDATE raffle_webhooks SET posted = posted + ?, last_ok = ?, last_error = NULL WHERE key_hash = ?").bind(at.length, Date.now(), keyHash).run();
-      continue;
+  const room = Math.max(0, RAFFLE_POSTS_PER_DAY - (used ? used.n : 0)), out = items.map(() => "");
+  const take = uniq.slice(0, room);
+  uniq.slice(room).forEach((i) => { out[i] = "limit"; });
+  if (take.length) {
+    // A claim takes a new row, or one never sent whose claim is stale, and RETURNING says which (not meta.changes, which local
+    // D1 counts a trigger's writes in). The read after them, in the same transaction, tells the others apart.
+    const claims = await env.DB.batch([...take.map((i) => env.DB.prepare(`INSERT INTO raffle_posts (key_hash, mail, acct, posted_at) VALUES (?1, ?2, ?3, ?4)
+      ON CONFLICT (key_hash, mail, acct) DO UPDATE SET posted_at = excluded.posted_at WHERE raffle_posts.sent IS NULL AND raffle_posts.posted_at < ?5
+      RETURNING posted_at`).bind(keyHash, items[i].mail, items[i].acct, now, now - RAFFLE_CLAIM_STALE_MS)),
+      env.DB.prepare(`SELECT mail, acct, sent FROM raffle_posts WHERE ${RAFFLE_POST_ROWS}`).bind(keyHash, rafflePostPairs(items, take))]);
+    const sent = new Set(claims[take.length].results.filter((r) => r.sent).map((r) => r.mail + "|" + r.acct));
+    const mine = take.filter((i, t) => claims[t].results.length > 0);
+    take.forEach((i, t) => { if (!claims[t].results.length) out[i] = sent.has(key(i)) ? "already" : "failed"; });
+    const all = raffleEmbeds(mine.map((i) => items[i])), groups = raffleChunks(all.embeds);
+    for (let g = 0; g < groups.length; g++) {
+      const at = groups[g].map((j) => mine[j]);
+      const res = await raffleHookSend(hook.url, { ...all, embeds: groups[g].map((j) => all.embeds[j]) });
+      if (res.ok) {
+        at.forEach((i) => { out[i] = "posted"; });
+        await env.DB.batch([env.DB.prepare(`UPDATE raffle_posts SET sent = 1 WHERE ${RAFFLE_POST_ROWS}`).bind(keyHash, rafflePostPairs(items, at)),
+          env.DB.prepare("UPDATE raffle_webhooks SET posted = posted + ?, last_ok = ?, last_error = NULL WHERE key_hash = ?").bind(at.length, Date.now(), keyHash)]);
+        continue;
+      }
+      // Refused: this message's claims and the rest's go back, so the next run tries them (Discord would likely refuse those
+      // too). Only this call's, still unsent (posted_at is its now): one another request took over meanwhile stays its.
+      const rest = groups.slice(g).flat().map((j) => mine[j]);
+      rest.forEach((i) => { out[i] = "failed"; });
+      await env.DB.batch([env.DB.prepare(`DELETE FROM raffle_posts WHERE ${RAFFLE_POST_ROWS} AND sent IS NULL AND posted_at = ?3`).bind(keyHash, rafflePostPairs(items, rest), now),
+        env.DB.prepare("UPDATE raffle_webhooks SET last_error = ? WHERE key_hash = ?").bind(res.error, keyHash)]);
+      break;
     }
-    // Refused: this message's claims and the rest's go back, so the next run tries them (Discord would likely refuse those too).
-    const rest = groups.slice(g).flat().map((j) => mine[j]);
-    rest.forEach((i) => { out[i] = "failed"; });
-    await env.DB.batch([...rest.map((i) => env.DB.prepare("DELETE FROM raffle_posts WHERE key_hash = ? AND mail = ? AND acct = ?").bind(keyHash, items[i].mail, items[i].acct)),
-      env.DB.prepare("UPDATE raffle_webhooks SET last_error = ? WHERE key_hash = ?").bind(res.error, keyHash)]);
-    break;
   }
+  items.forEach((_, i) => { const f = first.get(key(i)); if (f !== i) out[i] = out[f] === "posted" ? "already" : out[f]; });
   return out;
 }
 
@@ -4654,7 +4678,8 @@ async function rafflesPost(request, env, ctx) {
 }
 
 // A buyer's wins just kept (`sent`), the open ones, posted to their own webhook as "An account your seller gave you". Failures
-// are logged and dropped: a refused post's claims go back, so the buyer's FAFO posts it later (POST /raffles/mine's passed).
+// are logged and dropped: a refused post's claims go back, so the buyer's FAFO posts it later (POST /raffles/mine's passed), and
+// one cut off (a D1 error, waitUntil's 30 seconds) is "failed" there until its claims are stale, then posted.
 async function raffleBuyerPosts(env, rows, now) {
   const by = new Map();
   for (const r of rows) if (raffleOpen(r, now)) { if (!by.has(r.key_hash)) by.set(r.key_hash, []); by.get(r.key_hash).push(r); }
@@ -4744,9 +4769,10 @@ async function raffleHookTest(request, env, ctx) {
 
 // POST /raffles/mine {wins, passed} (any license, 50 + 50): posts its own open wins (found in its own inboxes, with the account
 // that won) and the open wins passed on to it (by id, as "An account your seller gave you") to its own webhook, each once
-// whichever of its computers (or the seller's) sends it. Per win and id: posted, already, closed (the deadline passed, or none
-// and won over 2 days ago), failed (the next run tries it), limit (200 a day), unknown (not passed to this license) or bad;
-// with no webhook, everything "off" and nothing else happens.
+// whichever of its computers (or the seller's) sends it. Per win and id: posted, already (Discord took it before), closed (the
+// deadline passed, or none and won over 2 days ago), failed (Discord refused it, or another request is posting it: the next run
+// tries it), limit (200 a day), unknown (not passed to this license) or bad; with no webhook, everything "off" and nothing else
+// happens.
 async function rafflesMine(request, env, ctx) {
   try {
     const w = await raffleLicense(request, env);

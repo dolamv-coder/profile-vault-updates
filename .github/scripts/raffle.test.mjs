@@ -489,7 +489,7 @@ const PAGE = pageOf(HTML);
 
 // ---- The pretend license worker, and its copy of a synced vault ----
 const LIC = "PVLT-TEST-TEST-TEST-TEST";
-const W = { premium: { premium: false, owner: false }, raffles: [], rafflesStatus: 200, rafflesWait: 0, gets: [], hook: { set: false }, hookWait: 0, hookGets: 0, puts: [], putAnswer: null,
+const W = { premium: { premium: false, owner: false }, raffles: [], rafflesStatus: 200, rafflesWait: 0, gets: [], hook: { set: false }, hookWait: 0, hookGets: 0, puts: [], putAnswer: null, actWait: 0,
   tests: [], testAnswer: null, mine: [], mineAnswer: null, posts: [], postAnswer: null, postStatus: 200, accounts: [], accountsGets: 0, senderGets: 0,
   vault: { rev: 1, created: 777, record: null, wait: 0, gets: [], puts: 0 } };
 const CORS = { "access-control-allow-origin": "*" };
@@ -513,12 +513,13 @@ async function worker(route, req, u) {
   if (p === "/raffles/webhook" && m === "GET") { W.hookGets++; if (W.hookWait) await sleep(W.hookWait); return json(route, 200, W.hook); }
   if (p === "/raffles/webhook" && m === "PUT") {
     const b = body(); W.puts.push(b);
+    if (W.actWait) await sleep(W.actWait);
     if (W.putAnswer) { const [s, d] = W.putAnswer(b); if (s === 200) W.hook = Object.assign({ posted: 0, lastError: null }, d); return json(route, s, d); }
     if (!b.url) { W.hook = { set: false }; return json(route, 200, { set: false }); }
     W.hook = { set: true, setAt: Date.now(), lastOk: Date.now(), lastError: null, posted: 0, masked: mask(b.url) };
     return json(route, 200, { set: true, masked: mask(b.url) });
   }
-  if (p === "/raffles/webhook/test") { const b = body(); W.tests.push(b); const [s, d] = W.testAnswer ? W.testAnswer(b) : [200, { ok: true }]; return json(route, s, d); }
+  if (p === "/raffles/webhook/test") { const b = body(); W.tests.push(b); if (W.actWait) await sleep(W.actWait); const [s, d] = W.testAnswer ? W.testAnswer(b) : [200, { ok: true }]; return json(route, s, d); }
   if (p === "/raffles/mine") {
     const b = body(); W.mine.push(b);
     const ws = Array.isArray(b.wins) ? b.wins : [], ps = Array.isArray(b.passed) ? b.passed : [];

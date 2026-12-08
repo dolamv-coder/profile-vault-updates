@@ -221,6 +221,7 @@ const webhookPosts = [], webhookEdits = [], webhookFail = [];
 const tokenCalls = [];   // the codes the worker exchanged with Discord (the terms page loaded again never does)
 const buyerHookPosts = [];   // posts to buyers' own webhooks (order alerts, and Target drawing wins)
 let buyerHookDown = false;   // a buyer's webhook whose path has /flaky/ answers 500 (Target drawing wins, page 1.9.167)
+let buyerHookHold = null;   // {held, until}: the next post to a buyer's webhook calls held(), then waits for until before answering
 let webhookHang = null;   // {ms, code}: the next webhook post waits ms, then fails with code (if given)
 let ghDown = false;   // /gh-flaky.json can't be read
 const discord = createServer(async (req, res) => {
@@ -297,6 +298,7 @@ const discord = createServer(async (req, res) => {
   if (req.method === "POST" && u.pathname.startsWith("/buyerhook/")) {
     if (u.pathname.includes("/dead/")) return send(404, { message: "Unknown Webhook" });
     if (buyerHookDown && u.pathname.includes("/flaky/")) return send(500, { message: "down" });
+    if (buyerHookHold) { const h = buyerHookHold; buyerHookHold = null; h.held(); await h.until; }
     buyerHookPosts.push({ path: u.pathname, ...JSON.parse(body) }); return send(200, {});
   }
   if (u.pathname.startsWith("/stripe/v1/")) return send(...stripeRoute(req, u, body));
@@ -4234,10 +4236,14 @@ try {
     assert.deepEqual(m[0].embeds.map((e) => e.fields.slice(0, 2).map((f) => f.value)), [["Sample Own Box", "pat.sample@example.com"], ["Sample Own Tin", "pat.sample@example.com"]]);
     assert.equal(m[0].embeds[1].fields[2].value, "No deadline found in the email");
     assert.deepEqual((await rafMine(ginaKey, { wins: [a, b] })).body.res, ["already", "already"]);
+    // Two requests at once: one posts it; the other finds it posted (already), or still being posted (failed, so its next run
+    // finds it posted).
     const c = own({ product: "Sample Own Pack" }), n0 = buyerHookPosts.length;
     const [x, y] = await Promise.all([rafMine(ginaKey, { wins: [c] }), rafMine(ginaKey, { wins: [c] })]);
-    assert.deepEqual([x.body.res[0], y.body.res[0]].sort(), ["already", "posted"], "two requests at once: posted once");
+    const xy = [x.body.res[0], y.body.res[0]].sort();
+    assert.ok(xy[1] === "posted" && ["already", "failed"].includes(xy[0]), "two requests at once: posted once: " + xy);
     assert.equal(buyerHookPosts.length, n0 + 1);
+    assert.deepEqual((await rafMine(ginaKey, { wins: [c] })).body.res, ["already"]);
     const closed = await rafMine(ginaKey, { wins: [own({ wonAt: Date.now() - 3 * 3600e3, due: Date.now() - 60e3 }), own({ due: null, wonAt: Date.now() - 3 * 86400000 }),
       own({ due: null, wonAt: Date.now() - 61 * 86400000 }), { mail: "x" }] });
     assert.deepEqual(closed.body.res, ["closed", "closed", "closed", "bad"], "the deadline passed, none and 3 days old, 61 days old; not a win");
@@ -4282,6 +4288,91 @@ try {
     assert.equal((await rafHookGet(ginaKey)).body.posted, 1 + 2 + 1 + 1 + 2 + 1 + 12, "every win posted, counted");
     assert.ok(!dbRows("SELECT * FROM raffle_posts").some((r) => Object.values(r).some((v) => /@/.test(String(v)))), "only hashes are kept");
   });
+  // A claim in raffle_posts is a lease until Discord takes its message. A request stopped between the two (here a D1 error on
+  // the write after message 1, which leaves what a cancelled request, or one cut off at waitUntil's 30 seconds, leaves) keeps
+  // its claims unsent: while they're fresh another call answers "failed" (the page tries again), never "already", and once
+  // they're 15 minutes old a call takes them over and posts them. Claims are aged by moving posted_at back.
+  const RAF_LEASE_FAIL = "CREATE TRIGGER raf_lease_fail BEFORE UPDATE OF posted ON raffle_webhooks WHEN NEW.posted <> OLD.posted BEGIN SELECT RAISE(ABORT, 'test'); END";
+  const rafIn = (wins) => `key_hash = '${gHash}' AND mail IN (${wins.map((w) => `'${w.mail}'`).join(", ")})`;
+  const rafClaims = (wins) => dbRows(`SELECT COUNT(*) AS n, COUNT(sent) AS sent FROM raffle_posts WHERE ${rafIn(wins)}`)[0];
+  const rafAge = (wins) => sqlRun(`UPDATE raffle_posts SET posted_at = posted_at - ${16 * 60000} WHERE ${rafIn(wins)} AND sent IS NULL`);
+  const rafPosted = (from) => buyerHookPosts.slice(from).map((m) => m.embeds.map((e) => e.fields[0].value));
+  const rafOwn = (product) => ({ mail: rafMail(), account: "Pat.Sample@Example.com", product, cut: false, wonAt: Date.now() - 3600e3,
+    due: Date.now() + 5 * 3600e3 + rafN++, tz: "CT" });
+  await test("POST /raffles/mine stopped after message 1 leaves its claims unsent: failed while they're fresh, never already, posted once stale", async () => {
+    const wins = Array.from({ length: 12 }, (_, i) => rafOwn("Sample Lease Box " + (i + 1))), t0 = buyerHookPosts.length;
+    sqlRun(RAF_LEASE_FAIL);
+    let r;
+    try { r = await rafMine(ginaKey, { wins }); } finally { sqlRun("DROP TRIGGER IF EXISTS raf_lease_fail"); }
+    assert.deepEqual([r.status, r.body, r.cc], [500, { error: "server error" }, "no-store"]);
+    assert.deepEqual(rafPosted(t0), [wins.slice(0, 10).map((w) => w.product)], "message 1 went, message 2 never did");
+    assert.deepEqual(rafClaims(wins), { n: 12, sent: 0 }, "12 claims, none sent: message 1's mark failed with the webhook's count");
+    const again = await rafMine(ginaKey, { wins });
+    assert.deepEqual(again.body.res, wins.map(() => "failed"), "fresh: failed, so the page tries again (11 and 12 never already)");
+    mineTally(again.body);
+    assert.equal(buyerHookPosts.length, t0 + 1, "nothing posted while they're held");
+    rafAge(wins);
+    const later = await rafMine(ginaKey, { wins });
+    assert.deepEqual(later.body.res, wins.map(() => "posted"), "15 minutes on: taken over and posted");
+    const got = new Set(rafPosted(t0).flat());
+    assert.deepEqual(wins.filter((w) => !got.has(w.product)), [], "each of the 12 reached Discord at least once");
+    assert.deepEqual(rafClaims(wins), { n: 12, sent: 12 });
+    assert.deepEqual((await rafMine(ginaKey, { wins })).body.res, wins.map(() => "already"));
+    assert.equal((await rafHookGet(ginaKey)).body.lastError, null);
+  });
+  await test("the seller's posts to a buyer stopped the same way: the buyer's FAFO passing those ids gets failed while fresh, then posts them", async () => {
+    const wins = Array.from({ length: 12 }, (_, i) => rafWin({ product: "Sample Lease Pack " + (i + 1) })), t0 = buyerHookPosts.length;
+    const errs = () => (workerLog().match(/raffles post/g) || []).length, e0 = errs();
+    sqlRun(RAF_LEASE_FAIL);
+    try {
+      const r = await rafPost(wins);
+      assert.deepEqual(r.body.res, wins.map(() => "sent"));
+      // Its posts run after the answer (waitUntil): the trigger stays until the write after message 1 has failed.
+      for (let i = 0; i < 150 && errs() === e0; i++) await pause(100);
+    } finally { sqlRun("DROP TRIGGER IF EXISTS raf_lease_fail"); }
+    assert.ok(errs() > e0, "the write after message 1 failed, logged");
+    assert.deepEqual(rafPosted(t0), [wins.slice(0, 10).map((w) => w.product)], "message 1 went, message 2 never did");
+    assert.deepEqual(rafClaims(wins), { n: 12, sent: 0 });
+    const ids = new Map((await rafAll(ginaKey)).map((w) => [w.product, w.id]));
+    const passed = wins.map((w) => ids.get(w.product));
+    assert.ok(passed.every(Boolean), "kept for Gina");
+    const again = await rafMine(ginaKey, { passed });
+    assert.deepEqual([again.body.res, again.body.passedRes], [[], passed.map(() => "failed")], "fresh: failed, never already");
+    mineTally(again.body);
+    assert.equal(buyerHookPosts.length, t0 + 1, "nothing posted while they're held");
+    rafAge(wins);
+    const later = await rafMine(ginaKey, { passed });
+    assert.deepEqual(later.body.passedRes, passed.map(() => "posted"), "15 minutes on: taken over and posted");
+    const got = new Set(rafPosted(t0).flat());
+    assert.deepEqual(wins.filter((w) => !got.has(w.product)), [], "each of the 12 reached Discord at least once");
+    assert.ok(buyerHookPosts.slice(t0).every((m) => m.embeds.every((e) => e.fields[1].value === "An account your seller gave you")), "never the account");
+    assert.deepEqual(rafClaims(wins), { n: 12, sent: 12 });
+    assert.deepEqual((await rafMine(ginaKey, { passed })).body.passedRes, passed.map(() => "already"));
+  });
+  await test("a call while Discord holds another's message answers failed for those wins, then already once it's posted; a win twice in one call posts once", async () => {
+    const wins = Array.from({ length: 3 }, (_, i) => rafOwn("Sample Lease Tin " + (i + 1))), t0 = buyerHookPosts.length;
+    let held, release;
+    const holding = new Promise((ok) => { held = ok; }), until = new Promise((ok) => { release = ok; });
+    buyerHookHold = { held, until };
+    try {
+      const first = rafMine(ginaKey, { wins });
+      let timer;
+      try { await Promise.race([holding, new Promise((_, no) => { timer = setTimeout(() => no(new Error("the stand-in never got message 1")), 15000); })]); }
+      finally { clearTimeout(timer); }
+      const second = await rafMine(ginaKey, { wins });
+      assert.deepEqual(second.body.res, wins.map(() => "failed"), "being posted: failed (Discord may yet refuse it), not already");
+      mineTally(second.body);
+      release();
+      assert.deepEqual((await first).body.res, wins.map(() => "posted"));
+    } finally { buyerHookHold = null; release(); }
+    assert.deepEqual(rafPosted(t0), [wins.map((w) => w.product)], "posted once");
+    assert.deepEqual((await rafMine(ginaKey, { wins })).body.res, wins.map(() => "already"));
+    const d = rafOwn("Sample Lease Mug"), t1 = buyerHookPosts.length;
+    const two = await rafMine(ginaKey, { wins: [d, { ...d }] });
+    assert.deepEqual(two.body.res, ["posted", "already"], "the same win twice: the first posts, the second is already");
+    mineTally(two.body);
+    assert.deepEqual(rafPosted(t1), [["Sample Lease Mug"]], "one embed");
+  });
   await test("admin counts each buyer's wins and the webhooks, never a product, an account, an email's id or a win's id", async () => {
     const r = await fetchOnce(BASE + "/admin/raffles", { headers: { authorization: "Bearer test-admin-token" } });
     const text = await r.text(), d = JSON.parse(text), now = Date.now();
@@ -4302,7 +4393,7 @@ try {
     // Nothing about a win, nor a webhook's link, is logged.
     const log = workerLog();
     assert.ok(log.includes("/raffles"), "the log is this worker's");
-    for (const x of ["Sample Collection", "Sample Premium", "Sample Own", "Sample Flaky", "Sample Card", "pat.sample", "tok_gina_raffle", "tok_frank_raffle"]) assert.ok(!log.includes(x), "not logged: " + x);
+    for (const x of ["Sample Collection", "Sample Premium", "Sample Own", "Sample Flaky", "Sample Card", "Sample Lease", "pat.sample", "tok_gina_raffle", "tok_frank_raffle"]) assert.ok(!log.includes(x), "not logged: " + x);
   });
 
   console.log("\nInboxes on the one list (2026-10-23)");

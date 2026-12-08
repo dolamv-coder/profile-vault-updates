@@ -436,8 +436,11 @@ CREATE TABLE IF NOT EXISTS raffle_webhooks (
 -- Send test's count per license and UTC day (10 a day). Rows older than 2 days go.
 CREATE TABLE IF NOT EXISTS raffle_tests (key_hash TEXT NOT NULL, day TEXT NOT NULL, n INTEGER NOT NULL, PRIMARY KEY (key_hash, day));
 -- The wins each license's webhook got, so each posts once whichever computer (or the seller's) sends it: hashes only. 60 days.
+-- A row is a request's claim while sent is NULL (posted_at: when it claimed it), and sent is 1 once Discord took its message: a
+-- claim whose request stopped before that is taken over after 15 minutes.
 CREATE TABLE IF NOT EXISTS raffle_posts (
-  key_hash TEXT NOT NULL, mail TEXT NOT NULL, acct TEXT NOT NULL, posted_at INTEGER NOT NULL, PRIMARY KEY (key_hash, mail, acct));
+  key_hash TEXT NOT NULL, mail TEXT NOT NULL, acct TEXT NOT NULL, posted_at INTEGER NOT NULL, sent INTEGER,
+  PRIMARY KEY (key_hash, mail, acct));
 CREATE INDEX IF NOT EXISTS raffle_posts_at ON raffle_posts (posted_at);
 
 -- Product pictures (app 1.9.113): the lists the worker read from TCGplayer's catalog (tcgcsv.com), each kept a day

@@ -199,7 +199,7 @@ img,svg{max-width:100%}
 .btn-quiet:hover{background:var(--sheet-2);border-color:transparent}
 .btn-danger{color:var(--danger)}
 .btn-danger-solid{background:var(--danger);border-color:var(--danger);color:#fff}
-.btn[disabled]{opacity:.5;cursor:not-allowed}
+.btn[disabled],.btn[aria-disabled="true"]{opacity:.5;cursor:not-allowed}
 .btn-sm{min-height:32px;padding:0 10px;font-size:calc(13px*var(--fs))}
 .icon-btn{display:inline-grid;place-items:center;width:34px;height:34px;border-radius:6px;border:0;background:transparent;cursor:pointer;color:var(--ink-2)}
 .icon-btn:hover{background:var(--sheet-2);color:var(--ink)}
@@ -4965,6 +4965,7 @@ function renderMain(){
   if (UI.view === "imap"){ UI.view = "logins"; renderSide(); }   // IMAP's tab is gone (1.9.157): its things are on Store logins
   // Find in Spam's search box keeps the cursor through a redraw (a sync or auto-clean finishing while someone types, 1.9.136).
   const ae = document.activeElement, fx = ae && ae.id === "sp-q" ? {s:ae.selectionStart, e:ae.selectionEnd} : null;
+  const rf = UI.view === "raffle" ? raffleFocusOf(m) : null;   // and Target Raffle's controls the keyboard's focus (1.9.167)
   m.innerHTML = UI.view === "invoice" ? renderInvoice() : UI.view === "clean" ? renderClean() : UI.view === "orders" ? renderOrders() : UI.view === "settings-view" ? renderSettingsView() : UI.view === "inbox" ? renderInbox() : UI.view === "submit" ? renderSubmit() : UI.view === "logins" ? renderLogins() : UI.view === "interests" ? renderInterests() : UI.view === "raffle" ? renderRaffle() : UI.view === "cards" ? renderCards() : UI.view === "generate" ? renderGenerate() : renderProfiles();
   // group chips only on small screens
   const chips = $(".mobile-only", m);
@@ -4972,6 +4973,7 @@ function renderMain(){
   if (UI.view === "orders") renderBulk();   // the selection follows the filters
   else pageRoom();   // Interests' bar (1.9.155) lifts the setup guide; another view puts it back
   if (fx){ const q = $("#sp-q", m); if (q && !q.disabled){ q.focus(); try { q.setSelectionRange(fx.s, fx.e); } catch(e){} } }
+  if (rf) raffleFocusBack(m, rf);
 }
 
 // The selection bar, and room under the page for it: on a narrow phone it can take several rows (1.9.113, with Copy on
@@ -19317,6 +19319,24 @@ async function raffleRunQueue(){
   raffleAfterRun(added, changed, {auto:true});
   if (RAFFLE.queue.length && !RAFFLE.busy) raffleRunQueue();
 }
+// Target Raffle keeps the keyboard's focus through a redraw of #main (renderMain): a press (Show, Check inboxes), a check under
+// way or done, a deadline passing, an answer coming in or a sync round draws it all again, which would drop it to the page. It
+// goes back on the control with the same data-act and data-id (the same one of several, as Check inboxes is in the head and in
+// the empty state), as paintGuide does; login-filter and order-sort put it back too. Never taken from elsewhere, and never
+// scrolled to: it was there already.
+function raffleFocusOf(m){
+  const a = document.activeElement;
+  if (!a || a === m || !m.contains(a) || !a.dataset || !a.dataset.act) return null;
+  const f = {act:a.dataset.act, id:a.dataset.id || ""};
+  f.nth = raffleFocusList(m, f).indexOf(a);
+  return f;
+}
+function raffleFocusList(m, f){ return $$("[data-act]", m).filter(x => x.dataset.act === f.act && (x.dataset.id || "") === f.id); }
+function raffleFocusBack(m, f){
+  if (UI.view !== "raffle") return;
+  const list = raffleFocusList(m, f), b = list[Math.max(0, Math.min(f.nth, list.length - 1))];
+  if (b && document.activeElement !== b) b.focus({preventScroll:true});
+}
 function raffleAfterRun(added, changed, how){
   if (!S) return;
   if (added.length || changed.length){
@@ -19335,10 +19355,15 @@ async function raffleCatchUp(ms, vault){
     await syncSleep(250);
   }
 }
-// How many wins some keys are (two emails about one win are one).
-function raffleDistinct(keys){
-  const wins = rafflePlain(S.settings.raffleWins) ? S.settings.raffleWins : {};
-  return new Set(keys.filter(k => raffleV1(k, wins[k])).map(k => raffleSame(k, wins[k]))).size;
+// The wins some keys (what a run added) are new to this vault: each win (two emails about one are one, raffleSame) all of whose
+// emails are among them, by its first stored key. Another email about a win already here is no new win. raffleNotify and Check
+// inboxes' toast both count with it, so the two never disagree.
+function raffleFresh(keys){
+  const wins = rafflePlain(S.settings.raffleWins) ? S.settings.raffleWins : {}, mine = new Set(keys), groups = new Map();
+  for (const k of Object.keys(wins)){ const w = wins[k]; if (!raffleV1(k, w)) continue; const s = raffleSame(k, w); if (!groups.has(s)) groups.set(s, []); groups.get(s).push(k); }
+  const fresh = [];
+  for (const ks of groups.values()) if (ks.every(k => mine.has(k))) fresh.push(ks.sort((a, b) => ((+wins[a].at || 0) - (+wins[b].at || 0)) || (a < b ? -1 : 1))[0]);
+  return fresh;
 }
 function raffleProgress(t){
   RAFFLE.progress = t;
@@ -19389,7 +19414,7 @@ async function raffleCheckAll(){
   } finally { if (RAFFLE.gen === gen){ RAFFLE.busy = ""; RAFFLE.progress = ""; } }
   if (!alive()) return;
   raffleAfterRun(added, changed, {manual:true});
-  const won = raffleDistinct(added), news = won ? plural(won, "new win") : "no new wins";
+  const won = raffleFresh(added).length, news = won ? plural(won, "new win") : "no new wins";
   const head = n === boxes.length ? `Checked ${plural(boxes.length, "inbox", "inboxes")}` : `Checked ${n} of ${plural(boxes.length, "inbox", "inboxes")}`;
   toast(`${head}: ${news}${failed.length ? `. Couldn't check ${failed.join(", ")}` : ""}`, n ? "" : "err");
 }
@@ -19398,10 +19423,7 @@ async function raffleCheckAll(){
 // and not after Check inboxes (its own toast counts them).
 function raffleNotify(keys, how){
   if (!S || !keys || !keys.length) return;
-  const wins = rafflePlain(S.settings.raffleWins) ? S.settings.raffleWins : {}, now = Date.now(), mine = new Set(keys), groups = new Map();
-  for (const k of Object.keys(wins)){ const w = wins[k]; if (!raffleV1(k, w)) continue; const s = raffleSame(k, w); if (!groups.has(s)) groups.set(s, []); groups.get(s).push(k); }
-  const fresh = [];
-  for (const ks of groups.values()) if (ks.every(k => mine.has(k))) fresh.push(ks.sort((a, b) => ((+wins[a].at || 0) - (+wins[b].at || 0)) || (a < b ? -1 : 1))[0]);
+  const wins = rafflePlain(S.settings.raffleWins) ? S.settings.raffleWins : {}, now = Date.now(), fresh = raffleFresh(keys);
   const open = fresh.filter(k => raffleOpen(wins[k], now));
   if (open.length){
     const one = open.length === 1 ? wins[open[0]] : null;
@@ -19585,22 +19607,27 @@ function raffleHookKeep(d){
   Object.assign(RAFFLE_HOOK, {known:true, set:d.set === true, posted:Math.max(0, Math.floor(+d.posted) || 0), lastError:d.set === true && d.lastError ? String(d.lastError).slice(0, 200) : "",
     masked:d.set === true && typeof d.masked === "string" ? d.masked.slice(0, 400) : "", at:Date.now()});
 }
-// Draws Settings → Target Raffle and the tab's line again, keeping a link being typed.
+// Draws Settings → Target Raffle and the tab's line again, keeping a link being typed and the keyboard's focus: in the field, on
+// the button that had it (Save, Send test), or in the field when that button is gone (Turn off, once it's off).
 function raffleHookPaint(fresh){
   const sec = $("#s-raffle");
   if (sec){
     const inp = $('[name="rf_hook"]', sec), typed = !fresh && inp && inp.value !== inp.defaultValue ? inp.value : null, focus = inp && document.activeElement === inp;
+    const a = document.activeElement, btn = !focus && a && a !== sec && sec.contains(a) && a.dataset && a.dataset.act ? a.dataset.act : "";
     const msg = $("#rf-hook-msg", sec), said = msg ? msg.textContent : "";
     sec.innerHTML = raffleHookSectionHTML();
     const ni = $('[name="rf_hook"]', sec), nm = $("#rf-hook-msg", sec);
     if (ni && typed != null) ni.value = typed;
     if (ni && focus) ni.focus();
+    else if (btn){ const b = $$("[data-act]", sec).find(x => x.dataset.act === btn) || ni; if (b) b.focus({preventScroll:true}); }
     if (nm && said && !fresh) nm.textContent = said;
   }
   if (UI.view === "raffle" && S) renderMain();
 }
 function raffleHookSay(t){ const m = $("#rf-hook-msg"); if (m) m.textContent = t; }
-function raffleHookButtons(off){ $$('#s-raffle [data-act^="raffle-hook-"]').forEach(b => { b.disabled = off; }); }
+// Off while Save, Send test or Turn off is under way: aria-disabled, not disabled (which blurs it), so a keyboard's focus stays on
+// the button pressed, as Interests' Send does. A press meanwhile does nothing: each checks RAFFLE_HOOK.acting.
+function raffleHookButtons(off){ $$('#s-raffle [data-act^="raffle-hook-"]').forEach(b => { if (off) b.setAttribute("aria-disabled", "true"); else b.removeAttribute("aria-disabled"); }); }
 const RAFFLE_NET = "Couldn't reach the license server. Check your connection and try again.";
 // A refusal's words: the worker's own sentence (a 400 says what's wrong with the link), but for its trouble (a 5xx: "server
 // error") and a license it doesn't know, the page's.
@@ -19705,7 +19732,8 @@ function renderRaffle(){
   else if (desk16){ const t = Math.max(0, ...keys.map(b => Math.max(stamp(b), mine(b)))); sub = t ? "checked " + raffleAgoHTML(t) : "not checked yet"; }
   else if (deskOld) sub = "needs the newest FAFO download";
   else sub = bAll.length ? "your desktop app checked them " + raffleAgoHTML(Math.max(...bAll)) : Number.isFinite(checked.old) ? "your desktop app needs the newest FAFO download" : "your desktop app checks them";
-  const checkBtn = manual ? `<button class="btn btn-primary" type="button" data-act="raffle-check" disabled><span class="spin" aria-hidden="true"></span>Checking\u2026</button>`
+  // While it runs, off with aria-disabled, not disabled (which blurs it), so a keyboard's focus stays on it (a press does nothing).
+  const checkBtn = manual ? `<button class="btn btn-primary" type="button" data-act="raffle-check" aria-disabled="true"><span class="spin" aria-hidden="true"></span>Checking\u2026</button>`
     : `<button class="btn btn-primary" type="button" data-act="raffle-check"${boxes.length ? "" : ` disabled title="Add an inbox first"`}>${ic("refresh")}Check inboxes</button>`;
   const head = `<div class="view-head"><div><h1 class="view-title">Target Raffle</h1><p class="view-sub">Drawings your inboxes won \u00b7 ${sub}</p></div>${desk16 ? `<div class="view-tools">${checkBtn}</div>` : ""}</div>`;
   const banner = deskOld ? `<div class="upd-banner"><div><strong>Get the newest FAFO download to check your inboxes for wins</strong><br><span class="item-sub">This copy of FAFO can't look for Target's drawing emails. Replace your FAFO folder with the newest download; your vault, license and inboxes are kept. Wins your seller passes on, and those your other computers find, still show here.</span></div><button class="btn btn-primary btn-sm" type="button" data-act="upd-get">Get the newest FAFO</button></div>` : "";
@@ -19736,10 +19764,13 @@ function renderRaffle(){
   }
   const by = st.raffleView === "product" ? "product" : "date", q = UI.q.trim();
   const R = raffleRows(wins, told, {now, by, q}), c = R.counts;
-  const note = `<p class="rf-note">${DESK ? "FAFO looks in each inbox you've set up for Target's \u201cYou were selected in the drawing!\u201d email every time it syncs your email, and shows which account won, the product and the deadline to buy."
-    : "FAFO's desktop app looks in each inbox you've set up for Target's \u201cYou were selected in the drawing!\u201d email every time it syncs your email, and the wins it finds show here once this browser syncs."}${isPremiumOwner()
+  // A desktop before 16 has no sentence of its own: the banner above says why this copy doesn't look (as its empty state has
+  // "No drawing wins yet" alone). The seller's or the buyer's sentence still shows, and there's no empty paragraph without one.
+  const noteText = `${desk16 ? "FAFO looks in each inbox you've set up for Target's \u201cYou were selected in the drawing!\u201d email every time it syncs your email, and shows which account won, the product and the deadline to buy."
+    : deskOld ? "" : "FAFO's desktop app looks in each inbox you've set up for Target's \u201cYou were selected in the drawing!\u201d email every time it syncs your email, and the wins it finds show here once this browser syncs."}${isPremiumOwner()
     ? " A win on an account you gave a buyer also goes to their FAFO, with the product and the deadline, never the account, while Order alerts for buyers is on (Settings)."
-    : sellerLic() ? " Wins on accounts your seller gave you show the product and the deadline; the account stays with your seller." : ""}${noSync ? " Turn on sync (Settings, then Web version &amp; sync) to see your desktop app's wins here." : ""}</p>`;
+    : sellerLic() ? " Wins on accounts your seller gave you show the product and the deadline; the account stays with your seller." : ""}${noSync ? " Turn on sync (Settings, then Web version &amp; sync) to see your desktop app's wins here." : ""}`.trim();
+  const note = noteText ? `<p class="rf-note">${noteText}</p>` : "";
   const hook = raffleHookShown() && RAFFLE_HOOK.known ? `<p class="rf-note rf-hook-line">${ic("send")}<span>${RAFFLE_HOOK.set
     ? `New wins post to your Discord channel. <button class="link" type="button" data-act="raffle-hook-go">Change it in Settings</button>`
     : `Post new wins to your Discord channel too: <button class="link" type="button" data-act="raffle-hook-go">add its link in Settings</button>`}</span></p>` : "";
@@ -19758,7 +19789,7 @@ function renderRaffle(){
 }
 // Settings → Target Raffle: the license's own Discord webhook for its wins (the link lives on the worker, shown masked).
 function raffleHookSectionHTML(){
-  const H = RAFFLE_HOOK;
+  const H = RAFFLE_HOOK, off = H.acting ? ` aria-disabled="true"` : "";   // drawn again while one is under way: still off
   const pill = !H.known ? `<span class="pill">Checking\u2026</span>` : !H.set ? `<span class="pill">Off</span>`
     : H.lastError ? `<span class="pill pill-warn">${esc("Couldn't post: " + H.lastError)}</span>` : `<span class="pill pill-on">On \u00b7 posted ${plural(H.posted, "win")}</span>`;
   const post = (who) => `<div class="rf-dc"><div class="rf-dc-h"><span class="rf-dc-av" aria-hidden="true">F</span><span class="rf-dc-n">FAFO Raffle</span><span class="rf-dc-bot">APP</span></div>
@@ -19774,7 +19805,7 @@ function raffleHookSectionHTML(){
     <div class="form-grid">${fieldHTML({name:"rf_hook", label:"Discord webhook link", value:H.masked, placeholder:"https://discord.com/api/webhooks/\u2026", cls:"c6", showOpt:false, attrs:'inputmode="url" autocapitalize="off" spellcheck="false"'})}</div>
     <p class="set-note rf-hook-note">In Discord: Server Settings \u2192 Integrations \u2192 Webhooks \u2192 New Webhook \u2192 Copy Webhook URL, then paste it here.</p>
     <p class="item-sub rf-hook-msg" id="rf-hook-msg" role="status"></p>
-    <div class="set-actions"><button class="btn" type="button" data-act="raffle-hook-test">Send test</button><button class="btn btn-primary" type="button" data-act="raffle-hook-save">Save</button>${H.set ? `<button class="btn btn-danger" type="button" data-act="raffle-hook-off">Turn off</button>` : ""}</div>
+    <div class="set-actions"><button class="btn" type="button" data-act="raffle-hook-test"${off}>Send test</button><button class="btn btn-primary" type="button" data-act="raffle-hook-save"${off}>Save</button>${H.set ? `<button class="btn btn-danger" type="button" data-act="raffle-hook-off"${off}>Turn off</button>` : ""}</div>
     <h3 class="set-sub">What your Discord channel shows (sample):</h3>
     ${post(["Sample Collection: Night", "sam.sample@example.com"])}${post(["Sample Booster Bundle", "An account your seller gave you"])}`;
 }
@@ -24284,7 +24315,8 @@ document.addEventListener("click", async (e) => {
     case "raffle-check": raffleCheckAll(); break;
     case "raffle-view": if (id === "date" || id === "product"){ S.settings.raffleView = id; persist(); renderMain(); } break;
     case "raffle-copy": { const w = (S.settings.raffleWins || {})[id]; if (raffleV1(id, w) && w.src === "own") copyText(w.acct, w.acct); break; }
-    case "raffle-hook-go": { UI.view = "settings-view"; UI.q = ""; { const q = $("#q"); if (q) q.value = ""; } render(); const el = document.getElementById("s-raffle"); if (el) el.scrollIntoView({block:"start"}); break; }
+    case "raffle-hook-go": { UI.view = "settings-view"; UI.q = ""; { const q = $("#q"); if (q) q.value = ""; } render(); const el = document.getElementById("s-raffle");
+      if (el){ el.scrollIntoView({block:"start"}); const f = $('[name="rf_hook"]', el); if (f) f.focus({preventScroll:true}); } break; }
     case "raffle-hook-save": raffleHookSave(); break;
     case "raffle-hook-test": raffleHookTest(); break;
     case "raffle-hook-off": raffleHookOff(); break;
