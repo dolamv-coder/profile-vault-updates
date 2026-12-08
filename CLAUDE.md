@@ -3569,6 +3569,49 @@ feature to be able to sort out addresses").
 - The release note says apartments and spellings "usually" count as one: streets with no type keep their line-1 apartments apart.
 - Settings gain `orderSort`, this device's only.
 
+From 1.9.166 the Dashboard's Address A–Z reads the shapes the fifth review of 1.9.165 found (the owner, 2026-12-07: "Can you just
+merge what you have now then work on it after the next reset"; worked on 2026-12-08). Only the Dashboard's reading changes:
+`shareAddrKey`'s key is as it was (518,553 calls over four corpora, with and without `at` and `noUrb`, gave 1.9.165's keys).
+- **Units on a street word in Spanish** (`orderUnitsOff(x, hash)`, `orderHashUnit`): unit words come off every street line (Apt,
+  Ste, Fl, Upper…), El Camino Real's too, where 1.9.165 left them on any line whose Spanish word wasn't right after the house number
+  (every apartment there was a group of its own). A bare #N stays only on a line that ends with its Spanish word (65 Infanteria
+  Avenida #12, 12 de Octubre Calle #5, 2a Calle #12), where the number before can be the street's name and the # the house's; on
+  El Camino Real, Calle Primera or Avenida Encinas it's a unit (1234 El Camino Real #7 is the building's). `ORDER_CALLE_LEAD` is gone.
+  A dot inside a word goes first (Jig's 123 Main St Uppe.r), as the key takes it off.
+- **What could be the street** (`orderStreetish`): a part that starts with a house number (`orderHouse`: not a park's name; with a
+  name after it, `orderNamed`, not 12 B), with a number or ordinal written out or in digits and a street type (One Ocean Ter,
+  Twelve E Meadow Rd, 2nd Ave), with its street word (Calle Luna, Ave Ponce de Leon 1555), or with its number after a street type
+  (Main St 123, Hwy #59; a unit's number doesn't count: Sunset Ridge Apt 12). A name, complex or company with a street word (Pat
+  Park, Liberty Park Apartments, Lakeview Medical Center) isn't one, so beside 100 Broadway or 350 S 400 E it no longer sends the
+  address as written (1.9.165 split those, 122-158 writings per 4,000 buildings).
+- **`orderAddrDoubt(p, part)`** (`part`: the part the key took, which `shareAddrKey` now puts in `at`, "" for a box) sends an address
+  as written when more than one part could be the street (a company's line over any street: 3 Rivers Credit Union over 100
+  Broadway, Main St 123, 350 S 400 E, Calle Luna, the street first; 7 Seas Logistics over N85W16110 Appleton Ave or 1234-A Oak
+  Ridge Dr), when the key took the town or a park's name, or when a line that's only a unit is left (prep keeps one only where no
+  other part has the house: Lot 5 beside a park, #12 beside Calle Luna, 2 Flr), which the key doesn't read.
+- **The part before the state** is the town when it's a number and one word (2 Harbors, 29 Palms, 7 Points: `orderCityStreet` is
+  false), never a house number there, so its boxes, lots and houses the key can't read stay as written, each apart; a street with its
+  city on its line, or with no city line (456 Oak Ave Fort Wayne, 456 Oak Ave), has more words and counts as a street. A house's header
+  names a town written with digits (`SHARE_DIGIT_TOWN`, only in `at`), which isn't in the key.
+- **Parks** (`ORDER_PARK_NAME`: MHP, MHC, RV Park, Mobile Home…, Trailer Park…, Manufactured Home…, Campground): a park's name is never a
+  house number or the street, so its Lot, Spc or Unit lines stay, on their own line or the park's (4 Seasons MHP, Three Oaks RV Park
+  Lot 5). Lots at a park's street address (1234 Oak Ridge Rd Lot 12) are one building, as apartments are.
+- **#N lines** (`ORDER_HASH_NUM`, only a bare #N; #fl5 is Jig for Pokémon Center's floor, a unit) go only where one part could be the
+  street and it starts with a house number whose #N is a unit (100 Broadway, #4); beside a company's line, 1-A, 2do Piso, or a street
+  named by its number (65 Infanteria Avenida, #12) they stay.
+- **A state written out** is read as its code when the ZIP is that state's (`zipStateWarning`): Two Harbors, Minnesota 55616 and 88
+  Lakeview Ave Austin, Texas 78745 are read; Washington 20500 (DC's ZIP) and Indiana 15701 (a Pennsylvania town) stay as written.
+- **Known limits, all as in 1.9.165:** a company's line over a two-word street with no city line (3 Rivers Credit Union, 100
+  Broadway, NY 10006) still reads the company, as the part before the state is read as the town; so does one over a street numbered
+  in words with no type (One E Broadway); a park named Estates with digits (Lot 5, 3 Rivers Estates) reads the park; Jig for Pokémon
+  Center's Spc line on a street numbered in words (Two Penn Plaza, Spc 19) stays apart, as it could be a park's space.
+- **Checked:** the four corpora of the fifth review (3,000 to 4,000 made-up buildings each, as stores and Jig write them) gave no new
+  merges, 172 to 284 split buildings back together, and one new split (a city on the street's line, as with the code); the merge
+  fuzzers (random joins, the company and street matrix, made-up households) found none 1.9.165 didn't; crafted long addresses still
+  take a few milliseconds at most.
+- **Tests:** `address-sort.test.mjs` adds the fifth review's shapes (skipped on a page before 1.9.166, and it fails if the newest page
+  has no `orderStreetish`). Nothing gains a field.
+
 From 1.9.65, Settings → Web version & sync keeps a vault in step across the
 desktop app, the web version and other computers. The license worker stores
 one copy per license (`/vault`, D1 `vaults` and `vault_chunks`), sealed in the
