@@ -3698,13 +3698,15 @@ and a buyer sees the account only for wins in their own inboxes), right before S
   its calls hands them over as it applies them, `RAFFLE.handoff`; what it added before the press was announced then and isn't
   counted again); every check announces the wins each answer adds as it's applied (`raffleNotify` in `raffleCheckBox`, before
   the next await), so a lock or FAFO closing before a run ends loses no open win's notice (it would be kept and never
-  announced, as `raffleSkip` hides it from later checks). The exception is a past win Check inboxes found: only the button's
-  toast counts it, so one locked away before that toast is kept and listed but never announced. A win whose emails two calls
-  or runs find is announced once (`raffleFresh`), and after a parser change (a higher `RAFFLE_PV`) what a check adds on an
-  account with a win an older parse read in that mailbox is announced as the check ends, once reading that win again shows
-  whether it's the same one. The notification has one tag, so each replaces the last: it lists every win still open that this
-  FAFO announced in the last day since it was unlocked, the newest first (`RAFFLE.told`), and the toast names the new ones. A
-  desktop before 16 gets no "FAFO looks in each inbox…" under its banner; and the
+  announced, as `raffleSkip` hides it from later checks). The exception is a past win counted only by Check inboxes' toast (one
+  it found, or one an automatic check added while it ran): one locked away before that toast is kept and listed but never
+  announced. A win whose emails two calls or runs find is announced once (`raffleFresh`), and after a parser change (a higher
+  `RAFFLE_PV`), while a mailbox has a win an older parse read, a check holds its new wins out of the vault and out of its later
+  calls, and writes and announces them as it ends, once no such win is left there or it read all it could (one that stops,
+  fails or had more to read leaves them for the next check), so another email of that win isn't announced as new. The
+  notification has one tag, so each replaces the last: it lists every win still open that this FAFO announced in the last day
+  (across a lock, since FAFO started), the newest first (`RAFFLE.told`), and the toast names the one new win, or counts
+  several. A desktop before 16 gets no "FAFO looks in each inbox…" under its banner; and the
   keyboard's focus stays on Target Raffle's controls across their redraws (`raffleFocusOf` and `raffleFocusBack` in
   `renderMain`, by data-act, data-id and place), with Check inboxes and Settings' buttons marked busy by `aria-disabled`
   (`.btn[aria-disabled="true"]` looks as `disabled` did), Turn off's focus going to the link field, as does the tab's link to
