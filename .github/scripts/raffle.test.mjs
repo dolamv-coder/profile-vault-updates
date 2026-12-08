@@ -1349,6 +1349,8 @@ try {
   });
 
   await test("desktop 16: notifications: once per win, none for another email about a win already here; a win already past only a toast, after an email sync", async () => {
+    // As after a lock: the open wins earlier tests announced aren't on the notification's list (it lists those since unlock).
+    await ev(() => { window.__t.RAFFLE.told = []; });
     const n0 = (await notes()).length;
     let t0 = (await toasts()).length;
     await addMail("sam.sample@gmail.com", [dmail(7, { at: CLOCK - 2 * DAY, until: "Dec 5 at 10am CT", p: "Sample Past Tin" })]);
@@ -1390,7 +1392,8 @@ try {
     await until(async () => (await toasts()).slice(t0).some((x) => x.startsWith("Checked")), "Check inboxes");
     assert.ok((await wins())[hx(13)] && (await wins())[hx(14)]);
     assert.deepEqual((await toasts()).slice(t0).filter((x) => /drawing|Checked/.test(x)), ["You won Target's drawing: Sample Holiday Tin " + cp(0xb7) + " buy by Tue, Dec 8, 10 AM CT", "Checked 1 inbox: 1 new win"]);
-    assert.deepEqual((await notes()).slice(n0 + 1), [{ title: "You won Target's drawing", body: "Sample Holiday Tin " + cp(0xb7) + " buy by Tue, Dec 8, 10 AM CT", tag: "pv-raffle" }]);
+    // The notification replaces the last (one tag), so it lists the earlier open win too, the newest first; the toast names the new one.
+    assert.deepEqual((await notes()).slice(n0 + 1), [{ title: "2 Target drawing wins", body: "Sample Holiday Tin " + cp(0xb7) + " buy by Tue, Dec 8, 10 AM CT\nSample Night Collection " + cp(0xb7) + " buy by Tue, Dec 8, 10 AM CT", tag: "pv-raffle" }]);
     assert.equal(await winRows(), rows0 + 1);
     assert.deepEqual((await kpis()).find(([l]) => l === "Wins"), ["Wins", String(+wins0[1] + 1), false]);
   });
@@ -1927,6 +1930,186 @@ try {
     assert.ok(w[hx(94)] && w[hx(95)], "both emails kept");
     assert.deepEqual(await titles(n0), ONE, "one notification");
     assert.equal((await toasts()).slice(t0).filter((x) => /drawing/.test(x)).length, 1, "one toast");
+  });
+
+  // What an automatic check announced before Check inboxes was pressed isn't counted again by the button's toast: only what its
+  // calls apply while the button runs is handed over (the fifth review of 1.9.167). Each in a vault of its own.
+  for (const [n, past, p, before, notices] of [
+    [96, true, "Sample Past First", ["Found 1 past Target drawing win"], 0],
+    [97, false, "Sample Open First", ["You won Target's drawing: Sample Open First " + cp(0xb7) + " buy by Tue, Dec 8, 10 AM CT"], 1]]) {
+    await page.context().close();
+    await deskOpen(16);
+    await test(`desktop 16: a win the automatic check announced before Check inboxes was pressed isn't counted again (${past ? "past" : "open"})`, async () => {
+      await addInbox(INB("ibX", "x.one@gmail.com"));
+      await view();
+      await tick(6 * MIN);
+      const mail = dmail(n, { at: past ? CLOCK - DAY : CLOCK - HOUR, to: "x.one+t1@gmail.com", until: past ? "Dec 6 at 10am CT" : "Dec 8 at 10am CT", p, x: { deliveredTo: ["x.one@gmail.com"] } });
+      await answer([{ partial: true, wins: [mail] }, { partial: false, wins: [] }], "ibX");
+      const t0 = (await toasts()).length, n0 = (await notes()).length, c0 = await callsNow();
+      const said = async () => (await toasts()).slice(t0).filter((x) => /drawing|Checked/.test(x));
+      await ev(() => { window.__desk.hold = true; });
+      ev(() => window.__t.syncOneInbox(window.__t.S.inboxes.find((i) => i.id === "ibX"), true)).catch(() => {});
+      await until(() => ev(() => window.__desk.waiting.length === 1), "call 1");
+      await ev(() => window.__desk.release());   // applied before the button is pressed
+      await until(async () => (await ev(() => window.__desk.waiting.length)) === 1 && (await callsNow()) === c0 + 2, "call 2");
+      await sleep(300);
+      assert.deepEqual(await said(), before, "announced as it was applied");
+      await page.focus('#main [data-act="raffle-check"]');
+      await page.keyboard.press("Enter");
+      await until(() => ev(() => window.__t.RAFFLE.busy === "manual"), "Check inboxes");
+      await ev(() => { window.__desk.hold = false; window.__desk.release(); });
+      await until(async () => (await said()).some((x) => x.startsWith("Checked")), "the toast");
+      await idle();
+      await sleep(500);
+      assert.deepEqual(await said(), before.concat(["Checked 1 inbox: no new wins"]), p);
+      assert.equal((await notes()).length, n0 + notices, p);
+      assert.equal(await callsNow(), c0 + 2, "the button waited for the automatic check: no call of its own");
+      assert.ok((await wins())[hx(n)], p);
+    });
+  }
+
+  // The automatic run asks again before each mailbox whether this copy has caught up: an email sync meanwhile holds merges back,
+  // and a win another computer found and synced would be announced again (the fifth review of 1.9.167).
+  await page.context().close();
+  await deskOpen(16);
+  await test("desktop 16: the automatic run checks its next mailbox only from a copy that has caught up again: a win another computer synced meanwhile isn't announced", async () => {
+    await addInbox(INB("ibX", "x.one@gmail.com"));
+    await addInbox(INB("ibY", "y.two@example.com"));
+    await syncOnNow();
+    await view();
+    await tick(6 * MIN);
+    await ev(() => window.__t.syncRun());   // a round at the new time, so the run starts caught up
+    await until(async () => !(await ev(() => window.__t.SYNC.busy)), "a round now");
+    const K = hx(81), mailK = dmail(81, { at: CLOCK - HOUR, to: "y.two+t1@example.com", p: "Sample Behind Box", x: { deliveredTo: ["y.two@example.com"] } });
+    await setMail("y.two@example.com", [mailK]);
+    const t0 = (await toasts()).length, n0 = (await notes()).length, c0 = await callsNow();
+    await ev(() => { window.__desk.hold = true; });
+    ev(() => window.__t.syncOneInbox(window.__t.S.inboxes.find((i) => i.id === "ibX"), true)).catch(() => {});
+    await until(() => ev(() => window.__desk.waiting.length === 1), "X's check");
+    ev(() => window.__t.syncOneInbox(window.__t.S.inboxes.find((i) => i.id === "ibY"), true)).catch(() => {});
+    await until(() => ev(() => window.__t.RAFFLE.queue.length === 1), "Y queued");
+    // Z's email sync runs on (a round's merge waits for it) while another computer's copy with Y's win comes in.
+    await addInbox(INB("ibZ", "z.three@example.com"));
+    await ev(() => { const D = window.__desk, orig = window.pvDesktop.syncInbox; window.pvDesktop.syncInbox = (cfg) => cfg.id === "ibZ" ? new Promise((r) => { D.zDone = () => r({ ok: true, emails: [], scanned: 0 }); }) : orig(cfg); });
+    ev(() => window.__t.syncOneInbox(window.__t.S.inboxes.find((i) => i.id === "ibZ"), true)).catch(() => {});
+    const entry = { v: 1, src: "own", p: "Sample Behind Box", due: DUE8, tz: "CT", won: mailK.at, acct: "y.two+t1@example.com", af: "to", ibx: "y.two@example.com", pv: 1, at: CLOCK - 30 * MIN };
+    W.vault.record = await ev(async ({ K, entry, rev }) => {
+      const T = window.__t, st = JSON.parse(JSON.stringify(T.syncPayloadState(T.S))), now = Date.now() + 1;
+      st.settings.raffleWins = Object.assign({}, st.settings.raffleWins, { [K]: entry });
+      return await T.syncSeal(T.KEY, T.VAULT.salt, T.VAULT.iter, { format: "orbit-sync-state", v: 1, seq: rev, vid: 777, at: now, device: "Laptop", mt: { "s:raffleWins": now }, state: st });
+    }, { K, entry, rev: W.vault.rev + 1 });
+    W.vault.rev += 1;
+    const g = W.vault.gets.length;
+    await ev(() => { window.__t.syncRun(); });
+    await until(async () => W.vault.gets.length > g && !(await ev(() => window.__t.SYNC.busy)), "the round");
+    assert.equal(await ev(() => window.__t.SYNC.waiting), true, "the round waits for Z's email sync");
+    await ev(() => { window.__desk.hold = false; window.__desk.release(); });   // X's check ends
+    await until(async () => !(await ev(() => window.__t.RAFFLE.running)), "the run");
+    await sleep(1000);
+    assert.deepEqual((await callsFrom(c0)).map((c) => c.cfg.id), ["ibX"], "Y isn't checked from a copy behind");
+    assert.deepEqual(await ev(() => window.__t.RAFFLE.queue.map((q) => q.id)), ["ibY"]);
+    assert.equal(await ev(() => window.__t.RAFFLE.want.has("check")), true);
+    await ev(() => window.__desk.zDone());   // Z's email sync ends: the round that waited merges, then Y is checked
+    await until(async () => (await callsNow()) >= c0 + 2, "Y's check after the merge", 30000);
+    await idle();
+    await sleep(800);
+    const c = (await callsFrom(c0))[1];
+    assert.equal(c.cfg.id, "ibY");
+    assert.ok(c.opts.skip.includes(K), "the win another computer found is skipped");
+    assert.deepEqual(c.wins, []);
+    assert.deepEqual((await wins())[K], entry);
+    assert.equal((await notes()).length, n0, "not announced again");
+    assert.ok(!(await toasts()).slice(t0).some((x) => /drawing/.test(x)));
+    await ev(() => { window.__t.S._local.on = false; window.__t.persist(); });
+  });
+
+  // After a parser change, what a check adds on an account with a win an older parse read in that mailbox is announced as the
+  // check ends, once reading that win again shows whether it's the same one (the fifth review of 1.9.167). RAFFLE_PV 2 in this
+  // copy of the page, as the parser change's test serves it.
+  await page.context().close();
+  await deskOpen(16);
+  await test("desktop 16, a parser change (RAFFLE_PV 2): another email of a win an older parse read isn't announced; a new win on that account is, once", async () => {
+    await addInbox(INB("ibX", "x.one@gmail.com"));
+    SERVE.page = pageOf(HTML.replace("const RAFFLE_PV = 1;", "const RAFFLE_PV = 2;"));
+    try {
+      await page.reload();
+      await page.waitForFunction(() => window.__t && window.__t.DESK === true);
+      await page.waitForSelector("#lic-retry, #lic-key");
+      await ev(() => window.__t.renderLock());
+      await page.waitForSelector("#pw1");
+      await deskUnlock();
+      assert.equal(await ev(() => window.__t.RAFFLE_PV), 2);
+      await view();
+      await tick(6 * MIN);
+      const A = hx(98), B = hx(99), C = hx(100), won = CLOCK - 3 * HOUR;
+      await seedD({ [A]: { v: 1, src: "own", p: "Sample Box", due: DUE8, tz: "CT", won, acct: "x.one+t1@gmail.com", af: "to", ibx: "x.one@gmail.com", pv: 1, at: won + MIN } }, {});
+      const m = (n, at, p, until_) => dmail(n, { at, to: "x.one+t1@gmail.com", p, until: until_, x: { deliveredTo: ["x.one@gmail.com"] } });
+      // The first call brings B (another email of A's win, read by the newer parser) and C (a new win on that account); the
+      // second reads A again.
+      await answer([{ partial: true, wins: [m(99, CLOCK - HOUR, "Sample Box (Night)"), m(100, CLOCK - 2 * HOUR, "Sample Other Tin", "Dec 9 at 10am CT")] },
+        { partial: false, wins: [m(98, won, "Sample Box (Night)")] }], "ibX");
+      const t0 = (await toasts()).length, n0 = (await notes()).length;
+      await ev(() => window.__t.syncOneInbox(window.__t.S.inboxes.find((i) => i.id === "ibX"), true));
+      await idle();
+      await sleep(500);
+      const w = await wins();
+      assert.deepEqual([w[A].p, w[A].pv], ["Sample Box (Night)", 2], "the old parse read again");
+      assert.ok(w[B] && w[C], "both new emails kept");
+      const lineC = "Sample Other Tin " + cp(0xb7) + " buy by Wed, Dec 9, 10 AM CT";
+      assert.deepEqual((await notes()).slice(n0).map((x) => [x.title, x.body]), [["You won Target's drawing", lineC]]);
+      assert.deepEqual((await toasts()).slice(t0).filter((x) => /drawing/.test(x)), ["You won Target's drawing: " + lineC]);
+    } finally { SERVE.page = null; }
+  });
+
+  // One tag, so each notification replaces the last: it lists every open win announced since unlock in the last day, the newest
+  // first, so a later mailbox's or run's never takes an earlier win off the notification center (the fifth review of 1.9.167).
+  await page.context().close();
+  await deskOpen(16);
+  await test("desktop 16: wins in two mailboxes of one run, another run, then Check inboxes: each notification lists every open win since unlock; a lock starts over", async () => {
+    await addInbox(INB("ibX", "x.one@gmail.com"));
+    await addInbox(INB("ibY", "y.two@example.com"));
+    await view();
+    await tick(6 * MIN);
+    const mY = (n, p) => dmail(n, { at: CLOCK - HOUR, to: "y.two+t1@example.com", p, x: { deliveredTo: ["y.two@example.com"] } });
+    const L = (p) => p + " " + cp(0xb7) + " buy by Tue, Dec 8, 10 AM CT";
+    const got = async (from) => (await notes()).slice(from).map((x) => [x.title, x.body, x.tag]);
+    await setMail("x.one@gmail.com", [mailX(101, "Sample X Box")]);
+    await setMail("y.two@example.com", [mY(102, "Sample Y Tin")]);
+    const n0 = (await notes()).length;
+    await ev(() => { window.__desk.hold = true; });
+    ev(() => window.__t.syncOneInbox(window.__t.S.inboxes.find((i) => i.id === "ibX"), true)).catch(() => {});
+    await until(() => ev(() => window.__desk.waiting.length === 1), "X's check");
+    ev(() => window.__t.syncOneInbox(window.__t.S.inboxes.find((i) => i.id === "ibY"), true)).catch(() => {});
+    await until(() => ev(() => window.__t.RAFFLE.queue.length === 1), "Y queued");
+    await ev(() => { window.__desk.hold = false; window.__desk.release(); });
+    await idle();
+    await sleep(300);
+    assert.deepEqual(await got(n0), [["You won Target's drawing", L("Sample X Box"), "pv-raffle"],
+      ["2 Target drawing wins", L("Sample Y Tin") + "\n" + L("Sample X Box"), "pv-raffle"]], "one run, two mailboxes");
+    // Another run (X's next email sync) with one more: all three.
+    await addMail("x.one@gmail.com", [mailX(103, "Sample X Two")]);
+    const n1 = (await notes()).length;
+    await synced("ibX");
+    await sleep(300);
+    assert.deepEqual(await got(n1), [["3 Target drawing wins", [L("Sample X Two"), L("Sample Y Tin"), L("Sample X Box")].join("\n"), "pv-raffle"]], "another run");
+    // Check inboxes finds one more: four, three lines and "+ 1 more"; its toast names the new one.
+    await addMail("y.two@example.com", [mY(104, "Sample Y Two")]);
+    const n2 = (await notes()).length, t2 = (await toasts()).length;
+    await page.focus('#main [data-act="raffle-check"]');
+    await page.keyboard.press("Enter");
+    await until(async () => (await toasts()).slice(t2).some((x) => x.startsWith("Checked")), "the toast");
+    await idle();
+    assert.deepEqual(await got(n2), [["4 Target drawing wins", [L("Sample Y Two"), L("Sample X Two"), L("Sample Y Tin")].join("\n") + "\n+ 1 more", "pv-raffle"]], "Check inboxes");
+    assert.deepEqual((await toasts()).slice(t2).filter((x) => /drawing|Checked/.test(x)), ["You won Target's drawing: " + L("Sample Y Two"), "Checked 2 inboxes: 1 new win"]);
+    // A lock starts the list over.
+    await ev(() => window.__t.lock());
+    await page.waitForSelector("#pw1");
+    await deskUnlock();
+    await addMail("x.one@gmail.com", [mailX(105, "Sample After Lock")]);
+    const n3 = (await notes()).length;
+    await synced("ibX");
+    await sleep(300);
+    assert.deepEqual(await got(n3), [["You won Target's drawing", L("Sample After Lock"), "pv-raffle"]], "after a lock");
   });
   await page.context().close();
 

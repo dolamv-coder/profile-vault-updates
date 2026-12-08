@@ -19129,10 +19129,11 @@ const RAFFLE_SYNC_TROUBLE = ["offline", "error", "password", "license", "locked"
 // busy: Check inboxes ("manual"); running: the queue of automatic checks (one after each email sync); want: what waits for a
 // copy that has caught up (raffleSynced); skipIds: emails no check need read again this session (not wins, too big, cut by
 // tidy); fail: each mailbox's last check that failed; last: Check inboxes' last result; hookDone: wins the worker has answered
-// for (posted, or never will be).
+// for (posted, or never will be); handoff: what automatic checks add while Check inboxes runs, for its toast; told: the open wins
+// this FAFO announced since it was unlocked, the newest first ({k, at}), which its one notification lists (raffleNotify).
 const RAFFLE = { gen:0, busy:"", running:false, queue:[], want:new Set(), skipIds:new Set(), fail:{}, last:null,
   reporting:false, polling:false, pollAt:0, pollQuiet:0, hookBusy:false, hookDone:new Set(), hookOffAt:0, timers:{},
-  tick:null, tenAt:0, progress:"", navSig:"", again:new Set() };
+  tick:null, tenAt:0, progress:"", navSig:"", again:new Set(), handoff:null, told:[] };
 const RAFFLE_CHECKING = new Map(), RAFFLE_AT = new Map();   // mailbox -> the run checking it; mailbox -> when its last automatic check ended
 // The license's Discord webhook for its wins, as the worker answered (never the link itself: masked shows its end).
 const RAFFLE_HOOK = { known:false, set:false, posted:0, lastError:"", masked:"", at:0, busy:false, askedAt:0, acting:false };
@@ -19251,9 +19252,9 @@ function raffleApply(list, ib, skipped){
   return {added:r.added.filter(has), changed:r.changed.filter(has)};
 }
 // Checks one mailbox, through the inbox given: up to 3 calls (another only while the last was partial and found something).
-// {ok, added, changed, partial, missed, error}, {busy} (another check has the mailbox), {stopped} (locked meanwhile: nothing more
-// is written) or {skip}.
-async function raffleCheckBox(ib){
+// who: "manual" (Check inboxes) or "auto" (after an email sync). {ok, added, changed, partial, missed, error}, {busy} (another
+// check has the mailbox), {stopped} (locked meanwhile: nothing more is written) or {skip}.
+async function raffleCheckBox(ib, who){
   if (!CAN_RAFFLE || !S || !ib || !ib.password) return {skip:true};
   const box = cleanBoxKey(ib.email);
   if (RAFFLE_CHECKING.has(box)) return {busy:true};
@@ -19263,6 +19264,18 @@ async function raffleCheckBox(ib){
   const out = {ok:false, added:[], changed:[], partial:false, missed:[], error:""};
   try {
     const days = raffleDays(box, started);
+    // Accounts with a win an older parse read in this mailbox: a new email on one may be another about that win, which only
+    // reading it again (a later call) shows, so what's added on them is announced as the check ends, when raffleFresh sees both.
+    const old = new Set(), held = [], w0 = rafflePlain(S.settings.raffleWins) ? S.settings.raffleWins : {};
+    for (const k of Object.keys(w0)){ const w = w0[k]; if (raffleV1(k, w) && w.src === "own" && w.pv < RAFFLE_PV && cleanBoxKey(w.ibx) === box) old.add(w.acct); }
+    // Announced and, for an automatic check while Check inboxes runs, handed to the button's toast at once, so each is counted
+    // once: one this check added before the button was pressed was announced then, and the button's toast doesn't count it.
+    const tell = (keys) => {
+      if (!keys.length) return;
+      const manual = RAFFLE.busy === "manual";
+      if (manual && who !== "manual" && RAFFLE.handoff) RAFFLE.handoff.added.push(...keys);
+      raffleNotify(keys, manual ? {manual:true} : {auto:true});
+    };
     for (let call = 0; call < 3; call++){
       let r;
       try { r = await window.pvDesktop.findRaffleWins(raffleCfg(ib, days), {rules:RAFFLE_RULES, skip:raffleSkip()}); }
@@ -19273,13 +19286,16 @@ async function raffleCheckBox(ib){
       (Array.isArray(r.checked) ? r.checked : []).forEach(raffleSkipAdd);
       // Announced now, before the next await: from here any save keeps them, and a lock or FAFO closing before the run ends
       // would leave them kept and never announced (raffleSkip then hides them from every later check).
-      raffleNotify(a.added, RAFFLE.busy === "manual" ? {manual:true} : {auto:true});
+      const wk = S.settings.raffleWins, later = old.size ? a.added.filter(k => old.has(wk[k].acct)) : [];
+      held.push(...later);
+      tell(later.length ? a.added.filter(k => !later.includes(k)) : a.added);
       out.added.push(...a.added); out.changed.push(...a.changed);
       out.ok = r.ok === true; out.partial = !!r.partial;
       out.error = out.ok ? "" : String(r.error || "The check stopped unexpectedly.").slice(0, 400);
       out.missed = (Array.isArray(r.missed) ? r.missed : []).filter(rafflePlain).slice(0, 10).map(m => ({folder:String(m.folder || "a folder").slice(0, 120), error:String(m.error || "").slice(0, 300)}));
       if (!(out.ok && out.partial && (a.added.length || a.changed.length))) break;
     }
+    if (held.length){ const wk = rafflePlain(S.settings.raffleWins) ? S.settings.raffleWins : {}; tell(held.filter(k => Object.prototype.hasOwnProperty.call(wk, k))); }
     if (out.ok && !out.partial){
       raffleOkSet(box, started);
       // When a desktop 16 last checked this mailbox, for every device: only forward, and at most once an hour.
@@ -19311,23 +19327,19 @@ async function raffleRunQueue(){
   const vault = S, gen = RAFFLE.gen, added = [], changed = [];
   try {
     while (RAFFLE.queue.length && S === vault && RAFFLE.gen === gen && !RAFFLE.busy){
+      // Each mailbox from a copy that has caught up: a check takes a while, and an email sync meanwhile holds merges back.
+      if (!raffleCaughtUp()){ raffleWait("check"); break; }
       const q = RAFFLE.queue.shift(), ib = inboxById(q.id);
       if (!ib || !ib.password || cleanBoxKey(ib.email) !== q.box) continue;
-      const r = await raffleCheckBox(ib);
+      const r = await raffleCheckBox(ib, "auto");
       if (r.stopped) return;
       if (r.added) added.push(...r.added);
       if (r.changed) changed.push(...r.changed);
     }
   } finally { if (RAFFLE.gen === gen) RAFFLE.running = false; }
   if (S !== vault || RAFFLE.gen !== gen) return;
-  // While Check inboxes runs, what this run found is notified now (a lock before the button ends would lose it; a past win gets
-  // no toast of its own) and handed to the button, whose toast counts it and which notifies a win this run had only part of.
-  const ho = RAFFLE.busy === "manual" ? RAFFLE.handoff : null;
-  if (ho){
-    ho.added.push(...added);
-    raffleAfterRun(added, changed, {manual:true});
-    return;
-  }
+  // While Check inboxes runs, what this run found was announced, and handed to the button's toast, as each call applied it.
+  if (RAFFLE.busy === "manual"){ raffleAfterRun(added, changed, {manual:true}); return; }
   raffleAfterRun(added, changed, {auto:true});
   if (RAFFLE.queue.length && !RAFFLE.busy) raffleRunQueue();
 }
@@ -19406,7 +19418,7 @@ async function raffleCheckAll(){
           done = !RAFFLE_CHECKING.has(box) && !RAFFLE.fail[box];
           break;
         }
-        const r = await raffleCheckBox(copies[j]);
+        const r = await raffleCheckBox(copies[j], "manual");
         if (r.stopped || !alive()) return;
         if (r.busy) continue;   // taken meanwhile: waited for above
         j++;
@@ -19432,17 +19444,20 @@ async function raffleCheckAll(){
 }
 // A notice for wins this device's own apply added (never one another device found and synced): one per win, and only for one
 // no other key of this vault is about. Open ones notify (the desktop's notification, the phone, a toast); past ones only toast,
-// and not after Check inboxes (its own toast counts them).
+// and not after Check inboxes (its own toast counts them). The notification has one tag, so each replaces the last: it lists
+// every win still open that this FAFO announced in the last day since it was unlocked, the newest first (RAFFLE.told), so a
+// later one never takes an earlier win off the notification center; the toast names this call's.
 function raffleNotify(keys, how){
   if (!S || !keys || !keys.length) return;
   const wins = rafflePlain(S.settings.raffleWins) ? S.settings.raffleWins : {}, now = Date.now(), fresh = raffleFresh(keys);
   const open = fresh.filter(k => raffleOpen(wins[k], now));
   if (open.length){
-    const one = open.length === 1 ? wins[open[0]] : null;
-    const title = one ? (one.src === "own" ? "You won Target's drawing" : "Target drawing win for you") : `${open.length} Target drawing wins`;
+    RAFFLE.told = open.map(k => ({k, at:now})).concat(RAFFLE.told.filter(t => now - t.at < DAY_MS && !open.includes(t.k))).slice(0, 100);
+    const all = RAFFLE.told.map(t => t.k).filter(k => raffleV1(k, wins[k]) && raffleOpen(wins[k], now));
+    const titleOf = (l) => l.length === 1 ? (wins[l[0]].src === "own" ? "You won Target's drawing" : "Target drawing win for you") : `${l.length} Target drawing wins`;
     const line = (k) => { const w = wins[k], dt = raffleDueText(w, now); return raffleTitle(w) + (w.src === "seller" ? " \u00b7 on an account your seller gave you" : "") + (dt ? " \u00b7 " + dt.replace(/^Buy by /, "buy by ") : ""); };
-    sendAlert(title, open.slice(0, 3).map(line).join("\n") + (open.length > 3 ? `\n+ ${open.length - 3} more` : ""), "pv-raffle");
-    toast(one ? `${title}: ${line(open[0])}` : title);
+    sendAlert(titleOf(all), all.slice(0, 3).map(line).join("\n") + (all.length > 3 ? `\n+ ${all.length - 3} more` : ""), "pv-raffle");
+    toast(open.length === 1 ? `${titleOf(open)}: ${line(open[0])}` : titleOf(open));
   } else if (fresh.length && !(how && how.manual)) toast(`Found ${plural(fresh.length, "past Target drawing win")}`);
 }
 
@@ -19852,7 +19867,7 @@ function raffleReset(){
   clearInterval(RAFFLE.tick);
   for (const k of Object.keys(RAFFLE.timers)) clearTimeout(RAFFLE.timers[k].id);
   Object.assign(RAFFLE, {busy:"", running:false, queue:[], want:new Set(), skipIds:new Set(), fail:{}, last:null, reporting:false, polling:false, pollAt:0, pollQuiet:0,
-    hookBusy:false, hookDone:new Set(), hookOffAt:0, timers:{}, tick:null, tenAt:0, progress:"", navSig:"", again:new Set(), handoff:null});
+    hookBusy:false, hookDone:new Set(), hookOffAt:0, timers:{}, tick:null, tenAt:0, progress:"", navSig:"", again:new Set(), handoff:null, told:[]});
   RAFFLE_CHECKING.clear(); RAFFLE_AT.clear();
   Object.assign(RAFFLE_HOOK, {known:false, set:false, posted:0, lastError:"", masked:"", at:0, busy:false, askedAt:0, acting:false});
   RAFFLE_MEMO = null;

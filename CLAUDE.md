@@ -3681,7 +3681,9 @@ and a buyer sees the account only for wins in their own inboxes), right before S
   takes a new `src` or `v`, never a new flag on a v1 entry; `raffleTold`'s keys are `raffleWins`'; `raffleChecked`'s values are
   numbers.
 - **Multi-device:** checks, the seller's report, the buyer's poll and Discord posts run only from a copy that has caught up
-  (`raffleCaughtUp`, `raffleWait`, `raffleSynced` in `syncExclusive`'s finally); each device notifies only for wins its own
+  (`raffleCaughtUp`, `raffleWait`, `raffleSynced` in `syncExclusive`'s finally; the automatic check asks again before each
+  mailbox, as an email sync meanwhile holds merges back, and Check inboxes waits at most 20 seconds at its start, then goes
+  anyway); each device notifies only for wins its own
   apply added (`raffleNotify`); a win's folder and warning only improve (`skipped`: moved out of Spam, it's passed on); at 600
   wins a check doesn't look past the oldest kept.
 - **Discord:** Settings → Target Raffle (`#s-raffle`, after Backups; the owner: "Can you move that 'post in discord' into
@@ -3692,12 +3694,17 @@ and a buyer sees the account only for wins in their own inboxes), right before S
 - Clean emails never offers a win (`CLEAN_PROTECT`, `SPAM_KEEP`). `parseCardTable`'s byte order mark is written as an escape,
   so the page has no raw invisible character.
 - **From the review of 1.9.167:** Check inboxes' toast counts new wins as the notification does (`raffleFresh`: a second email
-  about a win already kept isn't one), also those the automatic check after an email sync finds while the button runs
-  (`RAFFLE.handoff`: that run hands them to the button for its toast); every check announces the wins each answer adds as it's
-  applied (`raffleNotify` in `raffleCheckBox`, before the next await; a past win found by Check inboxes gets no toast of its
-  own), so a lock or FAFO closing before a run ends loses none (they'd be kept and never announced, as `raffleSkip` hides them
-  from later checks), and a win whose emails two calls or runs find is announced once (`raffleFresh`); several inboxes winning
-  in one sync get a notification each, each replacing the last (one tag); a desktop before 16 gets no "FAFO looks in each inbox…" under its banner; and the
+  about a win already kept isn't one), also those the automatic check after an email sync adds while the button runs (each of
+  its calls hands them over as it applies them, `RAFFLE.handoff`; what it added before the press was announced then and isn't
+  counted again); every check announces the wins each answer adds as it's applied (`raffleNotify` in `raffleCheckBox`, before
+  the next await), so a lock or FAFO closing before a run ends loses no open win's notice (it would be kept and never
+  announced, as `raffleSkip` hides it from later checks). The exception is a past win Check inboxes found: only the button's
+  toast counts it, so one locked away before that toast is kept and listed but never announced. A win whose emails two calls
+  or runs find is announced once (`raffleFresh`), and after a parser change (a higher `RAFFLE_PV`) what a check adds on an
+  account with a win an older parse read in that mailbox is announced as the check ends, once reading that win again shows
+  whether it's the same one. The notification has one tag, so each replaces the last: it lists every win still open that this
+  FAFO announced in the last day since it was unlocked, the newest first (`RAFFLE.told`), and the toast names the new ones. A
+  desktop before 16 gets no "FAFO looks in each inbox…" under its banner; and the
   keyboard's focus stays on Target Raffle's controls across their redraws (`raffleFocusOf` and `raffleFocusBack` in
   `renderMain`, by data-act, data-id and place), with Check inboxes and Settings' buttons marked busy by `aria-disabled`
   (`.btn[aria-disabled="true"]` looks as `disabled` did), Turn off's focus going to the link field, as does the tab's link to
