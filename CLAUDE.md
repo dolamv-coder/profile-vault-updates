@@ -3693,9 +3693,11 @@ and a buyer sees the account only for wins in their own inboxes), right before S
   so the page has no raw invisible character.
 - **From the review of 1.9.167:** Check inboxes' toast counts new wins as the notification does (`raffleFresh`: a second email
   about a win already kept isn't one), also those the automatic check after an email sync finds while the button runs
-  (`RAFFLE.handoff`): that run notifies them as its check ends, as Check inboxes would (a past win gets no toast of its own),
-  so a lock before the button ends loses none, and hands them to the button, whose toast counts them and which notifies only a
-  win neither run had whole (`told`: one win's two emails, one found by each); a desktop before 16 gets no "FAFO looks in each inbox…" under its banner; and the
+  (`RAFFLE.handoff`: that run hands them to the button for its toast); every check announces the wins each answer adds as it's
+  applied (`raffleNotify` in `raffleCheckBox`, before the next await; a past win found by Check inboxes gets no toast of its
+  own), so a lock or FAFO closing before a run ends loses none (they'd be kept and never announced, as `raffleSkip` hides them
+  from later checks), and a win whose emails two calls or runs find is announced once (`raffleFresh`); several inboxes winning
+  in one sync get a notification each, each replacing the last (one tag); a desktop before 16 gets no "FAFO looks in each inbox…" under its banner; and the
   keyboard's focus stays on Target Raffle's controls across their redraws (`raffleFocusOf` and `raffleFocusBack` in
   `renderMain`, by data-act, data-id and place), with Check inboxes and Settings' buttons marked busy by `aria-disabled`
   (`.btn[aria-disabled="true"]` looks as `disabled` did), Turn off's focus going to the link field, as does the tab's link to

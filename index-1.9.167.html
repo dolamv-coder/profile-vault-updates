@@ -19271,6 +19271,9 @@ async function raffleCheckBox(ib){
       if (!rafflePlain(r)) r = {ok:false, error:"The check stopped unexpectedly.", partial:true};
       const a = raffleApply(r.wins, ib, r.skipped);
       (Array.isArray(r.checked) ? r.checked : []).forEach(raffleSkipAdd);
+      // Announced now, before the next await: from here any save keeps them, and a lock or FAFO closing before the run ends
+      // would leave them kept and never announced (raffleSkip then hides them from every later check).
+      raffleNotify(a.added, RAFFLE.busy === "manual" ? {manual:true} : {auto:true});
       out.added.push(...a.added); out.changed.push(...a.changed);
       out.ok = r.ok === true; out.partial = !!r.partial;
       out.error = out.ok ? "" : String(r.error || "The check stopped unexpectedly.").slice(0, 400);
@@ -19321,8 +19324,6 @@ async function raffleRunQueue(){
   // no toast of its own) and handed to the button, whose toast counts it and which notifies a win this run had only part of.
   const ho = RAFFLE.busy === "manual" ? RAFFLE.handoff : null;
   if (ho){
-    const wins = S.settings.raffleWins;
-    ho.told.push(...raffleFresh(added).map(k => raffleSame(k, wins[k])));
     ho.added.push(...added);
     raffleAfterRun(added, changed, {manual:true});
     return;
@@ -19355,7 +19356,6 @@ function raffleAfterRun(added, changed, how){
     raffleSoon("report", 3000); raffleSoon("hook", 3000);
   }
   if (UI.view === "raffle") renderMain();
-  raffleNotify(added, how);
 }
 // Waits up to ms for a copy that has caught up (Check inboxes doesn't wait longer), asking for a round now and then.
 async function raffleCatchUp(ms, vault){
@@ -19387,7 +19387,7 @@ async function raffleCheckAll(){
   if (!boxes.length){ toast("Add an inbox first: Store logins, then Add inbox.", "err"); return; }
   if (!CAN_RAFFLE){ if (UI.view === "raffle") renderMain(); return; }
   const vault = S, gen = RAFFLE.gen, alive = () => S === vault && RAFFLE.gen === gen;
-  RAFFLE.busy = "manual"; RAFFLE.queue = []; RAFFLE.progress = ""; RAFFLE.handoff = {added:[], changed:[], told:[]};
+  RAFFLE.busy = "manual"; RAFFLE.queue = []; RAFFLE.progress = ""; RAFFLE.handoff = {added:[], changed:[]};
   if (UI.view === "raffle") renderMain();
   const added = [], changed = [], failed = [], partial = [], missed = [];
   let n = 0;
@@ -19425,7 +19425,7 @@ async function raffleCheckAll(){
   } finally { if (RAFFLE.gen === gen){ RAFFLE.busy = ""; RAFFLE.progress = ""; } }
   if (!alive()) return;
   { const ho = RAFFLE.handoff; RAFFLE.handoff = null; if (ho) added.push(...ho.added);
-    raffleAfterRun(added, changed, {manual:true, told:new Set(ho ? ho.told : [])}); }
+    raffleAfterRun(added, changed, {manual:true}); }
   const won = raffleFresh(added).length, news = won ? plural(won, "new win") : "no new wins";
   const head = n === boxes.length ? `Checked ${plural(boxes.length, "inbox", "inboxes")}` : `Checked ${n} of ${plural(boxes.length, "inbox", "inboxes")}`;
   toast(`${head}: ${news}${failed.length ? `. Couldn't check ${failed.join(", ")}` : ""}`, n ? "" : "err");
@@ -19435,8 +19435,7 @@ async function raffleCheckAll(){
 // and not after Check inboxes (its own toast counts them).
 function raffleNotify(keys, how){
   if (!S || !keys || !keys.length) return;
-  const wins = rafflePlain(S.settings.raffleWins) ? S.settings.raffleWins : {}, now = Date.now(), told = how && how.told;
-  const fresh = raffleFresh(keys).filter(k => !(told && told.has(raffleSame(k, wins[k]))));
+  const wins = rafflePlain(S.settings.raffleWins) ? S.settings.raffleWins : {}, now = Date.now(), fresh = raffleFresh(keys);
   const open = fresh.filter(k => raffleOpen(wins[k], now));
   if (open.length){
     const one = open.length === 1 ? wins[open[0]] : null;

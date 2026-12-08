@@ -1832,6 +1832,102 @@ try {
     assert.deepEqual((await notes()).slice(n0).map((x) => x.title), ["You won Target's drawing"], "one notification");
     assert.deepEqual((await toasts()).slice(t0).filter((x) => x.startsWith("Checked")), ["Checked 2 inboxes: 1 new win"]);
   });
+
+  // Every win a check keeps is announced as its call is applied, before the next await: a lock (or FAFO closing) before the run
+  // ends would otherwise leave it kept and never announced, as raffleSkip hides it from every later check (the fourth review of
+  // 1.9.167). Each in a vault of its own.
+  const mailX = (n, p) => dmail(n, { at: CLOCK - HOUR, to: "x.one+t1@gmail.com", p, x: { deliveredTo: ["x.one@gmail.com"] } });
+  const titles = async (n0) => (await notes()).slice(n0).map((x) => x.title);
+  const lockAndBack = async () => {
+    await ev(() => window.__t.lock());
+    await page.waitForSelector("#pw1");
+    await ev(() => { window.__desk.hold = false; while (window.__desk.release) window.__desk.release(); });
+    await sleep(400);
+    await deskUnlock();
+    await sleep(1200);
+  };
+  const ONE = ["You won Target's drawing"];
+  await page.context().close();
+  await deskOpen(16);
+  await test("desktop 16: the automatic checks of two mailboxes, a lock during the second: the first's win is announced, once", async () => {
+    await addInbox(INB("ibX", "x.one@gmail.com"));
+    await addInbox(INB("ibY", "y.two@example.com"));
+    await view();
+    await tick(6 * MIN);
+    await setMail("x.one@gmail.com", [mailX(91, "Sample Queue Win")]);
+    const n0 = (await notes()).length;
+    await ev(() => { window.__desk.hold = true; });
+    ev(() => window.__t.syncOneInbox(window.__t.S.inboxes.find((i) => i.id === "ibX"), true)).catch(() => {});
+    await until(() => ev(() => window.__desk.waiting.length === 1), "X's check");
+    ev(() => window.__t.syncOneInbox(window.__t.S.inboxes.find((i) => i.id === "ibY"), true)).catch(() => {});
+    await until(() => ev(() => window.__t.RAFFLE.queue.length === 1), "Y queued");
+    await ev(() => window.__desk.release());
+    await until(() => ev(() => window.__desk.waiting.length === 1 && window.__desk.calls.length === 2), "Y's check");
+    await sleep(300);
+    assert.deepEqual(await titles(n0), ONE, "announced before the lock");
+    await lockAndBack();
+    assert.ok((await wins())[hx(91)], "kept across the lock");
+    assert.deepEqual(await titles(n0), ONE, "once, across the lock");
+  });
+  await page.context().close();
+  await deskOpen(16);
+  await test("desktop 16: Check inboxes, a lock during its second mailbox: the first's win is announced, once", async () => {
+    await addInbox(INB("ibX", "x.one@gmail.com"));
+    await addInbox(INB("ibY", "y.two@example.com"));
+    await view();
+    await setMail("x.one@gmail.com", [mailX(92, "Sample Button Win")]);
+    const n0 = (await notes()).length;
+    await ev(() => { window.__desk.hold = true; });
+    await page.focus('#main [data-act="raffle-check"]');
+    await page.keyboard.press("Enter");
+    await until(() => ev(() => window.__desk.waiting.length === 1), "X");
+    await ev(() => window.__desk.release());
+    await until(() => ev(() => window.__desk.waiting.length === 1 && window.__desk.calls.length === 2), "Y");
+    await sleep(300);
+    await lockAndBack();
+    assert.ok((await wins())[hx(92)], "kept across the lock");
+    assert.deepEqual(await titles(n0), ONE, "announced once");
+  });
+  await page.context().close();
+  await deskOpen(16);
+  await test("desktop 16: a partial call's win saved by another check's save, a lock before the run ends: announced, once", async () => {
+    await addInbox(INB("ibY", "y.two@example.com"));
+    await addInbox(INB("ibX", "x.one@gmail.com"));
+    await view();
+    await tick(6 * MIN);
+    await answer([{ partial: true, wins: [mailX(93, "Sample Partial Win")] }, { partial: false, wins: [] }], "ibX");
+    const n0 = (await notes()).length;
+    await ev(() => { window.__desk.hold = true; });
+    ev(() => window.__t.syncOneInbox(window.__t.S.inboxes.find((i) => i.id === "ibX"), true)).catch(() => {});
+    await until(() => ev(() => window.__desk.waiting.length === 1), "X's call 1");
+    await page.focus('#main [data-act="raffle-check"]');
+    await page.keyboard.press("Enter");
+    await until(() => ev(() => window.__desk.waiting.length === 2), "the button's Y call");
+    await ev(() => window.__desk.release());   // X's call 1
+    await until(() => ev(() => window.__desk.calls.length === 3 && window.__desk.waiting.length === 2), "X's call 2");
+    await ev(() => window.__desk.release());   // Y's call: its check ends and saves the vault
+    await until(() => ev(() => window.__desk.waiting.length === 1), "Y done");
+    await sleep(500);
+    await lockAndBack();
+    assert.ok((await wins())[hx(93)], "kept across the lock (saved by Y's check)");
+    assert.deepEqual(await titles(n0), ONE, "announced once");
+  });
+  await page.context().close();
+  await deskOpen(16);
+  await test("desktop 16: one win's two emails in two calls of one check: one notification, one toast", async () => {
+    await addInbox(INB("ibX", "x.one@gmail.com"));
+    await view();
+    await tick(6 * MIN);
+    await answer([{ partial: true, wins: [mailX(94, "Sample Split Calls")] }, { partial: false, wins: [mailX(95, "Sample Split Calls")] }], "ibX");
+    const n0 = (await notes()).length, t0 = (await toasts()).length;
+    await ev(() => window.__t.syncOneInbox(window.__t.S.inboxes.find((i) => i.id === "ibX"), true));
+    await idle();
+    await sleep(500);
+    const w = await wins();
+    assert.ok(w[hx(94)] && w[hx(95)], "both emails kept");
+    assert.deepEqual(await titles(n0), ONE, "one notification");
+    assert.equal((await toasts()).slice(t0).filter((x) => /drawing/.test(x)).length, 1, "one toast");
+  });
   await page.context().close();
 
   // ---- A desktop before 16
