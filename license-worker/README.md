@@ -831,6 +831,9 @@ won over 2 days ago, doesn't post.
 
 - **Send test** posts a sample win, 10 a day per license.
 - At most 200 wins post a day per license; the rest wait for the next day. One Discord refuses is tried again by the next run.
+- A win is claimed before it's posted and counts as posted only once Discord takes its message, so a request cut off partway
+  leaves no win unposted: one another request is posting answers "failed" and is tried again, and a claim whose request
+  stopped is taken over after 15 minutes (which may post that win twice).
 - The links are in `raffle_webhooks`, Send test's counts in `raffle_tests`, and which wins each license's webhook got (hashes
   only) in `raffle_posts`.
 

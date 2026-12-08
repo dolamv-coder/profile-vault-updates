@@ -483,8 +483,12 @@ alone (every store's rows of one account) from reading the whole table. Only
     ids of open wins passed to it), each posted once as an embed "🎉 Target drawing won" with Product, Won by (the account, or "An
     account your seller gave you") and Buy by (the deadline in its zone, and Discord's countdown); a win is open while its
     deadline is ahead, or with none for 2 days after it was won (`raffleOpen`). `raffle_posts` by license, email id and account
-    hash; 200 posts a day; embeds go 10 to a message, under 5,500 characters (`raffleChunks`: Discord takes 6,000); a refused
-    post gives its claims back, so the next run tries it again. A buyer's `sent` win also posts to their webhook at once.
+    hash; 200 posts a day; embeds go 10 to a message, under 5,500 characters (`raffleChunks`: Discord takes 6,000). Each claim
+    is a lease held until Discord accepts its message (`raffle_posts.sent`, in the table from the start; the review of
+    1.9.167: a request cut off between claiming and posting, by a D1 error, its client going or `waitUntil`'s 30 seconds,
+    left wins that never posted): a win another request holds answers "failed", one whose request stopped is taken over after
+    15 minutes (`RAFFLE_CLAIM_STALE_MS`; it may post twice if Discord took it just before the stop), and a refused post gives
+    back only its own call's claims, so the next run tries it again. A buyer's `sent` win also posts to their webhook at once.
     Nothing is billed or posted to the owner's channel.
   - `/admin/raffles` (each buyer's wins and open ones, the webhooks; never a product or an account); the order alerts' review
     page says the drawings' wins go on too. Tests: `e2e.mjs`'s Target drawing wins section.
@@ -3684,10 +3688,18 @@ and a buyer sees the account only for wins in their own inboxes), right before S
   401 "Your license wasn't recognized."
 - Clean emails never offers a win (`CLEAN_PROTECT`, `SPAM_KEEP`). `parseCardTable`'s byte order mark is written as an escape,
   so the page has no raw invisible character.
+- **From the review of 1.9.167:** Check inboxes' toast counts new wins as the notification does (`raffleFresh`: a second email
+  about a win already kept isn't one); a desktop before 16 gets no "FAFO looks in each inbox…" under its banner; and the
+  keyboard's focus stays on Target Raffle's controls across their redraws (`raffleFocusOf` and `raffleFocusBack` in
+  `renderMain`, by data-act, data-id and place), with Check inboxes and Settings' buttons marked busy by `aria-disabled`
+  (`.btn[aria-disabled="true"]` looks as `disabled` did), Turn off's focus going to the link field, as does the tab's link to
+  Settings.
 - **Tests:** `raffle.test.mjs` (in CI after the address sort's; it fails if the newest page has no `RAFFLE-START` block): the
   pure block in node (the reading, tidy, the sync merge of the four settings, Clean emails' protection), the web version
-  against a pretend license worker (wins seeded by sync, a seller's wins, Settings → Target Raffle, phones at 375 and 320 px),
-  and the desktop app with `window.pvDesktop` stubbed as desktop 16 and as 15.
+  against a pretend license worker (wins seeded by sync, a seller's wins, Settings → Target Raffle, the keyboard's focus,
+  phones at 375 and 320 px), and the desktop app with `window.pvDesktop` stubbed as desktop 16 and as 15 (with wins too).
+  `clean-rules.test.mjs` (`HAS_RAFFLE`) runs win emails in the Inbox and Spam through the desktop's own `scanPromos`, Scan and
+  auto-clean: none is ever offered or moved, with Clear all of Spam on and off.
 - Settings gain `raffleWins`, `raffleTold`, `raffleChecked` and `raffleSince` (which 1.9.112 syncs as they are), `raffleView`
   (this device only), and inboxes `raffleOk` (per device).
 
