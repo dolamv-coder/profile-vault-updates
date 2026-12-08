@@ -2226,6 +2226,22 @@ try {
     await ev((id) => { const ib = window.__t.S.inboxes.find((i) => i.id === id); ib.email = "pat.other.sample@gmail.com"; window.__t.persist(); window.__t.renderMain(); }, failed);
     assert.deepEqual(await raffleNotes(), before, "the mailbox is still saved, on its other copy");
     assert.deepEqual(await fixIds(), [other], "Fix password on that copy");
+    // A copy with no app password (as an import can save a Gmail dot version) isn't one a check uses: it doesn't keep the note.
+    await ev(() => { const S = window.__t.S; S.inboxes = S.inboxes.filter((i) => i.id !== "ibA" && i.id !== "ibA2"); window.__t.persist(); });
+    await addInbox(Object.assign(INB("ibP", "lee.sample@gmail.com"), { password: "" }));
+    await addInbox(INB("ibL", "leesample@gmail.com"));
+    await view();
+    await tick(6 * MIN);
+    await answer([{ ok: false, error: AUTH_ERR }], "ibL");
+    assert.deepEqual(await press(), ["Checked 0 of 1 inbox: no new wins. Couldn't check leesample@gmail.com"]);
+    assert.deepEqual(await raffleNotes(), [REFUSED("leesample@gmail.com")]);
+    assert.deepEqual(await fixIds(), ["ibL"]);
+    await ev(() => { const ib = window.__t.S.inboxes.find((i) => i.id === "ibL"); ib.email = "pat.third.sample@gmail.com"; window.__t.persist(); window.__t.renderMain(); });
+    assert.deepEqual(await raffleNotes(), [], "only a copy with no app password has the mailbox");
+    await tick(6 * MIN);
+    await answer([{ ok: true, wins: [] }], "ibL");
+    assert.deepEqual(await press(), ["Checked 1 inbox: no new wins"]);
+    assert.deepEqual(await raffleNotes(), []);
   });
 
   // A vault opened without a lock before it starts with none of the last one's Target Raffle state (the eighth review of

@@ -3710,11 +3710,12 @@ and a buyer sees the account only for wins in their own inboxes), right before S
   lock, since FAFO started; the vault keeps 600 at most), the newest first (`RAFFLE.told`), and the toast names the one new
   win, or counts several. Each vault opened starts with none of the last one's checks, notes or timers (`scheduleRaffle` runs
   `raffleReset`, so also after Erase vault or a restore while unlocked), and the tab's notes about checks name only mailboxes
-  still saved in this vault (a refused check's goes once its inbox's address is changed to another mailbox). A desktop before
-  16 gets no "FAFO looks in each inbox…" under its banner; and the keyboard's focus stays on Target Raffle's controls across
-  their redraws (`raffleFocusOf` and `raffleFocusBack` in `renderMain`, by data-act, data-id and place), with Check inboxes
-  and Settings' buttons marked busy by `aria-disabled` (`.btn[aria-disabled="true"]` looks as `disabled` did), Turn off's
-  focus going to the link field, as does the tab's link to Settings.
+  still saved in this vault (a refused check's note shows while the inbox it was refused on still has that mailbox, or another
+  copy of it with an app password does, until that copy's next check; it goes once that inbox's address is changed to another
+  mailbox or it's deleted). A desktop before 16 gets no "FAFO looks in each inbox…" under its banner; and the keyboard's focus
+  stays on Target Raffle's controls across their redraws (`raffleFocusOf` and `raffleFocusBack` in `renderMain`, by data-act,
+  data-id and place), with Check inboxes and Settings' buttons marked busy by `aria-disabled` (`.btn[aria-disabled="true"]`
+  looks as `disabled` did), Turn off's focus going to the link field, as does the tab's link to Settings.
 - **Tests:** `raffle.test.mjs` (in CI after the address sort's; it fails if the newest page has no `RAFFLE-START` block): the
   pure block in node (the reading, tidy, the sync merge of the four settings, Clean emails' protection), the web version
   against a pretend license worker (wins seeded by sync, a seller's wins, Settings → Target Raffle, the keyboard's focus,
