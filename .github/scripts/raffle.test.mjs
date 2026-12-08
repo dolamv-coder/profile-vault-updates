@@ -1806,7 +1806,8 @@ try {
   });
 
   // One win's two emails in two mailboxes: Check inboxes finds the first (Y, before X), the automatic check it waits for the
-  // second. Neither run has the whole win alone, so the button's end notifies it, once, and counts it once.
+  // second. The button's call on Y announces the win as it's applied (X's email isn't in the vault yet); X's email, which the
+  // automatic check hands to the button, then isn't a new win: one notification, and the button's toast counts it once.
   await page.context().close();
   await deskOpen(16);
   await test("desktop 16: one win's two emails, one found by Check inboxes and one by the automatic check it waited for: one notification, counted once", async () => {
@@ -1827,6 +1828,7 @@ try {
     await ev(() => window.__desk.waiting.splice(1, 1)[0]());   // the button's call on Y first
     await until(async () => !!(await wins())[hx(61)], "Y's email kept");
     await sleep(300);
+    assert.deepEqual((await notes()).slice(n0).map((x) => x.title), ["You won Target's drawing"], "announced as Y's call is applied");
     await ev(() => { window.__desk.hold = false; window.__desk.release(); });   // then X's automatic check
     await until(async () => (await toasts()).slice(t0).some((x) => x.startsWith("Checked")), "the toast");
     await idle();
@@ -2119,6 +2121,114 @@ try {
     await synced("ibX");
     await sleep(300);
     assert.deepEqual(await got(n4), [["5 Target drawing wins", [L("Sample Last One"), L("Sample Y Two"), L("Sample X Two")].join("\n") + "\n+ 2 more", "pv-raffle"]], "a deleted win isn't listed");
+  });
+
+  // The notification's list leaves out a win whose deadline passed and one announced over a day ago, and counts every open one,
+  // past 100 too (the eighth review of 1.9.167). Each in a vault of its own.
+  await page.context().close();
+  await deskOpen(16);
+  await test("desktop 16: the notification's list drops a win whose deadline passed and one announced over a day ago", async () => {
+    await addInbox(INB("ibX", "x.one@gmail.com"));
+    await view();
+    await tick(6 * MIN);
+    const got = async (from) => (await notes()).slice(from).map((x) => [x.title, x.body]);
+    const m = (n, p, until_, tag) => dmail(n, { at: CLOCK - 10 * MIN, to: `x.one+${tag}@gmail.com`, p, until: until_, x: { deliveredTo: ["x.one@gmail.com"] } });
+    const line = (p, d) => p + " " + cp(0xb7) + " buy by " + d;
+    const FAR = "Sat, Dec 12, 10 AM CT";
+    // A, open for days, and B, due in 2 hours.
+    await setMail("x.one@gmail.com", [m(301, "Sample Far Box", "Dec 12 at 10am CT", "a"), m(302, "Sample Soon Tin", "Dec 7 at 7am CT", "b")]);
+    let n = (await notes()).length;
+    await synced("ibX");
+    assert.deepEqual(await got(n), [["2 Target drawing wins", line("Sample Far Box", FAR) + "\n" + line("Sample Soon Tin", "Mon, Dec 7, 7 AM CT")]]);
+    // 3 hours on, B's deadline has passed: C's notification lists C and A.
+    await tick(3 * HOUR);
+    await addMail("x.one@gmail.com", [m(303, "Sample Third Tin", "Dec 12 at 10am CT", "c")]);
+    n = (await notes()).length;
+    await synced("ibX");
+    assert.deepEqual(await got(n), [["2 Target drawing wins", line("Sample Third Tin", FAR) + "\n" + line("Sample Far Box", FAR)]], "B's deadline passed");
+    // 25 hours on, A and C were announced over a day ago (still open): D's lists D alone.
+    await tick(25 * HOUR);
+    await addMail("x.one@gmail.com", [m(304, "Sample Fourth Box", "Dec 12 at 10am CT", "d")]);
+    n = (await notes()).length;
+    await synced("ibX");
+    assert.deepEqual(await got(n), [["You won Target's drawing", line("Sample Fourth Box", FAR)]], "a day later");
+  });
+  await page.context().close();
+  await deskOpen(16);
+  await test("desktop 16: 150 open wins at once: the notification counts them all, as the toast does, and the next win makes 151", async () => {
+    await addInbox(INB("ibX", "x.one@gmail.com"));
+    await view();
+    await tick(6 * MIN);
+    const m = (n) => dmail(n, { at: CLOCK - HOUR, to: `x.one+t${n}@gmail.com`, p: "Sample Box " + n, x: { deliveredTo: ["x.one@gmail.com"] } });
+    const list = []; for (let n = 400; n < 550; n++) list.push(m(n));
+    await answer([{ partial: false, wins: list }], "ibX");
+    const t0 = (await toasts()).length, n0 = (await notes()).length;
+    await synced("ibX");
+    const last = (x) => [x.title, x.body.split("\n").length, x.body.split("\n").pop()];
+    assert.deepEqual((await notes()).slice(n0).map(last), [["150 Target drawing wins", 4, "+ 147 more"]]);
+    assert.deepEqual((await toasts()).slice(t0).filter((x) => /drawing/.test(x)), ["150 Target drawing wins"]);
+    await answer([{ partial: false, wins: [m(600)] }], "ibX");
+    const n1 = (await notes()).length;
+    await synced("ibX");
+    assert.deepEqual((await notes()).slice(n1).map(last), [["151 Target drawing wins", 4, "+ 148 more"]]);
+  });
+
+  // A vault opened without a lock before it starts with none of the last one's Target Raffle state (the eighth review of
+  // 1.9.167): a restore while unlocked, and Erase vault then a new vault, here with an inbox of the same address, so only that
+  // reset keeps the old notes out; an inbox deleted since takes its notes with it.
+  await page.context().close();
+  await deskOpen(16);
+  await test("desktop 16: a restore while unlocked, or Erase vault then a new vault, shows none of the last one's Check inboxes notes", async () => {
+    const raffleNotes = () => page.$$eval("#main .rf-fail", (els) => els.map((e) => e.textContent.replace(/\s+/g, " ").trim()));
+    const IB = INB("ibX", "old.owner.sample@gmail.com");
+    const leave = async () => {
+      await view();
+      await tick(6 * MIN);
+      await answer([{ partial: true, wins: [], missed: [{ folder: "[Gmail]/Spam", error: "Sample refusal" }] }], "ibX");
+      const t0 = (await toasts()).length;
+      await page.click('#main [data-act="raffle-check"]');
+      await until(async () => (await toasts()).slice(t0).some((x) => x.startsWith("Checked")), "Check inboxes");
+      await idle();
+      assert.deepEqual(await raffleNotes(), ["Some wins in old.owner.sample@gmail.com weren't read yet: press Check inboxes again.", "Couldn't check [Gmail]/Spam in old.owner.sample@gmail.com"]);
+    };
+    await addInbox(IB);
+    await ev(() => window.__t.persist());
+    await sleep(300);
+    const backup = await ev(() => JSON.stringify(window.__t.VAULT));   // a backup with the inbox
+    await leave();
+    await ev(() => { const S = window.__t.S; S.inboxes = S.inboxes.filter((i) => i.id !== "ibX"); window.__t.persist(); window.__t.renderMain(); });
+    assert.deepEqual(await raffleNotes(), [], "an inbox deleted since: its notes go");
+    await addInbox(IB);
+    // Restored while unlocked, the inbox in the backup too.
+    await ev(() => { window.__t.UI.view = "settings-view"; window.__t.render(); });
+    await page.click('[data-act="settings-restore"]');
+    await page.waitForSelector("#rs-text");
+    await page.fill("#rs-text", backup);
+    await page.fill("#rs-pw", PW);
+    await page.click("#rs-go");
+    await page.waitForSelector("#cf-go");
+    await page.click("#cf-go");
+    await until(async () => (await toasts()).some((x) => x.startsWith("Restored")), "the restore", 20000);
+    await ev(() => window.__t.quiet());
+    assert.equal(await ev(() => window.__t.RAFFLE.last), null);
+    await view();
+    assert.deepEqual(await raffleNotes(), [], "after the restore");
+    // Erase vault, then a new vault with an inbox of the same address.
+    await leave();
+    await ev(() => { window.__t.UI.view = "settings-view"; window.__t.render(); });
+    await page.click('[data-act="settings-erase"]');
+    await page.waitForSelector("#cw");
+    await page.fill("#cw", "ERASE");
+    await page.click("#cf-go");
+    await page.waitForSelector("#pw2", { timeout: 15000 });
+    await page.waitForFunction(() => document.activeElement && document.activeElement.id === "pw1");
+    await page.fill("#pw1", PW); await page.fill("#pw2", PW); await page.click("#lock-go");
+    await page.waitForSelector('#side [data-id="orders"]', { state: "attached", timeout: 30000 });
+    await ev(() => { window.__t.quiet(); window.__t.S.settings.autoLockMin = 0; window.__t.persist(); });
+    assert.equal(await ev(() => window.__t.RAFFLE.last), null);
+    await addInbox(IB);
+    await view();
+    assert.deepEqual(await raffleNotes(), [], "the new vault");
   });
   await page.context().close();
 

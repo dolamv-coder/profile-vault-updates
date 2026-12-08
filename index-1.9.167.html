@@ -19447,8 +19447,8 @@ function raffleNotify(keys, how){
   const wins = rafflePlain(S.settings.raffleWins) ? S.settings.raffleWins : {}, now = Date.now(), fresh = raffleFresh(keys);
   const open = fresh.filter(k => raffleOpen(wins[k], now));
   if (open.length){
-    RAFFLE.told = open.map(k => ({k, at:now})).concat(RAFFLE.told.filter(t => now - t.at < DAY_MS && !open.includes(t.k))).slice(0, 100);
-    const all = RAFFLE.told.map(t => t.k).filter(k => raffleV1(k, wins[k]) && raffleOpen(wins[k], now));
+    RAFFLE.told = open.map(k => ({k, at:now})).concat(RAFFLE.told.filter(t => now - t.at < DAY_MS && !open.includes(t.k) && raffleV1(t.k, wins[t.k]) && raffleOpen(wins[t.k], now))).slice(0, RAFFLE_MAX);
+    const all = RAFFLE.told.map(t => t.k);
     const titleOf = (l) => l.length === 1 ? (wins[l[0]].src === "own" ? "You won Target's drawing" : "Target drawing win for you") : `${l.length} Target drawing wins`;
     const line = (k) => { const w = wins[k], dt = raffleDueText(w, now); return raffleTitle(w) + (w.src === "seller" ? " \u00b7 on an account your seller gave you" : "") + (dt ? " \u00b7 " + dt.replace(/^Buy by /, "buy by ") : ""); };
     sendAlert(titleOf(all), all.slice(0, 3).map(line).join("\n") + (all.length > 3 ? `\n+ ${all.length - 3} more` : ""), "pv-raffle");
@@ -19768,8 +19768,9 @@ function renderRaffle(){
     notes.push(`<div class="note note-warn rf-fail"><span>Couldn't check <strong>${esc(f.email)}</strong>: ${esc(auth ? "the email or app password was refused." : me.text)}</span>${auth ? `<button class="link" type="button" data-act="edit-inbox" data-id="${esc(ib.id)}">Fix password</button>` : ""}</div>`);
   }
   if (desk16 && RAFFLE.last){
-    RAFFLE.last.partial.forEach(em => notes.push(`<div class="note note-warn rf-fail"><span>Some wins in <strong>${esc(em)}</strong> weren't read yet: press Check inboxes again.</span></div>`));
-    RAFFLE.last.missed.forEach(m => notes.push(`<div class="note note-warn rf-fail"><span>Couldn't check ${esc(m.folder)} in <strong>${esc(m.email)}</strong></span></div>`));
+    const here = (em) => (S.inboxes || []).some(i => cleanBoxKey(i.email) === cleanBoxKey(em));
+    RAFFLE.last.partial.filter(here).forEach(em => notes.push(`<div class="note note-warn rf-fail"><span>Some wins in <strong>${esc(em)}</strong> weren't read yet: press Check inboxes again.</span></div>`));
+    RAFFLE.last.missed.filter(m => here(m.email)).forEach(m => notes.push(`<div class="note note-warn rf-fail"><span>Couldn't check ${esc(m.folder)} in <strong>${esc(m.email)}</strong></span></div>`));
   }
   if (manual) notes.push(`<p class="rf-note rf-prog" role="status"><span class="spin" aria-hidden="true"></span><span id="rf-progress">${esc(RAFFLE.progress || "Checking\u2026")}</span></p>`);
   const web = !DESK, noSync = web && !syncOn();
@@ -19834,7 +19835,9 @@ function raffleHookSectionHTML(){
 
 // ---- As time passes, and at unlock and lock
 function scheduleRaffle(){
-  clearInterval(RAFFLE.tick);
+  // As at a lock: a vault opened without one before it (Erase vault then a new one, a restore while unlocked, a license removed
+  // or turned off) starts with none of the last one's checks, notes or timers; a run of it still going stops (RAFFLE.gen).
+  raffleReset();
   if (!S) return;
   RAFFLE.tick = setInterval(raffleTick, 30000);
   RAFFLE.tenAt = Date.now();

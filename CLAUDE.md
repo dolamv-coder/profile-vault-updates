@@ -3702,15 +3702,18 @@ and a buyer sees the account only for wins in their own inboxes), right before S
   (one it found, or one an automatic check added while it ran): one locked away before that toast is kept and listed but never
   announced. A win whose emails two calls or runs find is announced once (`raffleFresh`). A known limit for a page that raises
   `RAFFLE_PV`: a check reads the older parse's wins again with the rest, 200 a call, newest first, so another email of such a
-  win that comes in an earlier call than the win's own (a mailbox with over 200 wins in its look-back) reads as a new win and
-  is announced; holding new wins out of the vault until then, tried in review rounds 5 to 7, could keep a busy mailbox's wins
-  out for good, so that page decides how to handle it. The notification has one tag, so each replaces the last: it lists every
-  win still open that this FAFO announced in the last day (across a lock, since FAFO started), the newest first
-  (`RAFFLE.told`), and the toast names the one new win, or counts several. A desktop before 16 gets no "FAFO looks in each
-  inbox…" under its banner; and the keyboard's focus stays on Target Raffle's controls across their redraws (`raffleFocusOf`
-  and `raffleFocusBack` in `renderMain`, by data-act, data-id and place), with Check inboxes and Settings' buttons marked busy
-  by `aria-disabled` (`.btn[aria-disabled="true"]` looks as `disabled` did), Turn off's focus going to the link field, as does
-  the tab's link to Settings.
+  win that comes in an earlier call than the win's own (when the check needs more than one call: over 200 wins to read, or a
+  call that ran out of its 120 seconds before the win's own email, as on a slow server or for one in Trash or Spam, which are
+  read after the main folder) reads as a new win and is announced; holding new wins out of the vault until then, tried in
+  review rounds 5 to 7, could keep a busy mailbox's wins out for good, so that page decides how to handle it. The notification
+  has one tag, so each replaces the last: it lists every win still open that this FAFO announced in the last day (across a
+  lock, since FAFO started; the vault keeps 600 at most), the newest first (`RAFFLE.told`), and the toast names the one new
+  win, or counts several. Each vault opened starts with none of the last one's checks, notes or timers (`scheduleRaffle` runs
+  `raffleReset`, so also after Erase vault or a restore while unlocked), and Check inboxes' notes name only this vault's
+  inboxes. A desktop before 16 gets no "FAFO looks in each inbox…" under its banner; and the keyboard's focus stays on Target
+  Raffle's controls across their redraws (`raffleFocusOf` and `raffleFocusBack` in `renderMain`, by data-act, data-id and
+  place), with Check inboxes and Settings' buttons marked busy by `aria-disabled` (`.btn[aria-disabled="true"]` looks as
+  `disabled` did), Turn off's focus going to the link field, as does the tab's link to Settings.
 - **Tests:** `raffle.test.mjs` (in CI after the address sort's; it fails if the newest page has no `RAFFLE-START` block): the
   pure block in node (the reading, tidy, the sync merge of the four settings, Clean emails' protection), the web version
   against a pretend license worker (wins seeded by sync, a seller's wins, Settings → Target Raffle, the keyboard's focus,
