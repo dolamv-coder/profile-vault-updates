@@ -3654,6 +3654,43 @@ merge what you have now then work on it after the next reset"; worked on 2026-12
 - **Tests:** `address-sort.test.mjs` adds the fifth review's shapes (skipped on a page before 1.9.166, and it fails if the newest page
   has no `orderStreetish`). Nothing gains a field.
 
+From 1.9.167 the app has **Target Raffle** (the owner's request, 2026-12-07, with their answers: a new download is OK, the
+website shows what desktops found, inboxes are checked on every sync and with a button, never an "Ordered" status, wins only,
+and a buyer sees the account only for wins in their own inboxes), right before Settings ("Raffle" in the phone's tabs).
+- **Where wins come from:** desktop 16 checks each mailbox after its email sync (once in 5 minutes) and with Check inboxes
+  (`raffleCheckBox`, `findRaffleWins` with `RAFFLE_RULES` and `raffleSkip`); the page decides what a win is and reads the
+  product, the deadline (its zone and year: `raffleDueFrom`), when it was won (the server's INTERNALDATE decides: `raffleWonAt`)
+  and the account (`raffleAccount`: from To is `af:"to"`, else `"guess"`), in the pure block `RAFFLE-START`…`RAFFLE-END`
+  (`raffleWinFrom`). Wins on accounts the seller gave a buyer: the seller's FAFO reports them (`reportRaffleWins`, Order alerts
+  for buyers on, only `af:"to"`, never one found in Spam unconfirmed, a product carrying the account sent blank) and the
+  buyer's FAFO polls them (`pollSellerRaffle`, `GET /raffles`, `raffleSince`, merged by the pure `raffleMergeSeller`): the
+  product and the deadline only.
+- **The data:** settings `raffleWins` (`{key: {v:1, src:"own"|"seller", …}}`), `raffleTold` (the seller's results),
+  `raffleChecked` (per mailbox when a desktop 16 last checked it, and `old` from desktops before 16), all merged per entry, and
+  `raffleSince`; `raffleView` this device only (`LOCAL_SETTINGS`); inboxes `raffleOk` per device (`SYNC_DEVICE_FIELDS`).
+  **Rules every later page keeps** (devices keep 1.9.167 for weeks): every `raffleWins` entry keeps a finite `won` in ms; 600
+  entries and 60 days never change (more goes under a new key); tidy (`raffleTidy`) deletes only by those and never rewrites
+  what it doesn't know (`raffleV1` is only for acting); a new kind of entry, or a new reason not to pass a win on or post it,
+  takes a new `src` or `v`, never a new flag on a v1 entry; `raffleTold`'s keys are `raffleWins`'; `raffleChecked`'s values are
+  numbers.
+- **Multi-device:** checks, the seller's report, the buyer's poll and Discord posts run only from a copy that has caught up
+  (`raffleCaughtUp`, `raffleWait`, `raffleSynced` in `syncExclusive`'s finally); each device notifies only for wins its own
+  apply added (`raffleNotify`); a win's folder and warning only improve (`skipped`: moved out of Spam, it's passed on); at 600
+  wins a check doesn't look past the oldest kept.
+- **Discord:** Settings → Target Raffle (`#s-raffle`, after Backups; the owner: "Can you move that 'post in discord' into
+  setting"): the link (kept on the worker, shown masked), Send test, Save, Turn off and sample posts; the tab says whether new
+  wins post. Every device posts its open wins through `POST /raffles/mine` (`raffleHookReport`); the worker posts each once.
+  The worker's 400 and 429 words show as they are; a 5xx is "The license server couldn't take it just now. Try again." and a
+  401 "Your license wasn't recognized."
+- Clean emails never offers a win (`CLEAN_PROTECT`, `SPAM_KEEP`). `parseCardTable`'s byte order mark is written as an escape,
+  so the page has no raw invisible character.
+- **Tests:** `raffle.test.mjs` (in CI after the address sort's; it fails if the newest page has no `RAFFLE-START` block): the
+  pure block in node (the reading, tidy, the sync merge of the four settings, Clean emails' protection), the web version
+  against a pretend license worker (wins seeded by sync, a seller's wins, Settings → Target Raffle, phones at 375 and 320 px),
+  and the desktop app with `window.pvDesktop` stubbed as desktop 16 and as 15.
+- Settings gain `raffleWins`, `raffleTold`, `raffleChecked` and `raffleSince` (which 1.9.112 syncs as they are), `raffleView`
+  (this device only), and inboxes `raffleOk` (per device).
+
 From 1.9.65, Settings → Web version & sync keeps a vault in step across the
 desktop app, the web version and other computers. The license worker stores
 one copy per license (`/vault`, D1 `vaults` and `vault_chunks`), sealed in the
