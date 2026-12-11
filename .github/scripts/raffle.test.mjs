@@ -698,7 +698,7 @@ const EXPOSE = "\nwindow.__t = {get S(){ return S; }, get UI(){ return UI; }, ge
   + " get OALERT(){ return OALERT; }, get KEY(){ return KEY; }, get VAULT(){ return VAULT; }, get MODE(){ return MODE; }, set MODE(v){ MODE = v; }, RAFFLE_RULES, RAFFLE_PV, RAFFLE_RULES_KEY, CAN_RAFFLE,"
   + " persist, render, renderMain, renderLock, lock, keepTypedLic, refreshPremium, isPremiumOwner, syncUnits, syncPayloadState, syncSeal, syncRun, raffleTick, raffleDropSeller,"
   + " raffleHookReport, loadRaffleHook, raffleCheckAll, raffleRows, syncOneInbox, stamp: (e) => \"b\" + syncHash(cleanBoxKey(e)),"
-  + " get INTEREST(){ return INTEREST; }, planOrderImport, raffleCaughtUp, interestItems, refreshInterests, raffleMarkOrders, reportOrderAlerts, openSendToBuyer, syncMerge, raffleHeld, reportSharedOrders, renderSide, parseOrderEmail, shareAddrKey,"
+  + " get INTEREST(){ return INTEREST; }, planOrderImport, raffleCaughtUp, interestItems, refreshInterests, raffleMarkOrders, reportOrderAlerts, openSendToBuyer, syncMerge, raffleHeld, reportSharedOrders, renderSide, parseOrderEmail, shareAddrKey, cleanBoxKey,"
   + " quiet(){ clearInterval(RAFFLE.tick); for (const k of Object.keys(RAFFLE.timers)) clearTimeout(RAFFLE.timers[k].id); RAFFLE.timers = {}; }};";
 const pageOf = (html) => html.replace(END, EXPOSE + END);
 const PAGE = pageOf(HTML);
@@ -2314,14 +2314,20 @@ try {
 
   await test("desktop 16, the owner's FAFO: Send to buyer asks before a drawing win's purchase: Don't send, the others only, or a regular checkout sent anyway and never marked again (1.9.168)", async () => {
     const dlg = async () => { await page.waitForSelector(".layer:not([inert]) #cf-go"); return [await text(".layer:not([inert]) .panel-head h2"), await text(".layer:not([inert]) [data-cf-no]"), await text(".layer:not([inert]) #cf-go")]; };
-    await ev(() => window.__t.openSendToBuyer(new Set(["o-raffle"])));
-    assert.deepEqual(await dlg(), ["This is a Target drawing win's purchase", "Don't send", "It's a regular checkout: send it"]);
-    // It names the order, and its confirm takes a press only after a moment, the cursor starting on Don't send (the third review).
+    // Its confirm takes a press only after a moment, and looks it until then (aria-disabled): a press at once, made in the page so
+    // it can't come late, doesn't take (the third and fourth reviews).
+    const early = await ev(() => {
+      window.__t.openSendToBuyer(new Set(["o-raffle"]));
+      const b = document.querySelector(".layer:not([inert]) #cf-go"), held = b.getAttribute("aria-disabled");
+      b.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true, detail: 1 }));
+      return held;
+    });
+    assert.equal(early, "true", "its confirm looks held");
+    assert.deepEqual(await dlg(), ["This is a Target drawing win's purchase", "Don't send", "It's a regular checkout: send it"], "too soon: the press didn't take");
+    // It names the order, the cursor starting on Don't send (the third review).
     assert.ok((await text(".layer:not([inert]) .panel-body")).startsWith("#912000000000101 (Pok" + cp(0xe9) + "mon Trading Card Game: Sample Booster Bundle). It was bought on the account that won the drawing"), await text(".layer:not([inert]) .panel-body"));
     await page.waitForFunction(() => document.activeElement && document.activeElement.matches("[data-cf-no]"));
-    await page.click(".layer:not([inert]) #cf-go");
-    await sleep(200);
-    assert.ok(await page.$(".layer:not([inert]) #cf-go"), "too soon: the press didn't take");
+    await page.waitForFunction(() => !document.querySelector(".layer:not([inert]) #cf-go").hasAttribute("aria-disabled"), null, { timeout: 3000 });   // then it looks ready
     await page.click(".layer:not([inert]) [data-cf-no]");
     await sleep(400);
     assert.equal(await page.$(".layer:not([inert]) #sb-send"), null, "nothing sent, nothing opened");
@@ -2386,7 +2392,7 @@ try {
     // names it (the third review: an identical one was answered unread).
     await page.waitForSelector(`${DLG}, ${SBW}`);
     assert.ok(await page.$(DLG), "asked about the next order of that win");
-    assert.equal(await text(".layer:not([inert]) .panel-head h2"), "This order is the win's purchase now");
+    assert.equal(await text(".layer:not([inert]) .panel-head h2"), "#912000000000102 is the win's purchase now");
     assert.ok((await text(".layer:not([inert]) .panel-body")).startsWith("#912000000000102 (Pok" + cp(0xe9) + "mon Trading Card Game: Sample Booster Bundle): with the order you said is a regular checkout sent as such, this is now the purchase of that win."), await text(".layer:not([inert]) .panel-body"));
     assert.equal(await text(".layer:not([inert]) [data-cf-no]"), "Send the others only");
     await page.click(".layer:not([inert]) [data-cf-no]");
@@ -2406,19 +2412,33 @@ try {
 
   await test("desktop 16, the owner's FAFO: a double click, or a second press soon after, on It's a regular checkout answers nothing in what opens under it (1.9.168)", async () => {
     await sendOrders();
-    // Two orders of one win: the follow-up question opens where the first one was, its confirm under the pointer.
+    // Two orders of one win. The presses are made in the page, on the follow-up's own confirm, so none lands elsewhere or late
+    // (the fourth review: a real double click's second click missed it, as it opens a little lower, and a press meant to come
+    // within its 1-second hold could come after it on a busy machine).
     await ev(() => window.__t.openSendToBuyer(new Set(["o-raffle", "o-again"])));
     await page.waitForSelector(DLG);
     await sleep(700);
-    await page.dblclick(DLG);
-    await page.waitForSelector(`${DLG}, ${SBW}`);
-    await sleep(300);
-    assert.equal(await text(".layer:not([inert]) .panel-head h2"), "This order is the win's purchase now", "the double click's second click didn't answer it");
+    const r0 = await ev(async () => {
+      const q = () => document.querySelector(".layer:not([inert]) #cf-go"), wait = (ms) => new Promise((res) => setTimeout(res, ms));
+      const click = (b, detail) => b.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true, detail }));
+      const first = q();
+      click(first, 1);   // o-raffle: a regular checkout
+      let b = null;
+      for (let i = 0; i < 400 && !b; i++){ const x = q(); if (x && x !== first) b = x; else await wait(5); }
+      if (!b) return "no follow-up";
+      const t0 = performance.now(), title = document.querySelector(".layer:not([inert]) .panel-head h2").textContent, held = b.getAttribute("aria-disabled");
+      click(b, 2);   // the double click's second click, on its confirm
+      await wait(50);
+      const dbl = q() === b;
+      await wait(700 - (performance.now() - t0));   // a press about 700 ms on: within its 1-second hold
+      click(b, 1);
+      await wait(50);
+      return [title, held, dbl, q() === b, b.getAttribute("aria-disabled")];
+    });
+    assert.deepEqual(r0, ["#912000000000102 is the win's purchase now", "true", true, true, "true"], "neither the double click's second click nor a press 700 ms on answered it, and it looks held");
     assert.equal(await page.evaluate(() => document.activeElement && document.activeElement.textContent.trim()), "Send the others only", "the cursor starts on the other button");
-    // A second deliberate press soon after (within its 1-second hold): its confirm doesn't take one yet.
-    await page.click(DLG);
-    await sleep(200);
-    assert.equal(await text(".layer:not([inert]) .panel-head h2"), "This order is the win's purchase now");
+    await page.waitForFunction(() => !document.querySelector(".layer:not([inert]) #cf-go").hasAttribute("aria-disabled"), null, { timeout: 3000 });   // past its hold it looks ready
+    assert.equal(await text(".layer:not([inert]) .panel-head h2"), "#912000000000102 is the win's purchase now");
     await page.click(".layer:not([inert]) [data-cf-no]");
     await page.waitForSelector(SBW);
     assert.equal(await text(".layer:not([inert]) .panel-head h2"), "Send 1 order to a buyer");
@@ -2442,6 +2462,40 @@ try {
     assert.deepEqual(r, [true, false]);
     await page.click(".layer:not([inert]) [data-close]");
     await page.waitForFunction(() => !document.querySelector(".layer:not([inert]) #sb-send"));
+    await ev(() => { window.__t.S.orders = []; window.__t.persist(); });
+  });
+
+  await test("desktop 16, the owner's FAFO: three orders of one win: each question about the win's next order names it, so the third reads as another, and its confirm looks held at first (1.9.168)", async () => {
+    await sendOrders();
+    const won1 = (await wins())[G(1)].won, BB = "Pok" + cp(0xe9) + "mon Trading Card Game: Sample Booster Bundle";
+    const third = await ordOf("o-third", { orderNo: "912000000000105", item: BB, sentTo: "sam.sample+t1@gmail.com", mailAt: won1 + 2 * HOUR, rck: CLOCK });
+    await ev((o) => { const T = window.__t; T.S.orders.push(o); T.persist(); }, third);
+    // Each question as it opens (read in the page, as the confirm looks held only for its first second), then answered "regular".
+    const ask = () => ev(async () => {
+      const q = () => document.querySelector(".layer:not([inert]) #cf-go"), wait = (ms) => new Promise((res) => setTimeout(res, ms));
+      const was = q();
+      if (was){ await wait(Math.max(0, 1100 - (performance.now() - window.__askAt))); was.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true, detail: 1 })); }
+      let b = null;
+      for (let i = 0; i < 400 && !b; i++){ const x = q(); if (x && x !== was) b = x; else if (document.querySelector(".layer:not([inert]) #sb-send")) return null; else await wait(5); }
+      if (!b) return "none";
+      window.__askAt = performance.now();
+      const L = b.closest(".layer");
+      return [L.querySelector(".panel-head h2").textContent, L.querySelector(".panel-body").textContent.slice(0, 120), b.getAttribute("aria-disabled"), L.querySelector("[data-cf-no]").textContent];
+    });
+    await ev(() => { window.__askAt = performance.now(); window.__t.openSendToBuyer(new Set(["o-raffle", "o-again", "o-third"])); });
+    const q1 = await ev(() => { const L = document.querySelector(".layer:not([inert])"); return [L.querySelector(".panel-head h2").textContent, L.querySelector("#cf-go").getAttribute("aria-disabled")]; });
+    assert.deepEqual(q1, ["This is a Target drawing win's purchase", "true"]);
+    const q2 = await ask(), q3 = await ask();
+    const B = (no, said) => "#" + no + " (Pok" + cp(0xe9) + "mon Trading Card Game: Sample Booster Bundle): with " + said + " sent as such, this is now the purchase of that win.";
+    assert.deepEqual(q2, ["#912000000000102 is the win's purchase now", B("912000000000102", "the order you said is a regular checkout").slice(0, 120), "true", "Send the others only"]);
+    assert.deepEqual(q3, ["#912000000000105 is the win's purchase now", B("912000000000105", "the 2 orders you said are regular checkouts").slice(0, 120), "true", "Send the others only"]);
+    assert.notEqual(q3[0], q2[0], "the third question's title isn't the second's");
+    await page.click(".layer:not([inert]) [data-cf-no]");
+    await page.waitForSelector(SBW);
+    assert.equal(await text(".layer:not([inert]) .panel-head h2"), "Send 2 orders to a buyer");
+    await page.click(".layer:not([inert]) [data-close]");
+    await page.waitForFunction(() => !document.querySelector(".layer:not([inert]) #sb-send"));
+    assert.deepEqual(await ev(() => window.__t.S.orders.map((o) => [o.id, o.raffle || "", !!o.raffleNot])), [["o-raffle", G(1), false], ["o-again", "", false], ["o-other", "", false], ["o-third", "", false]], "nothing changed until Send");
     await ev(() => { window.__t.S.orders = []; window.__t.persist(); });
   });
 
@@ -3437,15 +3491,28 @@ try {
     // An email sync brings the purchase and its win.
     await addMail("sam.sample@gmail.com", [dmail(86, { at: CLOCK - 30 * MIN, p: "Sample Window Box", until: "Dec 9 at 10am CT" })]);
     await queueMail([omail(912000000000814, "Sample Window Box", CLOCK - 10 * MIN)]);
+    // Another mailbox, with no order held, queued first: it waits for a round, and doesn't keep the held one's check waiting.
+    await addInbox(INB("ibC", "pat.sample@gmail.com"));
+    await ev(() => { const T = window.__t; T.RAFFLE.queue.push({ id: "ibC", box: T.cleanBoxKey("pat.sample@gmail.com") }); });
     const n = await callsNow();
     await ev(() => window.__t.syncOneInbox(window.__t.S.inboxes.find((i) => i.id === "ibA"), true));
     await until(async () => (await callsNow()) > n, "its check, with the window still open", 15000);
-    await idle();
+    await until(() => ev(() => { const T = window.__t; return !T.RAFFLE.running && T.RAFFLE_CHECKING.size === 0; }), "the held mailbox's check", 20000);
     const o = await ord("912000000000814");
     assert.deepEqual([o.raffle, typeof o.rck], [hx(86), "number"]);
+    const calls = await callsFrom(n);
+    assert.ok(calls.length > 0 && calls.every((c) => c.cfg.id === "ibA"), "only the held mailbox: " + calls.map((c) => c.cfg.id));
+    assert.deepEqual(await ev(() => window.__t.RAFFLE.queue.map((q) => q.id)), ["ibC"], "the other one waits");
+    assert.ok(await ev(() => window.__t.RAFFLE.want.has("check")), "for a round");
     await sleep(400);
     assert.ok(!sentNos(a0).includes("912000000000814"));
     assert.ok(await page.$(".layer:not([inert])"), "the window is still open");
+    // Once the window closes, a round merges the other device's save and the other mailbox's check goes.
+    await page.keyboard.press("Escape");
+    await until(async () => !(await page.$(".layer")), "the window closed");
+    await ev(() => window.__t.syncRun());
+    await until(async () => (await callsFrom(n)).some((c) => c.cfg.id === "ibC"), "the other mailbox's check, once a round caught up", 15000);
+    await idle();
     W.premium = { premium: false, owner: false }; W.accounts = [];
   });
   await page.context().close();

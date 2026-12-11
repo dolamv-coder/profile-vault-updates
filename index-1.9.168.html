@@ -5190,6 +5190,9 @@ function confirmDialog(o){
         $("[data-cf-no]", panel).addEventListener("click", () => { no = true; });
         if (cw) cw.addEventListener("input", () => { go.disabled = cw.value.trim() !== o.typeWord; });
         go.addEventListener("click", () => { if (o.hold && performance.now() - t0 < o.hold) return; done = true; resolve(true); close(); });
+        // Held, it looks it (aria-disabled), so a press it drops doesn't read as one that didn't register (the fourth review of
+        // 1.9.168: pressed again past the hold, it answered the next question, which looked the same, unread).
+        if (o.hold){ go.setAttribute("aria-disabled", "true"); setTimeout(() => go.removeAttribute("aria-disabled"), Math.max(0, o.hold - (performance.now() - t0))); }
       }
     });
   });
@@ -13830,12 +13833,13 @@ function openSendToBuyer(ids, unmark, left){
   const raffledOs = (S.orders || []).filter(o => ids.has(o.id) && o.orderNo && !o.fromSeller && markOf(o) && !(o.shareTold && o.shareTold.id));
   if (!raffledOs.length){ sendToBuyerWindow(ids, left, unmark); return; }
   const n = raffledOs.length, one = n === 1, rest = ids.size > n, vault = S, again = unmark.size > 0;
-  // Which orders it's about, so a question asked again reads as another (the third review: an identical second question was
-  // answered unread by a second Enter or click).
+  // Which orders it's about, in the title too, so each question asked again reads as another (the third review: an identical
+  // second question was answered unread by a second Enter or click; the fourth: from the third on, they looked the same again).
   const which = raffledOs.slice(0, 3).map(o => `#${o.orderNo} (${o.item || "Order"})`).join(", ") + (n > 3 ? ` and ${n - 3} more` : "");
+  const first = `#${raffledOs[0].orderNo}`;
   const why = `${one ? "It was" : "They were"} bought on the account that won the drawing, after the win, so FAFO keeps ${one ? "it" : "them"} away from buyers: Target Raffle is a separate process. If ${one ? "it's" : "they're"} a regular checkout of the same product instead, you can send ${one ? "it" : "them"} anyway.`;
-  confirmDialog({title:again ? (one ? "This order is the win's purchase now" : `These ${n} orders are wins' purchases now`) : one ? "This is a Target drawing win's purchase" : `${n} of these are Target drawing wins' purchases`,
-    body:again ? `${which}: with ${unmark.size === 1 ? "the order you said is a regular checkout" : "the orders you said are regular checkouts"} sent as such, ${one ? "this is" : "these are"} now the purchase of ${one ? "that win" : "those wins"}. ${why}` : `${which}. ${why}`,
+  confirmDialog({title:again ? (one ? `${first} is the win's purchase now` : `${first} and ${n - 1} more are wins' purchases now`) : one ? "This is a Target drawing win's purchase" : `${n} of these are Target drawing wins' purchases`,
+    body:again ? `${which}: with ${unmark.size === 1 ? "the order you said is a regular checkout" : `the ${unmark.size} orders you said are regular checkouts`} sent as such, ${one ? "this is" : "these are"} now the purchase of ${one ? "that win" : "those wins"}. ${why}` : `${which}. ${why}`,
     // The confirm takes a press only after a moment, with the cursor on the other button, so a double press can't answer it unread.
     hold:again ? 1000 : 600,
     confirm:one ? "It's a regular checkout: send it" : "They're regular checkouts: send them", cancel:rest ? "Send the others only" : "Don't send"}).then(ans => {
@@ -19575,6 +19579,9 @@ function raffleHeld(o, now){
 // order held, then sent by the 2 hours, with its mailbox never checked), as its writes merge entry by entry once sync goes on.
 const raffleBoxHeld = (box) => !!S && (S.orders || []).some(o => o.inbox && cleanBoxKey(o.inbox) === box && raffleHeld(o, Date.now()));
 const raffleMayCheck = (box) => raffleCaughtUp() || (syncBlocked() && raffleBoxHeld(box));
+// The first queued mailbox that may be checked now (-1 for none): while sync can't merge, the first with an order held here, so a
+// mailbox with none queued ahead of it doesn't keep it waiting.
+const raffleNextQ = () => RAFFLE.queue.findIndex(q => raffleMayCheck(q.box));
 // From raffleTick: the mailboxes of orders held here checked again, 15 minutes after their last check ended (or at once after a
 // lock, which forgets when: the third review found an Auto-off inbox's orders held a day after a lock cut its check), with the copy
 // of the mailbox whose last sync worked (cleanMailboxes).
@@ -19703,14 +19710,16 @@ function raffleAfterSync(ib, added){
 }
 async function raffleRunQueue(){
   if (RAFFLE.running || !S || !RAFFLE.queue.length || RAFFLE.busy) return;
-  if (!raffleMayCheck(RAFFLE.queue[0].box)) return raffleWait("check");
+  if (raffleNextQ() < 0) return raffleWait("check");
   RAFFLE.running = true;
   const vault = S, gen = RAFFLE.gen, added = [], changed = [];
   try {
     while (RAFFLE.queue.length && S === vault && RAFFLE.gen === gen && !RAFFLE.busy){
-      // Each mailbox from a copy that has caught up: a check takes a while, and an email sync meanwhile holds merges back.
-      if (!raffleMayCheck(RAFFLE.queue[0].box)){ raffleWait("check"); break; }
-      const q = RAFFLE.queue.shift(), ib = inboxById(q.id);
+      // Each mailbox from a copy that has caught up (a check takes a while, and an email sync meanwhile holds merges back), or one
+      // with an order held here while sync can't merge, ahead of the others (raffleMayCheck); they wait for a round.
+      const i = raffleNextQ();
+      if (i < 0){ raffleWait("check"); break; }
+      const q = RAFFLE.queue.splice(i, 1)[0], ib = inboxById(q.id);
       if (!ib || !ib.password || cleanBoxKey(ib.email) !== q.box) continue;
       const r = await raffleCheckBox(ib, "auto");
       if (r.stopped) return;

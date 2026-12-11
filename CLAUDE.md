@@ -3859,7 +3859,8 @@ passed on, and approved the mockups as drawn).
     - `raffleRecheck` (from `raffleTick`) checks the mailbox of an order held there again 15 minutes after its last check ended
       (`RAFFLE_RECHECK_MS`; at once after a lock, which forgets when, so an Auto-off inbox's orders aren't held a day), through the
       copy of the mailbox whose last sync worked (`cleanMailboxes`). A held mailbox's check runs even while sync can't merge (a window
-      open: `raffleMayCheck`, `raffleBoxHeld`), as its writes merge entry by entry later.
+      open: `raffleMayCheck`, `raffleBoxHeld`), ahead of other mailboxes queued, which wait for a round (`raffleNextQ`), as its writes
+      merge entry by entry later.
     - **Elsewhere** (a device that can't check that mailbox) it's held until `rck`, 24 hours at most by the clock
       (`RAFFLE_HOLD_MAX_MS`: a desktop that never came back).
     - **With no `rwait`** (added by a page before this, typed or pasted elsewhere): as before, 2 hours from when it was added, while
@@ -3875,14 +3876,16 @@ passed on, and approved the mockups as drawn).
     purchase" ("N of these are Target drawing wins' purchases"), saying FAFO keeps it from buyers and that a regular checkout of the
     same product can be sent anyway.
     - The question names the orders it's about ("#912000000000101 (Sample Booster Bundle)", three at most, then "and N more"), and
-      its confirm takes a press only after 600 ms, with the cursor on the other button (`confirmDialog`'s `hold`).
+      its confirm takes a press only after 600 ms, with the cursor on the other button (`confirmDialog`'s `hold`), looking held
+      (`aria-disabled`) until then, so a press it drops doesn't read as one that didn't register.
     - **It's a regular checkout: send it** opens the window (`sendToBuyerWindow`) and changes nothing until Send is pressed (the
       second review: Cancel left it unmarked, for a remembered address to send): Send takes the mark off for good (`o.raffleNot`, a new
       order field, synced, which `raffleOrderMarks` never marks again) as the orders go. When that makes another picked order the
       win's purchase (a dry run of `raffleOrderMarks` with those unmarked), FAFO asks about that one too, before the window, as
-      another question: "This order is the win's purchase now" ("These N orders are wins' purchases now"), "#…: with the order you
-      said is a regular checkout sent as such, this is now the purchase of that win.", then the same words, its confirm held 1
-      second (the third review: an identical second question was answered unread by a second Enter or click).
+      another question, named by its order: "#912000000000102 is the win's purchase now" ("#… and N more are wins' purchases now"),
+      "#…: with the order you said is a regular checkout (the 2 orders you said are regular checkouts) sent as such, this is now the
+      purchase of that win.", then the same words, its confirm held 1 second (the third review: an identical second question was
+      answered unread by a second Enter or click; the fourth: from the third on, they looked the same again).
     - **Don't send** (with other orders, **Send the others only**, whose window says "N Target drawing win's purchase(s) you picked
       isn't/aren't sent: Target Raffle stays apart from buyers.") leaves it.
     - A double click on the dialog's button presses nothing in the window that opens under it (`raffleEatDbl`: a second click within
@@ -3913,9 +3916,10 @@ passed on, and approved the mockups as drawn).
     24 hours at most, and a remembered address's share once it goes.
   - On the owner's desktop: the purchase marked and its steps and cancel never sent while the order before the win, a second order
     and one sent before go; a purchase in the same email sync as its win held until the check and the other new order sent after it;
-    Send to buyer's answers (the orders named, the confirm held), Cancel after a regular checkout, the follow-up question about the
-    next order (another title, the order named, its confirm held), a double click and a second press on it, and the toast for a
-    purchase found as it sends; and the hold: an email sync that brings the purchase (`mailAt`, `rwait`, the check at once), a later
+    Send to buyer's answers (the orders named, the confirm held and looking it), Cancel after a regular checkout, the follow-up
+    question about the next order (its title naming it, its confirm held), a double click's second click and a press 700 ms on, made
+    in the page on its own confirm so neither lands elsewhere or late, three orders of one win (the third question's title not the
+    second's), and the toast for a purchase found as it sends; and the hold: an email sync that brings the purchase (`mailAt`, `rwait`, the check at once), a later
     email then its confirmation, an order from before 1.9.168 given no time by a refund email, a lock with the check out and 3 hours
     away (26 hours, the mailbox checked again by the tick, with no email sync), a check that left Spam unread, a sleep of 3 hours not
     counted and 2 hours of FAFO running counted (the mailbox checked again every 15 minutes meanwhile), the check failing after a
