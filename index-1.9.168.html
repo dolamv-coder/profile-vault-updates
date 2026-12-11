@@ -19346,7 +19346,9 @@ function raffleOrderMarks(orders, map){
   }
   for (const [a, es] of idx){
     const os = (byAcct.get(a) || []).sort((x, y) => (raffleOrderWhen(x) - raffleOrderWhen(y)) || ((+x.createdAt || 0) - (+y.createdAt || 0)) || (String(x.id) < String(y.id) ? -1 : 1));
-    for (const e of es.slice().sort((x, y) => x.won - y.won || (x.k < y.k ? -1 : 1))){
+    // Wins whose emails named the product in full pick first (the fifth review: a cut-name win won first took, or was kept from,
+    // the other win's purchase), then by when they were won.
+    for (const e of es.slice().sort((x, y) => (x.cut - y.cut) || x.won - y.won || (x.k < y.k ? -1 : 1))){
       const fits = os.filter(o => !buyOf.has(o.id) && raffleOrderFits(o, e));
       let buy = fits[0];
       // A name the email cut short ("Scarlet & Violet—Prismatic…" starts every product of that set): when the orders that fit are of
@@ -19554,7 +19556,7 @@ const raffleCanCheck = (box) => DESK && CAN_RAFFLE && !!S && (S.inboxes || []).s
 const RAFFLE_AWAKE_STEP = 3 * 60000;
 const RAFFLE_AWAKE = {t:0, last:0};
 const RAFFLE_HELD = new Map();   // order id -> RAFFLE_AWAKE.t when this desktop first held it
-const RAFFLE_TOLD = new Map();   // mailbox -> RAFFLE_AWAKE.t when its last check that reached the mailbox ended
+const RAFFLE_TOLD = new Map();   // mailbox -> {t: RAFFLE_AWAKE.t, at: the clock} when its last check that reached the mailbox ended
 function raffleAwake(now){
   const A = RAFFLE_AWAKE;
   if (A.last && now > A.last) A.t += Math.min(now - A.last, RAFFLE_AWAKE_STEP);
@@ -19569,7 +19571,10 @@ function raffleHeld(o, now){
     const t = raffleAwake(now);
     if (!RAFFLE_HELD.has(o.id)) RAFFLE_HELD.set(o.id, t);
     const t0 = RAFFLE_HELD.get(o.id), told = RAFFLE_TOLD.get(box);
-    return !((told !== undefined && told >= t0 + RAFFLE_HOLD_MS) || t - t0 >= RAFFLE_HOLD_MAX_MS);
+    // A check that reached the mailbox lets it go once FAFO has run 2 hours since it first held it, or when the check ended 24
+    // hours or more after it came in by the clock (the fifth review: sessions under 2 hours, with a mailbox whose checks always
+    // leave a folder unread, held it for good; a check from before a weekend away doesn't count); 24 hours of running, whatever.
+    return !((told && (told.t >= t0 + RAFFLE_HOLD_MS || told.at - since >= RAFFLE_HOLD_MAX_MS)) || t - t0 >= RAFFLE_HOLD_MAX_MS);
   }
   if (!(now - (+o.createdAt || 0) < RAFFLE_HOLD_MS)) return false;
   const ch = S.settings.raffleChecked, st = rafflePlain(ch) ? ch["b" + syncHash(box)] : undefined;
@@ -19599,7 +19604,8 @@ function raffleRecheck(now){
     const ib = cleanMailboxes().find(i => i.password && cleanBoxKey(i.email) === box) || (S.inboxes || []).find(i => i.password && cleanBoxKey(i.email) === box);
     if (ib){ RAFFLE.queue.push({id:ib.id, box}); n++; }
   }
-  if (n) raffleRunQueue();
+  // Also a queue waiting for a round that has a mailbox it may check now (one that became a held mailbox while queued).
+  if (n || (RAFFLE.queue.length && !RAFFLE.running && raffleNextQ() >= 0)) raffleRunQueue();
 }
 // New Target orders this desktop can check the mailbox of wait for that check (o.rwait, above): set as they're added (an email
 // sync, or the own server's orders that name their inbox; a pasted order has none), before they're saved, so they sync with it.
@@ -19690,7 +19696,7 @@ async function raffleCheckBox(ib, who){
       // One that reached the mailbox (signed in, or refused by the mailbox or its server): what the 2-hour fallback waits for, and
       // what it lets go goes now.
       if (S === vault && (out.ok || deskTells(ib.id, out.error, ib))){
-        RAFFLE_TOLD.set(box, raffleAwake(now));
+        RAFFLE_TOLD.set(box, {t:raffleAwake(now), at:now});
         if ((S.orders || []).some(o => o.rwait > 0 && !o.rck && !o.raffle && RAFFLE_HELD.has(o.id) && o.inbox && cleanBoxKey(o.inbox) === box && !raffleOrderSent(o) && !raffleHeld(o, now)))
           setTimeout(() => { if (S === vault){ reportOrderAlerts(); shareSoon(1000); reportCheckoutsSoon(1500); } }, 0);
       }
@@ -19704,7 +19710,10 @@ function raffleAfterSync(ib, added){
   const box = cleanBoxKey(ib.email), last = RAFFLE_AT.get(box);
   // An email sync that added orders checks at once, whenever the last check was, and again after one under way (which started
   // before they came): its new Target orders wait for a check that started after them (raffleHeld).
-  if (RAFFLE.queue.some(q => q.box === box) || (!added && (RAFFLE_CHECKING.has(box) || (last && Date.now() - last < 5 * 60000)))) return;
+  // Queued already (waiting for a round while sync can't merge): the queue runs if it may now (the fifth review: the orders this
+  // sync added made it a held mailbox, which was never checked while the window stayed open).
+  if (RAFFLE.queue.some(q => q.box === box)) return raffleRunQueue();
+  if (!added && (RAFFLE_CHECKING.has(box) || (last && Date.now() - last < 5 * 60000))) return;
   RAFFLE.queue.push({id:ib.id, box});
   raffleRunQueue();
 }

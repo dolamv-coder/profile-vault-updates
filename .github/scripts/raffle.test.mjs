@@ -535,6 +535,14 @@ await test("a win's purchase (1.9.168): the first Target order of its product on
   // and its alert with it).
   const etbLate = o({ sentTo: "pat.t2@example.com", item: etb.item, mailAt: won + 90 * MIN });
   assert.deepEqual(marks([Object.assign({}, bun, { raffle: "a".repeat(24) }), etbLate], PRIS), {}, "the purchase keeps its mark; the later order isn't taken");
+  // Two wins on one account, the one won first cut short: the one named in full picks its product first, whatever came in first (the
+  // fifth review: the cut win saw the other win's purchase as a second product and marked nothing, so its own purchase went).
+  const TWO = Object.assign({}, PRIS, { ["b".repeat(24)]: ownE({ p: "Pok" + cp(0xe9) + "mon TCG: Scarlet & Violet" + cp(0x2014) + "Prismatic Evolutions Elite Trainer Box", acct: "pat.t2@example.com", won: won + 5 * MIN, due: due + DAY, at: won + 6 * MIN }) });
+  assert.equal(R.raffleOrderIndex(TWO).get("pat.t2@example.com").length, 2, "two drawings: their deadlines differ");
+  assert.deepEqual(marks([bun, etb], TWO), { [bun.id]: "a".repeat(24), [etb.id]: "b".repeat(24) }, "both purchases in one sync");
+  assert.deepEqual(marks([etb], TWO), { [etb.id]: "b".repeat(24) }, "the ETB first: the full-name win's");
+  assert.deepEqual(marks([Object.assign({}, etb, { raffle: "b".repeat(24) }), bun], TWO), { [bun.id]: "a".repeat(24) }, "then the Booster Bundle: the cut win's");
+  assert.deepEqual(marks([bun], TWO), { [bun.id]: "a".repeat(24) }, "the Booster Bundle first: the cut win's");
   // The window's days are Central time's, the same on a device in Los Angeles (the third review: each device's own days moved a
   // mark back and forth between two devices).
   const mid = { ["c".repeat(24)]: ownE({ p: "Sample Midnight Box", acct: "max.t5@example.com", won: Date.UTC(2026, 11, 6, 6, 30), due: Date.UTC(2026, 11, 8, 16), at: Date.UTC(2026, 11, 6, 6, 31) }) };
@@ -3488,7 +3496,15 @@ try {
     await until(async () => !(await ev(() => window.__t.SYNC.busy)), "the round, left waiting");
     await tick(MIN);   // past the 30 seconds a round's read counts as caught up
     assert.equal(await ev(() => window.__t.raffleCaughtUp()), false, "the copy is behind, and can't merge while the window is open");
-    // An email sync brings the purchase and its win.
+    // An email sync that brings nothing new queues the mailbox, with no order held there: it waits for a round.
+    await queueMail([]);
+    await tick(6 * MIN);
+    const n0 = await callsNow();
+    await ev(() => window.__t.syncOneInbox(window.__t.S.inboxes.find((i) => i.id === "ibA"), true));
+    await sleep(300);
+    assert.deepEqual([await ev(() => window.__t.RAFFLE.queue.map((q) => q.id)), (await callsNow()) - n0], [["ibA"], 0], "queued, waiting for a round");
+    // The next email sync brings the purchase and its win: the mailbox, queued already, is checked now (the fifth review: nothing ran
+    // the queue for it, so it waited the whole time the window was open).
     await addMail("sam.sample@gmail.com", [dmail(86, { at: CLOCK - 30 * MIN, p: "Sample Window Box", until: "Dec 9 at 10am CT" })]);
     await queueMail([omail(912000000000814, "Sample Window Box", CLOCK - 10 * MIN)]);
     // Another mailbox, with no order held, queued first: it waits for a round, and doesn't keep the held one's check waiting.
@@ -3506,12 +3522,71 @@ try {
     assert.ok(await ev(() => window.__t.RAFFLE.want.has("check")), "for a round");
     await sleep(400);
     assert.ok(!sentNos(a0).includes("912000000000814"));
+    // Queued again with none held, then an order held there that no email sync brought (another desktop's, synced in): the tick's
+    // recheck runs the queue for it.
+    await queueMail([]);
+    await tick(6 * MIN);
+    await ev(() => window.__t.syncOneInbox(window.__t.S.inboxes.find((i) => i.id === "ibA"), true));
+    await sleep(300);
+    assert.deepEqual(await ev(() => window.__t.RAFFLE.queue.map((q) => q.id)), ["ibC", "ibA"], "queued again, waiting");
+    await ev((o) => { const T = window.__t; T.S.orders.push(o); T.persist(); }, { id: "o-merged", store: "target", orderNo: "912000000000818", item: "Sample Merged Tin", qty: "1", total: "$9.99",
+      inbox: "sam.sample@gmail.com", sentTo: "sam.sample+t1@gmail.com", at: await dayOf(CLOCK), mailAt: CLOCK - 3 * MIN, createdAt: CLOCK - 2 * MIN, updatedAt: CLOCK, rwait: CLOCK - 2 * MIN, stage: "placed", tracking: [] });
+    const n3 = await callsNow();
+    await ev(() => window.__t.raffleTick());
+    await until(async () => (await callsFrom(n3)).some((c) => c.cfg.id === "ibA"), "the held mailbox's check, from the tick", 15000);
+    await until(async () => typeof (await ord("912000000000818")).rck === "number", "let go by it");
     assert.ok(await page.$(".layer:not([inert])"), "the window is still open");
     // Once the window closes, a round merges the other device's save and the other mailbox's check goes.
     await page.keyboard.press("Escape");
     await until(async () => !(await page.$(".layer")), "the window closed");
     await ev(() => window.__t.syncRun());
     await until(async () => (await callsFrom(n)).some((c) => c.cfg.id === "ibC"), "the other mailbox's check, once a round caught up", 15000);
+    await idle();
+    W.premium = { premium: false, owner: false }; W.accounts = [];
+  });
+  await page.context().close();
+
+  // ---- The hold's limit by the clock, on a desktop of its own: its clock jumps a day and more.
+  await deskOpen(16);
+  await test("desktop 16, the owner's FAFO: checks that always leave Spam unread, in sessions under 2 hours: an order goes at the first check that reaches its mailbox 24 hours after it came, never at one from before a long sleep (1.9.168)", async () => {
+    W.premium = { premium: true, owner: true };
+    W.accounts = [{ email: "Sam.Sample+t1@gmail.com", store: "target" }];
+    await ev(() => window.__t.refreshPremium(true));
+    await page.waitForFunction(() => window.__t.isPremiumOwner());
+    await ev((since) => { const T = window.__t; T.S.settings.orderAlerts = { on: true, since }; T.OALERT.accounts = null; T.persist(); }, CLOCK - 20 * DAY);
+    await addInbox(INB("ibA", "sam.sample@gmail.com"));
+    const a0 = W.alertPosts.length;
+    await answer(Array(40).fill(MISSED), "ibA");
+    await queueMail([omail(912000000000816, "Sample Session Tin", CLOCK - 5 * MIN)]);
+    await synced("ibA", 16 * MIN);
+    assert.ok((await ord("912000000000816")).rwait > 0);
+    await ev(() => window.__t.reportOrderAlerts());
+    await sleep(400);
+    assert.ok(!sentNos(a0).includes("912000000000816"), "held: Spam unread");
+    // Locked for 25 hours (a short session ends with the lock, which starts the running time over): back, held until a check reaches
+    // its mailbox, then let go by it, minutes into the session (the fifth review: held for good with sessions under 2 hours).
+    await ev(() => window.__t.lock());
+    await page.waitForSelector("#pw1");
+    await tick(25 * HOUR);
+    await deskUnlock();
+    await ev(() => window.__t.reportOrderAlerts());
+    await sleep(500);
+    assert.ok(!sentNos(a0).includes("912000000000816"), "held: no check since it was unlocked");
+    const c0 = await callsNow();
+    await ev(() => window.__t.raffleTick());   // its mailbox checked at once after the lock: Spam unread again, but it reached the mailbox
+    await until(() => sentNos(a0).includes("912000000000816"), "sent once that check ended");
+    assert.equal((await callsNow()) - c0, 1, "one check");
+    assert.equal((await ord("912000000000816")).rck, undefined);
+    // With no lock, a check that ended before a long sleep (under 24 hours after it came) doesn't let it go; the next check does.
+    await queueMail([omail(912000000000817, "Sample Sleep Tin", CLOCK - 5 * MIN)]);
+    await synced("ibA", 16 * MIN);
+    await tick(26 * HOUR);   // asleep, unlocked
+    await ev(() => window.__t.reportOrderAlerts());
+    await sleep(500);
+    assert.ok(!sentNos(a0).includes("912000000000817"), "held: its only check ended long before the 24 hours were up");
+    await ev(() => window.__t.raffleTick());
+    await until(() => sentNos(a0).includes("912000000000817"), "sent once a check after the sleep ended");
+    await answer([], "ibA");
     await idle();
     W.premium = { premium: false, owner: false }; W.accounts = [];
   });
