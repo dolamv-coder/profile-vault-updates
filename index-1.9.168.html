@@ -1038,7 +1038,6 @@ button.p-kpi.p-kpi-bad[aria-pressed="true"]{border-color:var(--danger);box-shado
 .rf-hook-line > svg{width:16px;height:16px;flex:none;color:var(--info)}
 .rf-hook-line .link,.rf-note .link{color:var(--ink);font-size:inherit}
 .rf-prog{display:flex;align-items:center;gap:8px;margin:0 0 12px}
-.p-kpi.rf-kpi-open{border-color:var(--caution)}
 .rf-fail{display:flex;align-items:center;gap:6px 12px;flex-wrap:wrap;margin:0 0 12px;max-width:980px;overflow-wrap:anywhere}
 .rf-fail > span{min-width:0}
 .rf-fail strong{color:var(--ink)}
@@ -1076,6 +1075,14 @@ button.p-kpi.p-kpi-bad[aria-pressed="true"]{border-color:var(--danger);box-shado
 .rf-sub b{color:var(--ink);font-weight:600}
 .rf-right{grid-area:right;display:flex;flex-direction:column;align-items:flex-end;gap:4px;text-align:right;min-width:0}
 .rf-due{font-size:calc(12px*var(--fs));color:var(--ink-2)}
+/* 1.9.168: a product's SKU beside its name (a click copies it), or Add SKU; a SKU typed by hand has Change beside it */
+.rf-sku{display:inline-flex;align-items:center;gap:5px;margin-left:10px;padding:2px 8px;border-radius:6px;border:1px solid var(--line-2);background:var(--sheet-2);font:600 calc(12px*var(--fs))/1.45 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;color:var(--ink);vertical-align:2px;white-space:nowrap;cursor:pointer}
+.rf-sku:hover{border-color:var(--ink-3)}
+.rf-sku svg{width:13px;height:13px;color:var(--ink-2)}
+.rf-head .rf-sku{background:var(--sheet)}
+.rf-addsku{margin-left:10px;font-size:calc(12.5px*var(--fs));font-weight:600;vertical-align:1px;white-space:nowrap;color:var(--ink)}
+.icon-btn.rf-sku-edit{width:26px;height:26px;margin-left:2px;vertical-align:-7px;color:var(--ink-2)}
+.icon-btn.rf-sku-edit svg{width:14px;height:14px}
 .rf-row .item-actions{grid-area:acts;align-self:center}
 .rf-row .item-actions .icon-btn{width:30px;height:30px;color:var(--ink-2)}
 .rf-row .item-actions .icon-btn:hover{color:var(--ink);background:var(--sheet-2)}
@@ -5185,7 +5192,7 @@ function promptDialog(o){
     let done = false;
     openLayer({
       title:o.title, small:true,
-      body:`<form id="pd-form">${o.suggestions && o.suggestions.length ? `<p class="flabel" style="margin:0 0 8px">${esc(o.suggestLabel || "Pick one")}</p><div class="pd-sugg">${o.suggestions.map(s => `<button type="button" class="chip" data-sugg="${esc(s)}">${esc(s)}</button>`).join("")}</div>` : ""}<div class="field"><label for="pd">${esc(o.label)}</label><input id="pd" value="${esc(o.value || "")}" placeholder="${esc(o.placeholder || "")}" autocomplete="off" maxlength="60">${o.hint ? `<span class="hint">${esc(o.hint)}</span>` : ""}<span class="err" id="pd-err"></span></div></form>`,
+      body:`<form id="pd-form">${o.suggestions && o.suggestions.length ? `<p class="flabel" style="margin:0 0 8px">${esc(o.suggestLabel || "Pick one")}</p><div class="pd-sugg">${o.suggestions.map(s => `<button type="button" class="chip" data-sugg="${esc(s)}">${esc(s)}</button>`).join("")}</div>` : ""}<div class="field"><label for="pd">${esc(o.label)}</label><input id="pd" value="${esc(o.value || "")}" placeholder="${esc(o.placeholder || "")}" autocomplete="off" maxlength="${Number.isInteger(o.max) && o.max > 0 ? o.max : 60}">${o.hint ? `<span class="hint">${esc(o.hint)}</span>` : ""}<span class="err" id="pd-err"></span></div></form>`,
       foot:`<button class="btn" data-close>Cancel</button><button class="btn btn-primary" id="pd-go">${esc(o.confirm || "Save")}</button>`,
       onClose:() => { if (!done) resolve(null); },
       mount:(panel, close) => {
@@ -12457,7 +12464,9 @@ function orderRowHTML(o){
       : ` Its emails aren't forwarded any more${fwdN ? ` (${plural(fwdN, "email")} went to ${fe.email})` : ""}: FAFO stops a week after an order is delivered or canceled.`;
     const tip = (err ? "Couldn't send: " + err.why + " FAFO tries again by itself." : !done ? "FAFO sends it within a few minutes." : (o.shareTo.by === "addr" ? "It ships to an address you sent this buyer, so it went to their FAFO." : "It's on this buyer's Dashboard.") + " Its updates go there too.")
       + fwdWhy;
-    lines.push(`<span class="o-line"><span class="pill pill-seller" title="${esc(tip)}">${err ? "Not sent to " : done ? "Sent to " : "Sending to "}${esc(o.shareTo.name || "a buyer")}</span></span>`);
+    // A Target drawing win's purchase (1.9.168): nothing more goes, whoever it was for.
+    if (o.raffle) lines.push(`<span class="o-line"><span class="pill pill-seller" title="${esc(done ? "It was sent before FAFO knew it was a Target drawing win's purchase. Nothing more goes to them: Target Raffle stays apart from buyers." : "It's a Target drawing win's purchase, so it isn't sent: Target Raffle stays apart from buyers.")}">${done ? "Sent to " : "Not sent to "}${esc(o.shareTo.name || "a buyer")}</span></span>`);
+    else lines.push(`<span class="o-line"><span class="pill pill-seller" title="${esc(tip)}">${err ? "Not sent to " : done ? "Sent to " : "Sending to "}${esc(o.shareTo.name || "a buyer")}</span></span>`);
   }
   if (o.shipTo || o.card || orderHasDetails(o)) lines.push(`<span class="o-line">${[o.shipTo ? "To " + esc(o.shipTo) : "", o.card ? esc(o.card) : ""].filter(Boolean).join(" · ")}${orderHasDetails(o) ? `<button class="o-more" type="button" data-act="order-addr" data-id="${o.id}" aria-expanded="${UI.openAddr.has(o.id)}">${ic(o.shipAddr ? "pin" : "truck")}${o.shipAddr ? "Address" : "Details"}<span class="o-caret">▾</span></button>` : ""}</span>`);
   if (orderHasDetails(o) && UI.openAddr.has(o.id)) lines.push(orderDetailsHTML(o));
@@ -12964,12 +12973,21 @@ async function reportOrderAlerts(){
       OALERT.trkWant = true;
       if (!SYNC.busy && !["offline", "error", "password", "license", "locked"].includes(SYNC.state)) syncSoon(0);
     }
+    raffleMarkOrders();
     const events = [], marks = [];
     for (const o of S.orders || []){
       if (!o.orderNo || o.fromSeller || (o.at || "") < from) continue;
       const acct = [o.sentTo, o.inbox].map(x => String(x || "").toLowerCase()).find(x => OALERT.accounts.has(x));
       if (!acct || !OALERT.accounts.get(acct).has(storeKeyOf(o))) continue;
       const step = ALERT_STEPS.includes(o.stage) ? o.stage : "placed";
+      // A Target drawing win's purchase (1.9.168: raffles stay apart from buyers) goes to no buyer: none of its steps, tracking
+      // or invoice line. Only a cancel goes, for one whose order went before FAFO knew, so the worker takes its line off.
+      if (o.raffle){
+        if (!(o.buyerTold && o.buyerTold.placed) || step !== "canceled" || o.buyerTold.canceled) continue;
+        events.push({account:acct, store:storeKeyOf(o), storeName:orderStoreLabel(o), orderNo:o.orderNo, item:o.item || "", qty:String(o.qty || "1"), total:o.total || "", sub:orderSubBeforeTax(o), at:o.at || "", stage:"canceled"});
+        marks.push([o, "canceled", null]);
+        continue;
+      }
       // Its tracking numbers go with a step when they're news (1.9.164), and on their own when only they changed: o.buyerTrk is
       // what was sent.
       const trk = alertTracking(o), sig = JSON.stringify(trk.map(t => [t.number, t.carrier]));
@@ -13228,8 +13246,11 @@ function sharePlan(orders, addrs, only){
     // it's on one (onInv, kept when the order moves to another buyer), or a bill was sent whose answer never came (asked),
     // and once only for the order (cx): a failed one goes again, one done never cancels a line the owner charged again.
     const sb = o.shareBill || {}, mineB = sb.id === to.id ? sb : {};
-    const bill = !!to.bill, needBill = bill && !mineB.billed;
+    let bill = !!to.bill, needBill = bill && !mineB.billed;
     const needCx = step === "canceled" && shareCxDue(sb);
+    // A Target drawing win's purchase (o.raffle, 1.9.168: raffles stay apart from buyers): nothing goes to a buyer, by its address
+    // or by hand, but the cancel that takes it off an invoice Send to buyer put it on before FAFO knew.
+    if (o.raffle){ if (!needCx) continue; steps = ["canceled"]; bill = needBill = false; }
     if (!steps.length && (needBill || needCx)) steps = [step];
     if (!steps.length) continue;
     const base = shareBase(o, acct, to.by === "addr");
@@ -13385,6 +13406,7 @@ function forwardPlan(orders, emails, inboxes, now, only){
     if (only && !only.has(o.id)) continue;
     const to = o.shareTo;
     if (!to || !to.id || to.off || !(o.shareTold && o.shareTold.id === to.id) || o.fromSeller) continue;   // sent to them first
+    if (o.raffle) continue;   // a Target drawing win's purchase (1.9.168): its emails go to no buyer
     const e = (emails || {})[to.id];
     if (!e || !fwdEmailOk(e.email)) continue;
     if (fwdAlsoBy(emails, to.id, sharers).length){ taken++; continue; }
@@ -13534,6 +13556,7 @@ function reportSharedOrders(only){
 async function shareRun(only){
   const res = {sent:0, failed:[], byBuyer:{}};
   if (!canShare()) return res;
+  raffleMarkOrders();   // a Target drawing win's purchase goes to no buyer (1.9.168)
   const by = sharePlan(S.orders, S.settings.buyerAddrs, only);
   // Sent by hand: those with nothing new for their buyer count as done.
   if (only) for (const o of S.orders || []) if (only.has(o.id)){
@@ -13679,6 +13702,7 @@ async function fwdRun(only){
   // Email syncs and Clean emails read the same mailboxes: after them (a Send goes now).
   if (!only && (SYNCING.size || CLEAN.busy || autoCleanRunning)){ fwdSoon(60000); res.waited = true; return res; }
   const vault = S, now = Date.now();
+  raffleMarkOrders();   // a Target drawing win's purchase is never forwarded (1.9.168)
   const plan = forwardPlan(S.orders, S.settings.buyerEmails, S.inboxes, now, only);
   if (plan.held) fwdAfter(plan.heldUntil);
   if (!plan.groups.length) return res;
@@ -13705,7 +13729,7 @@ async function fwdRun(only){
       const still = (x) => {
         const e = S === vault && (S.settings.buyerEmails || {})[g.to];
         return !!e && String(e.email || "").trim() === g.email && !fwdAlsoBy(S.settings.buyerEmails, g.to).length && !fwdHeldUntil(e, Date.now())
-          && x.orders.every(o => { const c = orderById(o.id); return c && c.shareTo && c.shareTo.id === g.to && !c.shareTo.off && c.shareTold && c.shareTold.id === g.to && !fwdHeldUntil(c.shareTo, Date.now()); });
+          && x.orders.every(o => { const c = orderById(o.id); return c && !c.raffle && c.shareTo && c.shareTo.id === g.to && !c.shareTo.off && c.shareTold && c.shareTold.id === g.to && !fwdHeldUntil(c.shareTo, Date.now()); });
       };
       let f;
       const ck = g.to + "|" + g.dest + "|" + g.ib.id, checked = FWD.checked[ck] || [];
@@ -13782,9 +13806,14 @@ function forgetBuyerEmail(id){
 // with) their addresses are remembered for that buyer's future orders.
 function openSendToBuyer(ids){
   if (!canShare()){ toast("Only your own FAFO, the one that sends order alerts for buyers, can send orders to buyers.", "err"); return; }
+  raffleMarkOrders();
   const picked = (S.orders || []).filter(o => ids.has(o.id));
-  const ok = picked.filter(o => o.orderNo && !o.fromSeller), skip = picked.length - ok.length;
-  if (!ok.length){ toast(picked.some(o => o.fromSeller) ? "Orders from your seller can't be sent on." : "These orders have no order number, so they can't be sent.", "err"); return; }
+  // A Target drawing win's purchase isn't sent (1.9.168, the owner: "For raffles, don't send invoice or wins to any buyers").
+  const raffled = picked.filter(o => o.orderNo && !o.fromSeller && o.raffle).length;
+  const ok = picked.filter(o => o.orderNo && !o.fromSeller && !o.raffle), skip = picked.length - ok.length - raffled;
+  if (!ok.length){ toast(raffled === picked.length ? (raffled === 1 ? "It's a Target drawing win's purchase, so it can't be sent: Target Raffle stays apart from buyers." : "These are Target drawing wins' purchases, so they can't be sent: Target Raffle stays apart from buyers.")
+    : raffled ? `None of these can be sent: ${raffled === 1 ? "one is a Target drawing win's purchase" : raffled + " are Target drawing wins' purchases"} (Target Raffle stays apart from buyers), and the rest are from your seller or have no order number.`
+    : picked.some(o => o.fromSeller) ? "Orders from your seller can't be sent on." : "These orders have no order number, so they can't be sent.", "err"); return; }
   const addrs = [...new Map(ok.filter(o => shareAddrKey(o.shipAddr)).map(o => [shareAddrKey(o.shipAddr), o.shipAddr])).entries()];   // [key, as written]
   const noKey = ok.filter(o => o.shipAddr && !shareAddrKey(o.shipAddr)).length;
   const wasTo = [...new Set(ok.map(o => o.shareTo && o.shareTo.id).filter(Boolean))];
@@ -13811,6 +13840,7 @@ function openSendToBuyer(ids){
       ${DESK && !CAN_FORWARD ? `<div class="upd-banner" style="margin:8px 0 0"><div><strong>Get the newest FAFO download to forward emails</strong><br><span class="item-sub">Replace your FAFO folder with the new download; your vault, license and inboxes are kept.</span></div><button class="btn btn-primary btn-sm" type="button" data-act="upd-get">Get the newest FAFO</button></div>` : ""}
       <p class="item-sub" id="sb-note" style="margin:10px 0 0" hidden></p>
       ${otherAcct ? `<p class="item-sub" style="margin:8px 0 0"><strong>${plural(otherAcct, "of these is", "of these are")} on an account you gave another buyer</strong>, so ${otherAcct === 1 ? "it wasn't" : "they weren't"} sent by its address: that buyer gets ${otherAcct === 1 ? "it" : "them"} with their own order alerts. Send ${otherAcct === 1 ? "it" : "them"} only to the buyer ${otherAcct === 1 ? "it's" : "they're"} for.</p>` : ""}
+      ${raffled ? `<p class="item-sub" style="margin:8px 0 0">${plural(raffled, "order")} you picked ${raffled === 1 ? "is a Target drawing win's purchase" : "are Target drawing wins' purchases"}, so ${raffled === 1 ? "it isn't" : "they aren't"} sent: Target Raffle stays apart from buyers.</p>` : ""}
       ${skip ? `<p class="item-sub" style="margin:8px 0 0">${plural(skip, "order")} you picked can't be sent: from your seller, or with no order number.</p>` : ""}`,
     foot:`${ok.some(o => o.shareTo && o.shareTo.id) ? `<button class="btn btn-quiet btn-danger" id="sb-stop">Stop sending</button><span class="spacer"></span>` : ""}<button class="btn" data-close>Cancel</button><button class="btn btn-primary" id="sb-send" disabled>${ic("send")}Send ${plural(n, "order")}</button>`,
     mount:(panel, close) => {
@@ -16320,7 +16350,8 @@ function syncMerge(L, R, base, lmt, rmt, keyOf, orig, fpOf){
       // Interests (interestPicks, 1.9.142), keyed by store and SKU. And the names Export gives addresses (exportPeople, 1.9.153).
       // And Target Raffle's wins, the seller's results and when each mailbox was checked (raffleWins, raffleTold, raffleChecked, 1.9.167).
       if (!bv && l && r && (k === SYNC_CODE.settings + ":itemPics" || k === SYNC_CODE.settings + ":canceledGone" || k === SYNC_CODE.settings + ":autoPicsNo" || k === SYNC_CODE.settings + ":spamMoves" || k === SYNC_CODE.settings + ":interestPicks" || k === SYNC_CODE.settings + ":exportPeople" || k === SYNC_CODE.settings + ":buyerAddrs" || k === SYNC_CODE.settings + ":buyerEmails")) bv = {};
-      if (!bv && l && r && (k === SYNC_CODE.settings + ":raffleWins" || k === SYNC_CODE.settings + ":raffleTold" || k === SYNC_CODE.settings + ":raffleChecked")) bv = {};
+      // And the SKUs typed for Target Raffle's products (raffleSkus, 1.9.168), keyed by product.
+      if (!bv && l && r && (k === SYNC_CODE.settings + ":raffleWins" || k === SYNC_CODE.settings + ":raffleTold" || k === SYNC_CODE.settings + ":raffleChecked" || k === SYNC_CODE.settings + ":raffleSkus")) bv = {};
       if (bv && syncPlain(bv) && syncPlain(l.v) && syncPlain(r.v)){
         const v = syncFields(bv, l.v, r.v, preferL), c = syncCanon(v);
         u = {v, h:syncHash(c), c};
@@ -19058,9 +19089,12 @@ const raffleShowName = (p) => String(p || "").replace(/^pok[e\u00e9]mon\s+(?:tcg
   .replace(/\s*[\u2013\u2014]\s+|\s+[\u2013\u2014]\s*|(?<=[\p{L}\p{N})])-\s+|\s+-\s+/gu, ": ").replace(/\s+/g, " ").trim();
 const raffleTitle = (w) => (raffleShowName(w.p) || "A Target drawing") + (w.cut && w.p ? "\u2026" : "");
 const raffleFold = (s) => String(s || "").toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "");
-// A product's key (By product's sections, the Product picker, raffleMin): its shown name, folded. A win whose email named no
-// product ("A Target drawing") gets "|", which no name folds to, so the picker can pick it ("" is All products).
-const raffleProductKey = (w) => (w.cut ? "cut|" : "") + (raffleFold(raffleShowName(w.p)).replace(/[^\p{L}\p{N}]+/gu, " ").trim() || "|");
+// A product's name as a win email, an order email and the Interests list can all be compared: as shown, folded, anything but
+// letters and digits as one space ("Collection- Night" and "Collection: Night" are one).
+const raffleNameKey = (s) => raffleFold(raffleShowName(s)).replace(/[^\p{L}\p{N}]+/gu, " ").trim();
+// A product's key (By product's sections, the Product picker, raffleMin, a SKU typed for it): its shown name, folded. A win whose
+// email named no product ("A Target drawing") gets "|", which no name folds to, so the picker can pick it ("" is All products).
+const raffleProductKey = (w) => (w.cut ? "cut|" : "") + (raffleNameKey(w.p) || "|");
 // One win, whichever of its emails: an own win by its account, product and deadline (with none, wins two days apart are two);
 // one the seller passed on by its id.
 const raffleSame = (k, w) => w.src === "own" ? ["o", w.acct, raffleProductKey(w), w.due > 0 ? w.due : "w" + Math.floor(w.won / (2 * DAY_MS))].join("|") : "s|" + k;
@@ -19071,8 +19105,10 @@ function raffleDayLabel(key, now, locale){
   const [y, m, d] = String(key).split("-").map(Number), dt = new Date(y, m - 1, d);
   return dt.toLocaleDateString(locale, Object.assign({weekday:"short", month:"short", day:"numeric"}, y !== new Date(now).getFullYear() ? {year:"numeric"} : {}));
 }
-// What the tab shows: a row per own win (one per raffleSame: the email stored first; the seller's wins a buyer's FAFO had until
-// 1.9.168 never show), searched (every word in its name, the product, its day, its account and inbox), then narrowed by the
+// What the tab shows: a row per own win still open (one per raffleSame: the email stored first; from 1.9.168 one past its
+// deadline is deleted from the list, the owner's "Delete Raffles when it expires", and the seller's wins a buyer's FAFO had until
+// then never show), searched (every word in its name, the product, its day, its account and inbox, and its SKU: o.skuOf, a
+// product's key to its SKU or ""), then narrowed by the
 // Date and Product pickers (o.day, a day's key; o.pk, a product's key), grouped by day ("date": newest first; a day's rows by
 // name, then account) or by product (the group with the newest win first; rows newest first). counts are after the search and
 // before the pickers (what the strip says); shown is how many rows the pickers leave; days and products are each picker's
@@ -19080,7 +19116,7 @@ function raffleDayLabel(key, now, locale){
 // each picker's "All" counts.
 function raffleRows(map, o){
   o = o || {};
-  const now = o.now || Date.now(), by = o.by === "product" ? "product" : "date", wins = rafflePlain(map) ? map : {};
+  const now = o.now || Date.now(), by = o.by === "product" ? "product" : "date", wins = rafflePlain(map) ? map : {}, skuOf = typeof o.skuOf === "function" ? o.skuOf : null;
   const words = raffleFold(o.q || "").split(/\s+/).filter(Boolean), cmp = (a, b) => String(a).localeCompare(String(b), undefined, {numeric:true, sensitivity:"base"});
   const keys = Object.keys(wins).filter(k => raffleV1(k, wins[k]) && wins[k].src === "own").sort((a, b) => ((+wins[a].at || 0) - (+wins[b].at || 0)) || (a < b ? -1 : a > b ? 1 : 0));
   const same = new Map();
@@ -19088,10 +19124,11 @@ function raffleRows(map, o){
   const all = [];
   for (const ks of same.values()){
     const k = ks[0], w = wins[k];
-    const day = raffleDayKey(w.won), name = raffleTitle(w);
-    const hay = raffleFold([raffleShowName(w.p), w.p, raffleDayLabel(day, now, o.locale), w.acct, w.ibx].join(" "));
+    if (!raffleOpen(w, now)) continue;   // past its deadline: deleted from the list (1.9.168), kept unseen till tidy drops it
+    const day = raffleDayKey(w.won), name = raffleTitle(w), pk = raffleProductKey(w), sku = skuOf ? String(skuOf(pk) || "") : "";
+    const hay = raffleFold([raffleShowName(w.p), w.p, raffleDayLabel(day, now, o.locale), w.acct, w.ibx, sku].join(" "));
     if (words.length && !words.every(x => hay.includes(x))) continue;
-    all.push({k, w, day, name, pk:raffleProductKey(w), left:raffleLeft(w.due, now)});
+    all.push({k, w, day, name, pk, left:raffleLeft(w.due, now)});
   }
   const pickDay = typeof o.day === "string" ? o.day : "", pickPk = typeof o.pk === "string" ? o.pk : "";
   const dayOk = (r) => !pickDay || r.day === pickDay, pkOk = (r) => !pickPk || r.pk === pickPk;
@@ -19117,6 +19154,58 @@ function raffleRows(map, o){
   const n = (f) => all.filter(f).length;
   return {groups:out, shown:shown.length, days, products, dayAll:n(pkOk), prodAll:n(dayOk),
     counts:{wins:all.length, products:new Set(all.map(r => r.pk)).size, open:n(r => raffleOpen(r.w, now))}};
+}
+// ---- SKUs (1.9.168, the owner: "Add Sku number next to product in raffle?"). Target's win emails carry none (their links are all
+// tracking links), so a product's SKU is the one typed for it (raffleSkus, {product key: {sku, at}}: synced, merged entry by
+// entry; "" takes it off and stays, so a merge doesn't bring it back), else the Interests list's Target product with the same
+// name (raffleNameKey; never for a name the email cut short, or none).
+const RAFFLE_SKU_RE = /^[A-Za-z0-9-]{3,24}$/;
+// What was typed: a SKU, or a Target link's (its /A-<digits>); null when it's neither ("" takes it off).
+function raffleSkuRead(v){
+  const t = String(v == null ? "" : v).trim();
+  if (!t) return "";
+  const m = /target\.com\/.*?\/A-(\d{6,12})(?!\d)/i.exec(t);
+  if (m) return m[1];
+  return RAFFLE_SKU_RE.test(t) ? t : null;
+}
+// A product key's SKU: {sku, typed} or null. typed is raffleSkus' map; items the Interests list's.
+function raffleSkuFor(pk, typed, items){
+  if (typeof pk !== "string" || !pk || pk === "|") return null;
+  const t = rafflePlain(typed) && Object.prototype.hasOwnProperty.call(typed, pk) && rafflePlain(typed[pk]) ? typed[pk] : null;
+  if (t && typeof t.sku === "string" && RAFFLE_SKU_RE.test(t.sku)) return {sku:t.sku, typed:true};
+  if (pk.startsWith("cut|")) return null;
+  for (const it of Array.isArray(items) ? items : []){
+    if (it && it.store === "target" && typeof it.sku === "string" && RAFFLE_SKU_RE.test(it.sku) && raffleNameKey(it.name) === pk) return {sku:it.sku, typed:false};
+  }
+  return null;
+}
+// ---- Its purchase (1.9.168, the owner: "For raffles, don't send invoice or wins to any buyers. That will be a separate
+// process."): the order a win was bought with is never sent to a buyer (an order alert, Send to buyer, its emails forwarded) or
+// reported as a buyer's checkout. It's the win's: a Target order on the account that won (the address the store's email went to,
+// else its inbox), dated from the day before it was won to the day after its deadline (with none, after the two days a win is
+// open), whose item is the win's product (one the email cut short: the item starts with it, 8 characters at least). The page
+// keeps the win's key on the order (o.raffle), so it stays a win's purchase once the win is tidied away after 60 days, as a
+// preorder's last steps can come later. The own wins by the account that won (lower case):
+function raffleOrderIndex(map){
+  const idx = new Map(), wins = rafflePlain(map) ? map : {};
+  for (const k of Object.keys(wins)){
+    const w = wins[k];
+    if (!raffleV1(k, w) || w.src !== "own") continue;
+    const a = String(w.acct || "").trim().toLowerCase(), n = raffleNameKey(w.p);
+    if (!a || !n || (w.cut && n.length < 8)) continue;
+    const end = (w.due > 0 ? w.due : w.won + RAFFLE_OPEN_NODUE) + DAY_MS;
+    if (!idx.has(a)) idx.set(a, []);
+    idx.get(a).push({k, n, cut:!!w.cut, from:raffleDayKey(w.won - DAY_MS), to:raffleDayKey(end)});
+  }
+  return idx;
+}
+// The win an order is the purchase of, by raffleOrderIndex's: its key, or "".
+function raffleOrderOf(o, idx){
+  if (!o || !idx || !idx.size || !o.orderNo || !(o.store === "target" || (o.store === "other" && norm(o.storeName) === "target"))) return "";
+  const l = idx.get(String(o.sentTo || o.inbox || "").trim().toLowerCase()), day = String(o.at || "").slice(0, 10), n = raffleNameKey(o.item);
+  if (!l || !n || !/^\d{4}-\d{2}-\d{2}$/.test(day)) return "";
+  const hit = l.find(e => day >= e.from && day <= e.to && (n === e.n || (e.cut && n.startsWith(e.n))));
+  return hit ? hit.k : "";
 }
 /* RAFFLE-END */
 
@@ -19274,7 +19363,20 @@ function raffleApply(list, ib, skipped){
   raffleWrite((d, now) => { r = raffleMerge(d.wins, list, ib.email, skipped, now, cleanBoxKey); });
   r.refused.forEach(raffleSkipAdd);
   const kept = rafflePlain(S.settings.raffleWins) ? S.settings.raffleWins : {}, has = (k) => Object.prototype.hasOwnProperty.call(kept, k);
+  if (r.added.length) raffleMarkOrders();
   return {added:r.added.filter(has), changed:r.changed.filter(has)};
+}
+// The orders own wins were bought with get the win's key (o.raffle, synced; raffleOrderOf), and keep it: run before order alerts,
+// Send to buyer, its forwarded emails and the buyer's checkout reports go, and when a check adds wins. Every device marks the same
+// orders from the same synced wins and orders.
+function raffleMarkOrders(){
+  if (!S || !Array.isArray(S.orders) || !S.orders.length) return 0;
+  const idx = raffleOrderIndex(S.settings.raffleWins);
+  if (!idx.size) return 0;
+  let n = 0;
+  for (const o of S.orders){ if (o.raffle) continue; const k = raffleOrderOf(o, idx); if (k){ o.raffle = k; n++; } }
+  if (n) persist();
+  return n;
 }
 // Checks one mailbox, through the inbox given: up to 3 calls (another only while the last was partial and found something).
 // who: "manual" (Check inboxes) or "auto" (after an email sync). {ok, added, changed, partial, missed, error}, {busy} (another
@@ -19456,13 +19558,14 @@ async function raffleCheckAll(){
   if (!alive()) return;
   { const ho = RAFFLE.handoff; RAFFLE.handoff = null; if (ho) added.push(...ho.added);
     raffleAfterRun(added, changed, {manual:true}); }
-  const won = raffleFresh(added).length, news = won ? plural(won, "new win") : "no new wins";
+  const nowT = Date.now(), wonMap = rafflePlain(S.settings.raffleWins) ? S.settings.raffleWins : {};
+  const won = raffleFresh(added).filter(k => raffleV1(k, wonMap[k]) && raffleOpen(wonMap[k], nowT)).length, news = won ? plural(won, "new win") : "no new wins";   // open ones: a past one isn't listed
   const head = n === boxes.length ? `Checked ${plural(boxes.length, "inbox", "inboxes")}` : `Checked ${n} of ${plural(boxes.length, "inbox", "inboxes")}`;
   toast(`${head}: ${news}${failed.length ? `. Couldn't check ${failed.join(", ")}` : ""}`, n ? "" : "err");
 }
 // A notice for wins this device's own apply added (never one another device found and synced): one per win, and only for one
-// no other key of this vault is about. Open ones notify (the desktop's notification, the phone, a toast); past ones only toast,
-// and not after Check inboxes (its own toast counts them). The notification has one tag, so each replaces the last: it lists
+// no other key of this vault is about. Open ones notify (the desktop's notification, the phone, a toast); past ones, which the
+// list doesn't show, none. The notification has one tag, so each replaces the last: it lists
 // every win still open that this FAFO announced in the last day (across a lock, since FAFO started), the newest first
 // (RAFFLE.told), so a later one never takes such a win off the notification center; the toast names this call's one new win,
 // or counts them.
@@ -19477,9 +19580,34 @@ function raffleNotify(keys, how){
     const line = (k) => { const w = wins[k], dt = raffleDueText(w, now); return raffleTitle(w) + (dt ? " \u00b7 " + dt.replace(/^Buy by /, "buy by ") : ""); };
     sendAlert(titleOf(all), all.slice(0, 3).map(line).join("\n") + (all.length > 3 ? `\n+ ${all.length - 3} more` : ""), "pv-raffle");
     toast(open.length === 1 ? `${titleOf(open)}: ${line(open[0])}` : titleOf(open));
-  } else if (fresh.length && !(how && how.manual)) toast(`Found ${plural(fresh.length, "past Target drawing win")}`);
+  }
+  // A past win found (an old email) has no notice: it isn't on the list (1.9.168 deletes a win from it once its deadline passes).
 }
 
+// Add SKU, or Change SKU for one typed (1.9.168): the SKU of a product, kept in raffleSkus ({product key: {sku, at}}, synced;
+// "" takes it off and stays, so a merge doesn't bring it back; 300 products at most, the newest kept). A Target link gives its
+// SKU (/A-<digits>).
+async function raffleSkuEdit(pk){
+  if (!S || typeof pk !== "string" || !pk || pk === "|") return;
+  const wins = rafflePlain(S.settings.raffleWins) ? S.settings.raffleWins : {};
+  const k = Object.keys(wins).find(x => raffleV1(x, wins[x]) && wins[x].src === "own" && raffleProductKey(wins[x]) === pk);
+  if (!k) return;
+  const name = raffleTitle(wins[k]), cur = raffleSkuLookup()(pk), typed = cur && cur.typed ? cur.sku : "";
+  const v = await promptDialog({title:typed ? "Change SKU" : "Add SKU", label:"Target SKU for " + name, value:typed, placeholder:"1010892074", max:300, confirm:"Save",
+    hint:"Every win of this product shows it, on all your devices. Pasting the product's Target link works too." + (typed ? " Leave it empty to take it off." : ""),
+    validate:(x) => raffleSkuRead(x) === null ? "Enter its SKU (3 to 24 letters, digits or dashes), or paste the product's Target link." : !x && !typed ? "Enter its SKU." : ""});
+  if (v === null || !S) return;
+  const sku = raffleSkuRead(v);
+  if (sku === null || (!sku && !typed)) return;
+  const m = Object.assign({}, rafflePlain(S.settings.raffleSkus) ? S.settings.raffleSkus : {});
+  m[pk] = {sku, at:Date.now()};
+  const ks = Object.keys(m);
+  if (ks.length > 300) ks.sort((a, b) => ((rafflePlain(m[b]) && +m[b].at) || 0) - ((rafflePlain(m[a]) && +m[a].at) || 0)).slice(300).forEach(x => { delete m[x]; });
+  S.settings.raffleSkus = m;
+  persist();
+  if (UI.view === "raffle") renderMain();
+  toast(sku ? `Saved SKU ${sku} for ${name}` : `Took the SKU off ${name}`);
+}
 // A win's notification opens Target Raffle with no search and no Date or Product picked, and the sections of the wins it lists
 // maximized, so the new win shows whatever was picked or minimized before.
 function raffleOpenFromNote(){
@@ -19653,10 +19781,16 @@ function raffleCounts(force){
   RAFFLE_MEMO = {w, at:now, c};
   return c;
 }
-// What the list shows now: the view (Show), the search and the two pickers.
+// A product key's SKU here ({sku, typed} or null), with the Interests list read once (raffleSkuFor's rule).
+function raffleSkuLookup(){
+  const typed = S && rafflePlain(S.settings.raffleSkus) ? S.settings.raffleSkus : {}, list = new Map();
+  for (const it of interestItems()) if (it && it.store === "target" && typeof it.sku === "string" && RAFFLE_SKU_RE.test(it.sku)){ const n = raffleNameKey(it.name); if (n && !list.has(n)) list.set(n, it.sku); }
+  return (pk) => raffleSkuFor(pk, typed, []) || (typeof pk === "string" && pk && pk !== "|" && !pk.startsWith("cut|") && list.has(pk) ? {sku:list.get(pk), typed:false} : null);
+}
+// What the list shows now: the view (Show), the search and the two pickers; sk, each product's SKU.
 function raffleListNow(now){
-  const st = S.settings, by = st.raffleView === "product" ? "product" : "date";
-  return {by, R:raffleRows(rafflePlain(st.raffleWins) ? st.raffleWins : {}, {now, by, q:UI.q.trim(), day:RAFFLE.day, pk:RAFFLE.pk})};
+  const st = S.settings, by = st.raffleView === "product" ? "product" : "date", sk = raffleSkuLookup();
+  return {by, sk, R:raffleRows(rafflePlain(st.raffleWins) ? st.raffleWins : {}, {now, by, q:UI.q.trim(), day:RAFFLE.day, pk:RAFFLE.pk, skuOf:(pk) => { const x = sk(pk); return x ? x.sku : ""; }})};
 }
 // The sections minimized on this device, per view (raffleMin {date:[keys], product:[keys]}, in LOCAL_SETTINGS so never synced): a
 // day's key, or a product's (raffleProductKey); at most 500 each, the newest last. Anything else in it is ignored.
@@ -19680,23 +19814,32 @@ function raffleNavHTML(){
 }
 const raffleLeftCls = (k) => k === "soon" ? "ppill ppill-warn" : k === "open" ? "ppill ppill-ok" : "ppill";
 const raffleAgoHTML = (t) => `<span data-rf-ago="${t}">${esc(interestAgo(t))}</span>`;
-function raffleRowHTML(r, by, now){
+// The SKU beside a product's name: SKU 1010892074 (a click copies it; Change beside one typed by hand), or Add SKU. None for a
+// win whose email named no product.
+function raffleSkuHTML(pk, name, sk){
+  if (!pk || pk === "|") return "";
+  const x = sk(pk);
+  if (!x) return `<button class="link rf-addsku" type="button" data-act="raffle-sku" data-id="${esc(pk)}" aria-label="${esc("Add SKU for " + name)}">Add SKU</button>`;
+  return `<button class="rf-sku" type="button" data-act="raffle-sku-copy" data-id="${esc(x.sku)}" title="Copy SKU" aria-label="${esc("Copy SKU " + x.sku)}">SKU ${esc(x.sku)}${ic("copy")}</button>`
+    + (x.typed ? `<button class="icon-btn rf-sku-edit" type="button" data-act="raffle-sku" data-id="${esc(pk)}" title="Change SKU" aria-label="${esc("Change SKU for " + name)}">${ic("edit")}</button>` : "");
+}
+function raffleRowHTML(r, by, now, sk){
   const w = r.w, title = by === "product" ? raffleDayLabel(r.day, now) : r.name;
   const where = w.fold === "spam" ? (w.unv ? " \u00b7 found in Spam (your mail provider didn't confirm it's from Target)" : " \u00b7 found in Spam") : w.fold === "trash" ? " \u00b7 found in Trash" : "";
   const sub = `Won by <b>${esc(w.acct)}</b>${w.ibx && norm(w.ibx) !== norm(w.acct) ? " \u00b7 in " + esc(w.ibx) : ""}${esc(where)}`;
   const L = r.left, due = raffleDueText(w, now) || "No deadline found in the email";
   return `<article class="slip rf-row" data-rf="${esc(r.k)}"><div class="rf-th">${storeMark({store:"target"})}</div>
-    <div class="rf-main"><div class="rf-title">${esc(title)}</div><div class="rf-sub">${sub}</div></div>
+    <div class="rf-main"><div class="rf-title">${esc(title)}${by === "date" && sk ? raffleSkuHTML(r.pk, r.name, sk) : ""}</div><div class="rf-sub">${sub}</div></div>
     <div class="rf-right"><span class="${raffleLeftCls(L.k)}" data-rf-due="${w.due}">${esc(L.pill)}</span><span class="rf-due">${esc(due)}</span></div>
     <div class="item-actions"><button class="icon-btn" type="button" data-act="raffle-copy" data-id="${esc(r.k)}" title="Copy email" aria-label="${esc("Copy " + w.acct)}">${ic("copy")}</button></div></article>`;
 }
 // A section's header: the whole of it minimizes or maximizes the section (its arrow is the button a keyboard and a screen reader
 // use), with the day or the product and its counts.
-function raffleHeadHTML(g, by, now, min){
+function raffleHeadHTML(g, by, now, min, sk){
   const title = by === "date" ? raffleDayLabel(g.g, now) : g.rows[0].name, products = new Set(g.rows.map(r => r.pk)).size;
   const sub = (by === "date" ? `${plural(g.rows.length, "win")} \u00b7 ${plural(products, "product")}` : plural(g.rows.length, "win")) + (min ? " \u00b7 minimized" : "");
   return `<div class="rf-head${min ? " is-min" : ""}" data-act="raffle-fold" data-id="${esc(g.g)}"><button class="icon-btn rf-fold" type="button" data-act="raffle-fold" data-id="${esc(g.g)}" aria-expanded="${!min}" aria-label="${esc((min ? "Maximize " : "Minimize ") + title)}" title="${min ? "Maximize" : "Minimize"}">${ic(min ? "chevR" : "chevD")}</button>`
-    + `<span class="o-ahead-ic" aria-hidden="true">${ic(by === "date" ? "clock" : "box")}</span><div class="rf-head-main"><h2 class="rf-head-t">${esc(title)}</h2><div class="rf-head-s">${sub}</div></div></div>`;
+    + `<span class="o-ahead-ic" aria-hidden="true">${ic(by === "date" ? "clock" : "box")}</span><div class="rf-head-main"><h2 class="rf-head-t">${esc(title)}${by === "product" && sk ? raffleSkuHTML(g.g, title, sk) : ""}</h2><div class="rf-head-s">${sub}</div></div></div>`;
 }
 function renderRaffle(){
   const now = Date.now(), st = S.settings;
@@ -19735,11 +19878,14 @@ function renderRaffle(){
   }
   if (manual) notes.push(`<p class="rf-note rf-prog" role="status"><span class="spin" aria-hidden="true"></span><span id="rf-progress">${esc(RAFFLE.progress || "Checking\u2026")}</span></p>`);
   const web = !DESK, noSync = web && !syncOn();
-  const any = Object.keys(wins).some(k => raffleV1(k, wins[k]) && wins[k].src === "own");
+  const anyWin = Object.keys(wins).some(k => raffleV1(k, wins[k]) && wins[k].src === "own");
+  // Open ones only: from 1.9.168 a win past its deadline is deleted from the list (the owner: "Delete Raffles when it expires").
+  const any = Object.keys(wins).some(k => raffleV1(k, wins[k]) && wins[k].src === "own" && raffleOpen(wins[k], now));
   const empty = (h, p, b) => `<div class="empty"><h2>${h}</h2>${p ? `<p>${p}</p>` : ""}${b || ""}</div>`;
   if (!any){
     const syncLine = noSync ? `<p class="rf-note">Turn on sync (Settings, then Web version &amp; sync) to see your desktop app's wins here.</p>` : "";
-    const box = DESK && !boxes.length ? empty("Add an inbox first", "FAFO looks for Target's drawing emails in the inboxes you set up on Store logins.", `<button class="btn btn-primary" type="button" data-act="view" data-id="logins">Go to Store logins</button>`)
+    const box = anyWin ? empty("No wins to buy right now", `A win leaves this list once its deadline passes. ${DESK ? (desk16 ? "FAFO checks your inboxes every time it syncs your email." : "") : "Your desktop app checks your inboxes when it syncs your email."}`.trim())
+      : DESK && !boxes.length ? empty("Add an inbox first", "FAFO looks for Target's drawing emails in the inboxes you set up on Store logins.", `<button class="btn btn-primary" type="button" data-act="view" data-id="logins">Go to Store logins</button>`)
       : desk16 && !nChecked ? empty("Not checked yet", "FAFO checks each inbox every time it syncs your email, or now:", checkBtn)
       : desk16 ? empty("No drawing wins yet", "FAFO checks your inboxes every time it syncs your email. Each win shows here with the account, the product and the deadline to buy.")
       : deskOld ? empty("No drawing wins yet", "")
@@ -19748,22 +19894,22 @@ function renderRaffle(){
   }
   // A day or product picked whose wins have all gone (aged out, or another device's tidy) is let go first; one a search hides
   // stays picked, and its picker shows it with 0.
-  const own = Object.keys(wins).filter(k => raffleV1(k, wins[k]) && wins[k].src === "own").map(k => wins[k]);
+  const own = Object.keys(wins).filter(k => raffleV1(k, wins[k]) && wins[k].src === "own" && raffleOpen(wins[k], now)).map(k => wins[k]);
   if (RAFFLE.day && !own.some(w => raffleDayKey(w.won) === RAFFLE.day)) RAFFLE.day = "";
   const pkWin = RAFFLE.pk ? own.find(w => raffleProductKey(w) === RAFFLE.pk) : null;
   if (RAFFLE.pk && !pkWin) RAFFLE.pk = "";
-  const q = UI.q.trim(), {by, R} = raffleListNow(now), c = R.counts;
+  const q = UI.q.trim(), {by, R, sk} = raffleListNow(now), c = R.counts;
   // A desktop before 16 has no sentence of its own: the banner above says why this copy doesn't look (as its empty state has
-  // "No drawing wins yet" alone). The owner's sentence still shows, and there's no empty paragraph without one.
+  // "No drawing wins yet" alone). The owner's sentence and the one about deadlines (1.9.168) still show.
   const noteText = `${desk16 ? "FAFO looks in each inbox you've set up for Target's \u201cYou were selected in the drawing!\u201d email every time it syncs your email, and shows which account won, the product and the deadline to buy."
     : deskOld ? "" : "FAFO's desktop app looks in each inbox you've set up for Target's \u201cYou were selected in the drawing!\u201d email every time it syncs your email, and the wins it finds show here once this browser syncs."}${isPremiumOwner()
-    ? " Wins stay in your FAFO: none go to a buyer's FAFO, even on an account you gave them." : ""}${noSync ? " Turn on sync (Settings, then Web version &amp; sync) to see your desktop app's wins here." : ""}`.trim();
-  const note = noteText ? `<p class="rf-note">${noteText}</p>` : "";
+    ? " Wins stay in your FAFO: none go to a buyer's FAFO, even on an account you gave them." : ""}${noSync ? " Turn on sync (Settings, then Web version &amp; sync) to see your desktop app's wins here." : ""} <strong>A win leaves this list once its deadline passes.</strong>`.trim();
+  const note = `<p class="rf-note">${noteText}</p>`;
   const hook = raffleHookShown() && RAFFLE_HOOK.known ? `<p class="rf-note rf-hook-line">${ic("send")}<span>${RAFFLE_HOOK.set
     ? `New wins post to your Discord channel. <button class="link" type="button" data-act="raffle-hook-go">Change it in Settings</button>`
     : `Post new wins to your Discord channel too: <button class="link" type="button" data-act="raffle-hook-go">add its link in Settings</button>`}</span></p>` : "";
   const kpi = (label, n, cls) => `<span class="p-kpi${cls ? " " + cls : ""}">${label} <strong>${n}</strong></span>`;
-  const kpis = `<div class="p-kpis rf-kpis">${kpi("Wins", c.wins)}${kpi("Products", c.products)}${kpi("Open now", c.open, c.open ? "rf-kpi-open" : "")}${keys.length && (desk16 || bAll.length) ? kpi("Inboxes checked", `${nChecked} of ${keys.length}`) : ""}</div>`;
+  const kpis = `<div class="p-kpis rf-kpis">${kpi("Wins", c.wins)}${kpi("Products", c.products)}${keys.length && (desk16 || bAll.length) ? kpi("Inboxes checked", `${nChecked} of ${keys.length}`) : ""}</div>`;
   // The pickers: each day with its wins (newest first) and each product (by name), after the search and the other picker.
   const days = !RAFFLE.day || R.days.some(d => d.key === RAFFLE.day) ? R.days : R.days.concat({key:RAFFLE.day, n:0}).sort((a, b) => a.key < b.key ? 1 : -1);
   const prods = !RAFFLE.pk || R.products.some(x => x.key === RAFFLE.pk) ? R.products : R.products.concat({key:RAFFLE.pk, name:raffleTitle(pkWin), n:0});
@@ -19781,7 +19927,7 @@ function renderRaffle(){
     + `<div class="rf-picks">${pick("rf-day", "raffle-day", "clock", "Date", dayOpts)}${pick("rf-prod", "raffle-prod", "box", "Product", prodOpts)}</div>${tools}</div>`;
   const picked = [RAFFLE.day ? raffleDayLabel(RAFFLE.day, now) : "", RAFFLE.pk ? raffleTitle(pkWin) : ""].filter(Boolean);
   const showing = picked.length ? `<p class="rf-filtered"><span>Showing <strong>${R.shown} of ${plural(c.wins, "win")}</strong>: ${esc(picked.join(" \u00b7 "))}</span><button class="link" type="button" data-act="raffle-unfilter">Show all wins</button></p>` : "";
-  const list = R.groups.map(g => { const min = minSet.has(g.g); return raffleHeadHTML(g, by, now, min) + (min ? "" : g.rows.map(r => raffleRowHTML(r, by, now)).join("")); }).join("");
+  const list = R.groups.map(g => { const min = minSet.has(g.g); return raffleHeadHTML(g, by, now, min, sk) + (min ? "" : g.rows.map(r => raffleRowHTML(r, by, now, sk)).join("")); }).join("");
   const none = picked.length ? `<p class="item-sub">No wins match ${q ? `"${esc(q)}" and ` : ""}these picks. <button class="link" type="button" data-act="raffle-unfilter">Show all wins</button>${q ? ` <button class="link" type="button" data-act="clear-q">Clear the search</button>` : ""}</p>`
     : `<p class="item-sub">No wins match "${esc(q)}". <button class="link" type="button" data-act="clear-q">Clear</button></p>`;
   return head + banner + note + hook + kpis + notes.join("") + seg + showing + (R.groups.length ? `<div class="rf-list">${list}</div>` : none);
@@ -21265,7 +21411,7 @@ function interestsApply(){
   if (typeof paintGuide === "function") paintGuide();   // the setup guide's Interests step (1.9.145)
   if (leaveInterests()){ render(); window.scrollTo(0, 0); return; }
   renderSide();
-  if (UI.view === "interests" || UI.view === "submit") renderMain();
+  if (UI.view === "interests" || UI.view === "submit" || UI.view === "raffle") renderMain();   // Target Raffle shows its SKUs (1.9.168)
 }
 window.addEventListener("storage", (e) => {
   if (e.key !== INTEREST_STORE) return;
@@ -22738,11 +22884,15 @@ async function reportCheckouts(){
   reportBusy = true; reportAgain = false;
   let failed = false;
   try {
+    raffleMarkOrders();
     const ships = billShips();
     const accountOf = async (o) => { const e = billAccountOf(o, ships); return e && accts.has(await acctHash(e)) ? e : ""; };
     const events = [], marks = [];
     for (const o of accts.size ? S.orders || [] : []){
       if (o.fromSeller || o.atGuess || !o.orderNo || !o.at || o.at < from) continue;
+      // A Target drawing win's purchase isn't a checkout (1.9.168: raffles are billed apart); one reported before FAFO knew
+      // still sends its cancel, which takes it off the invoice.
+      if (o.raffle && !(o.billTold && o.billTold.placed)) continue;
       const steps = ["placed"].concat(o.stage === "canceled" && o.dates && o.dates.canceled ? ["canceled"] : []).filter(s => !(o.billTold && o.billTold[s]));
       if (!steps.length) continue;
       const account = await accountOf(o);
@@ -24320,6 +24470,8 @@ document.addEventListener("click", async (e) => {
     case "raffle-fold-all": if (UI.view === "raffle" && (id === "min" || id === "max") && t.getAttribute("aria-disabled") !== "true"){ const {by, R} = raffleListNow(Date.now()); raffleMinSet(by, (m) => R.groups.forEach(g => { if (id === "min") m.add(g.g); else m.delete(g.g); })); renderMain(); } break;
     case "raffle-unfilter": if (UI.view === "raffle"){ RAFFLE.day = ""; RAFFLE.pk = ""; renderMain(); const d = $("#rf-day"); if (d) d.focus({preventScroll:true}); } break;
     case "raffle-copy": { const w = (S.settings.raffleWins || {})[id]; if (raffleV1(id, w) && w.src === "own") copyText(w.acct, w.acct); break; }
+    case "raffle-sku-copy": if (typeof id === "string" && RAFFLE_SKU_RE.test(id)) copyText(id, "SKU " + id); break;
+    case "raffle-sku": raffleSkuEdit(id); break;
     case "raffle-hook-go": { UI.view = "settings-view"; UI.q = ""; { const q = $("#q"); if (q) q.value = ""; } render(); const el = document.getElementById("s-raffle");
       if (el){ el.scrollIntoView({block:"start"}); const f = $('[name="rf_hook"]', el); if (f) f.focus({preventScroll:true}); } break; }
     case "raffle-hook-save": raffleHookSave(); break;

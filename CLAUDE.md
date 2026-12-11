@@ -432,7 +432,8 @@ alone (every store's rows of one account) from reading the whole table. Only
   It goes as `POST /alerts {events:[{account, store, storeName, orderNo, item, qty, total, stage, at}]}`,
   each step (placed, shipped, arriving, delivered, canceled) once per order (`o.buyerTold`). The worker
   routes each event to the license holding that account, and drops an order dated more than a day
-  before the account was given out. It keeps the alert 60 days without the account (D1 `alerts`), and
+  before the account was given out. From page 1.9.168 the owner's FAFO sends none for a Target drawing win's purchase (`o.raffle`,
+  the page section's 1.9.168 below), so none reaches a buyer or their invoice. It keeps the alert 60 days without the account (D1 `alerts`), and
   posts it to the buyer's own Discord webhook if they set one (`PUT /alerts/webhook`, D1
   `alert_webhooks`; Discord's URLs only, and a test post first). The buyer's Orbit checks
   `GET /alerts?since=` every 5 minutes (cursor `settings.sellerSince`; the web version too from 1.9.115, below). It adds each alert as an order
@@ -3770,14 +3771,53 @@ passed on, and approved the mockups as drawn).
   picker can pick it and its section minimizes on its own (`""` is All products; until the first review of 1.9.168 it was both).
 - **A win's notification** opens Target Raffle with no search and nothing picked, and maximizes the sections of the wins it lists,
   only those (`raffleOpenFromNote`), so the new win shows whatever was picked or minimized before.
+- **Expired wins leave the list** (the owner, 2026-12-11: "Delete Raffles when it expires", from a mockup): `raffleRows` lists only
+  open wins (`raffleOpen`: before its deadline, or with none for 2 days after it was won), so a win leaves the list, the counts,
+  the pickers, the sidebar's and phone tab's count and the search the moment its deadline passes (`raffleTick` sees the counts
+  change and draws the view again). It stays in `raffleWins`, unseen, until tidy drops it by the 1.9.167 rules (60 days, 600
+  entries), so the next check doesn't add it again from the same email. The strip has no Open now (every win listed is open), the
+  note ends "**A win leaves this list once its deadline passes.**", only past wins is "No wins to buy right now", and a past win a
+  check finds is announced nowhere (`raffleNotify` has no "Found N past …" toast, and Check inboxes' toast counts only open ones).
+  A day or product picked whose wins have all expired is let go. Discord posts were open wins only already.
+- **SKUs** (the owner, 2026-12-11: "Add Sku number next to product in raffle?", from a mockup): Target's win emails carry none (all
+  their links are tracking links), so beside each product's name (a row's in By date, a section header's in By product) is the SKU
+  typed for it, else the Interests list's Target product with the same name (`raffleNameKey`: as shown, folded, punctuation as
+  spaces; never for a name the email cut short, `raffleSkuFor`, `raffleSkuLookup` with the cached list read once), as **SKU
+  1010892074** (`.rf-sku`, a button that copies it: "Copied SKU …"), else **Add SKU** (`.rf-addsku`; none for a win whose email named
+  no product). Add SKU, and Change beside one typed (`.rf-sku-edit`), open `raffleSkuEdit` (a `promptDialog`, which takes `max`
+  now): a SKU (`RAFFLE_SKU_RE`, the Interests rule) or a Target link's (`raffleSkuRead`, its `/A-<digits>`), kept in the synced
+  setting `raffleSkus` ({product key: {sku, at}}, merged entry by entry in `syncMerge`; "" takes one off and stays, so a merge
+  doesn't bring it back; 300 products at most), so every win of the product shows it on every device; one typed wins over the
+  list's. The search finds a SKU (`raffleRows`' `skuOf`), and a new Interests list draws Target Raffle again (`interestsApply`).
+- **Raffle purchases reach no buyer** (the owner, 2026-12-11, asked whether a raffle bought on an account they gave a buyer should
+  reach that buyer: "For raffles, don't send invoice or wins to any buyers. That will be a separate process."). An order is a win's
+  purchase when it's a Target order on the account that won (`sentTo`, else its inbox, lower case, exact: a +tag or a dot version
+  is another account), dated from the day before the win to the day after its deadline (with none, after the two days it's open),
+  whose item is the win's product (`raffleNameKey` equal, or for a name the email cut short, of 8 characters at least, the item
+  starts with it): `raffleOrderIndex` and `raffleOrderOf`, in the pure block, own v1 wins only. `raffleMarkOrders` keeps the win's
+  key on the order (`o.raffle`, synced, never taken off, so a preorder's last steps after the win is tidied away stay its
+  purchase's), run before order alerts (`reportOrderAlerts`), Send to buyer (`shareRun`, `openSendToBuyer`), forwarding (`fwdRun`)
+  and the buyer's checkout reports (`reportCheckouts`), and when a check adds wins. Then: no order alert, step, tracking or invoice
+  line for it (a cancel still goes for one whose order went before FAFO knew, so the worker takes its line off); Send to buyer
+  never sends it, by hand or by a remembered address, nor bills it (`sharePlan`; only the cancel that takes it off an invoice Send
+  to buyer put it on), and its window says "N order(s) you picked is/are a Target drawing win's purchase, so it isn't sent: Target
+  Raffle stays apart from buyers." (or refuses with a toast when that's all that was picked); its emails are never forwarded
+  (`forwardPlan`, `fwdRun`'s `still`); a buyer's FAFO doesn't report it as their checkout (its own wins; a cancel still goes for one
+  reported before); and the Dashboard row of one sent before says "Sent to …" or "Not sent to …" with why. Orders sent before
+  1.9.168, and alerts from the owner's devices still on 1.9.167, aren't taken back: the Billing page's Waive does that.
 - **Tests:** `raffle.test.mjs` (the rows with the pickers, a win with no product's key and `raffleSellerKeys` in node; in the web
   version the sections, the pickers (A Target drawing too), the keyboard, the seller's wins hidden and deleted, with sync on only
   once caught up and again after an older device syncs one in, with no round while a window is open, and no GET /raffles, from
   the web or a buyer's desktop; the owner's results from 1.9.167 rewritten as kept, once; letters typed in a picker; a header's
   name selected; the owner's desktop FAFO sending no POST /raffles; a win's notification clicked over picks, a search and
-  minimized sections; the new words' contrast in all five themes; phones) and the worker's `e2e.mjs` (a passed id still in
-  `raffle_wins` answered unknown and never posted).
-- Settings gain `raffleMin` (this device only); nothing synced gains a field.
+  minimized sections; the new words' contrast in all five themes; phones; expired wins off the list, counts, pickers, search and
+  sidebar as the clock passes their deadline, and announced nowhere; SKUs from the Interests list and typed, copied, changed, taken
+  off, searched and merged; `raffleOrderOf` in node; on the owner's desktop a win's purchase sending no alert, its old cancel once,
+  and Send to buyer refusing it), `send-to-buyer.test.mjs` (`sharePlan` and `forwardPlan` with `o.raffle`), and the worker's
+  `e2e.mjs` (a passed id still in `raffle_wins` answered unknown and never posted). `alert-tracking.test.mjs` and
+  `billing.test.mjs` stub `raffleMarkOrders` where they run `reportOrderAlerts` outside the page.
+- Settings gain `raffleMin` (this device only) and `raffleSkus` (synced), and orders `raffle` (synced), which 1.9.112 syncs as
+  they are.
 
 From 1.9.65, Settings → Web version & sync keeps a vault in step across the
 desktop app, the web version and other computers. The license worker stores

@@ -72,6 +72,7 @@ async function alertEventsTest() {
     fn("const moneyCents = (v) => {"), fn("function orderSubBeforeTax(o){"), fn("async function reportOrderAlerts(){")].join("\n");
   const api = new Function(`let S = null; const DESK = true, posts = [], OALERT = {busy:false, accounts:null, accountsAt:0};
     const orderAlertsOn = () => true, licRead = () => ({key:"PVLT-TEST-TEST-TEST-TEST"}), persist = () => {}, refreshAlertSender = () => {};
+    const raffleMarkOrders = () => 0;   // 1.9.168: marks a Target drawing win's purchase (raffle.test.mjs tests it)
     const syncOn = () => false, SYNC = {}, sellerCaughtUp = () => true, syncSoon = () => {};   // sync off: tracking goes (1.9.164)
     const alertApi = async (path, opts) => { posts.push([path, opts && opts.body ? JSON.parse(opts.body) : null]); return {ok:true, status:200, json:async () => ({ok:true})}; };
     ${code}

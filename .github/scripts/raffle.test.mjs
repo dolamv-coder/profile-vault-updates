@@ -54,7 +54,9 @@ const NAMES = ["DAY_MS", "RAFFLE_KEEP_DAYS", "RAFFLE_MAX", "RAFFLE_RULES", "RAFF
   "raffleClass", "RAFFLE_INVIS", "RAFFLE_SPACE", "raffleText", "raffleCut", "raffleDecode", "raffleClean", "raffleFromTarget", "raffleProduct",
   "raffleOffset", "raffleZoneMs", "raffleDueFrom", "raffleWonAt", "raffleAccount", "raffleWinFrom", "raffleV1", "raffleTidy", "raffleTidyTold", "raffleTidyChecked",
   "raffleWhere", "raffleMerge", "raffleSellerKeys", "raffleToldPassed", "raffleOpen", "raffleLeft", "raffleDueText", "raffleShowName", "raffleTitle", "raffleFold", "raffleProductKey",
-  "raffleSame", "raffleDayKey", "raffleDayLabel", "raffleRows", "mailboxKey", "norm"];
+  "raffleSame", "raffleDayKey", "raffleDayLabel", "raffleRows", "mailboxKey", "norm"]
+  // 1.9.168: SKUs, and a win's purchase.
+  .concat(HTML.includes("function raffleSkuFor(") ? ["raffleNameKey", "RAFFLE_SKU_RE", "raffleSkuRead", "raffleSkuFor", "raffleOrderIndex", "raffleOrderOf"] : []);
 const make = (IntlImpl) => new Function("Intl", HELPERS + "\n" + BLOCK + "\nreturn {" + NAMES.join(", ") + "};")(IntlImpl);
 const R = make(Intl);
 const boxOf = (e) => R.mailboxKey(e).replace(/@(?:me|mac)\.com$/, "@icloud.com");
@@ -331,21 +333,30 @@ await test("the seller's wins a buyer's FAFO had until 1.9.168: raffleSellerKeys
   for (const x of [null, undefined, [], "x", 5]) assert.deepEqual(R.raffleSellerKeys(x), [], String(x));
 });
 
-await test("rows: one per own win (never the seller's), both groupings, the counts, search with accents, and the Date and Product pickers", () => {
-  const t = (h) => NOW - h * HOUR, E5 = "e5f60718293a4b5c6d7e8f90", D4 = "d4e5f60718293a4b5c6d7e8f";
+await test("rows: one per own win still open (never the seller's, never one past its deadline), both groupings, the counts, search with accents and SKUs, and the Date and Product pickers", () => {
+  const t = (h) => NOW - h * HOUR, E5 = "e5f60718293a4b5c6d7e8f90", D4 = "d4e5f60718293a4b5c6d7e8f", F6 = "f60718293a4b5c6d7e8f9a0b", G7 = "a7b8c9d0e1f2a3b4c5d6e7f8", H8 = "b8c9d0e1f2a3b4c5d6e7f8a9";
   const map = {
     [ID]: ownE({ p: "Pok" + cp(0xe9) + "mon TCG: Zeta Box", acct: "sam.t1@example.com", ibx: "inbox@example.com", won: t(30), due: t(-5), at: t(29) }),
     [KEY2]: ownE({ p: "Pokemon TCG: Zeta Box", acct: "sam.t1@example.com", won: t(30), due: t(-5), at: t(28) }),        // another email about the same win
     [KEY3]: ownE({ p: "Alpha Bundle", acct: "pat.t2@example.com", won: t(2), due: t(-3), at: t(1) }),
     [D4]: ownE({ p: "Alpha Bundle", acct: "alex.t3@example.com", won: t(2.5), due: t(-3), at: t(1) }),
-    [E5]: ownE({ p: "Zeta Box", acct: "casey.t4@example.com", won: t(3), due: t(2), at: t(2) }),
+    [E5]: ownE({ p: "Zeta Box", acct: "casey.t4@example.com", won: t(3), due: t(-2), at: t(2) }),
+    // Past their deadline (1.9.168: "Delete Raffles when it expires"): one with a deadline an hour ago, and one with none won over
+    // two days ago, are on no list, count or picker; one with none won a day ago still is, for now (H8 is checked apart below).
+    [F6]: ownE({ p: "Gamma Tin", acct: "kim.t5@example.com", won: t(26), due: t(1), at: t(25) }),
+    [G7]: ownE({ p: "Alpha Bundle", acct: "lee.t6@example.com", won: t(50), due: 0, tz: "", at: t(49) }),
     "s0123456789abcdef0123": { v: 1, src: "seller", p: "Alpha Bundle", due: t(-3), tz: "CT", won: t(4), at: t(3), pf: "Sam T3" },
     "s0123456789abcdef0124": { v: 1, src: "seller", p: "Old Tin", due: t(40), tz: "CT", won: t(80), at: t(79) },
     [KEY2.replace("b", "0")]: { v: 2, src: "own", p: "Later", won: t(1) },
   };
   const ks = (R1) => R1.groups.map((g) => [g.g, g.rows.map((r) => r.k)]);
   let R1 = R.raffleRows(map, { now: NOW, by: "date", locale: "en-US" });
-  assert.deepEqual(R1.counts, { wins: 4, products: 2, open: 3 });
+  assert.deepEqual(R1.counts, { wins: 4, products: 2, open: 4 });
+  assert.ok(!R1.groups.some((g) => g.rows.some((r) => r.k === F6 || r.k === G7)), "past their deadline: not listed");
+  { const R2 = R.raffleRows(Object.assign({}, map, { [H8]: ownE({ p: "Gamma Tin", acct: "kim.t5@example.com", won: t(24), due: 0, tz: "", at: t(23) }) }), { now: NOW, by: "date", locale: "en-US" });
+    assert.deepEqual([R2.counts, R2.groups.flatMap((g) => g.rows.map((r) => r.k)).includes(H8)], [{ wins: 5, products: 3, open: 5 }, true], "no deadline: listed for two days");
+    assert.deepEqual(R.raffleRows(map, { now: t(-2.5), by: "date" }).counts, { wins: 3, products: 2, open: 3 }, "one more past its deadline 2.5 hours later");
+    assert.deepEqual(R.raffleRows(map, { now: t(-3.5), by: "date" }).counts, { wins: 1, products: 1, open: 1 }, "and two more an hour after that"); }
   assert.deepEqual(ks(R1), [["2026-12-07", [D4, KEY3, E5]], ["2026-12-05", [ID]]], "a day's rows by name, then account; the seller's never");
   assert.deepEqual([R1.shown, R1.dayAll, R1.prodAll], [4, 4, 4]);
   assert.deepEqual(R1.days, [{ key: "2026-12-07", n: 3 }, { key: "2026-12-05", n: 1 }]);
@@ -363,7 +374,7 @@ await test("rows: one per own win (never the seller's), both groupings, the coun
   assert.deepEqual([R1.days, R1.dayAll], [[{ key: "2026-12-07", n: 1 }, { key: "2026-12-05", n: 1 }], 2], "the days that product was won");
   assert.deepEqual([R1.products.map((x) => x.n), R1.prodAll], [[2, 2], 4]);
   R1 = pick("2026-12-07", "zeta box");
-  assert.deepEqual([ks(R1), R1.shown, R1.dayAll, R1.prodAll, R1.counts], [[["2026-12-07", [E5]]], 1, 2, 3, { wins: 4, products: 2, open: 3 }]);
+  assert.deepEqual([ks(R1), R1.shown, R1.dayAll, R1.prodAll, R1.counts], [[["2026-12-07", [E5]]], 1, 2, 3, { wins: 4, products: 2, open: 4 }]);
   assert.deepEqual(ks(pick("2026-12-05", "", "product")), [["zeta box", [ID]]]);
   assert.deepEqual(ks(pick("2026-12-05", "alpha bundle")), [], "nothing for both");
   assert.equal(pick("2026-12-05", "alpha bundle").shown, 0);
@@ -382,6 +393,75 @@ await test("rows: one per own win (never the seller's), both groupings, the coun
   assert.deepEqual([R1.days, R1.products, R1.dayAll, R1.prodAll, R1.counts.wins], [[{ key: "2026-12-07", n: 1 }], [{ key: "alpha bundle", name: "Alpha Bundle", n: 1 }], 1, 1, 1], "the pickers follow the search");
   assert.deepEqual(R.raffleRows(map, { now: NOW, q: "nothing here" }).counts, { wins: 0, products: 0, open: 0 });
   assert.deepEqual(R.raffleRows(null, { now: NOW }).counts, { wins: 0, products: 0, open: 0 });
+  // A product's SKU is searched too (skuOf: a product key to its SKU).
+  const skuOf = (pk) => pk === "zeta box" ? "1010892074" : "";
+  assert.deepEqual(R.raffleRows(map, { now: NOW, q: "1010892074", skuOf }).groups.flatMap((g) => g.rows.map((r) => r.k)), [E5, ID]);
+  assert.deepEqual(R.raffleRows(map, { now: NOW, q: "1010892074" }).counts.wins, 0, "without skuOf, no SKU");
+  assert.deepEqual(R.raffleRows(map, { now: NOW, q: "1010892074", skuOf: "x" }).counts.wins, 0, "skuOf that isn't a function: none");
+});
+await test("SKUs (1.9.168): one typed for a product, else the Interests list's Target product of the same name; a Target link's; never for a name cut short or none", () => {
+  assert.equal(R.raffleNameKey("Pok" + cp(0xe9) + "mon Trading Card Game: 30th Celebration Figure Collection- Mew"), "30th celebration figure collection mew");
+  assert.equal(R.raffleNameKey("30th Celebration Figure Collection: Mew"), "30th celebration figure collection mew", "the list's way of writing it");
+  assert.equal(R.raffleProductKey({ p: "Pokemon TCG: 30th Celebration Figure Collection: Mew" }), "30th celebration figure collection mew", "a product's key is its name's");
+  assert.equal(R.raffleSkuRead(" 1010892074 "), "1010892074");
+  assert.equal(R.raffleSkuRead("https://www.target.com/p/pokemon-trading-card-game-30th-celebration-binder-collection/-/A-1010892074#lnk=sametab"), "1010892074");
+  assert.equal(R.raffleSkuRead("www.target.com/p/x/-/A-94300069?preselect=1"), "94300069");
+  assert.equal(R.raffleSkuRead(""), "", "nothing: take it off");
+  for (const bad of ["12", "not a sku!", "https://www.example.com/p/x/-/A-1010892074", "https://www.target.com/p/x/-/A-12345", "a".repeat(25)]) assert.equal(R.raffleSkuRead(bad), null, bad);
+  const items = [{ store: "pokemoncenter", sku: "10-10315-108", name: "30th Celebration Binder Collection" }, { store: "target", sku: "1010892074", name: "30th Celebration Binder Collection" },
+    { store: "target", sku: "9999999", name: "30th Celebration Binder Collection" }, { store: "target", sku: "bad sku", name: "Sample Tin" }];
+  const pk = R.raffleProductKey({ p: "Pok" + cp(0xe9) + "mon Trading Card Game: 30th Celebration Binder Collection" });
+  assert.deepEqual(R.raffleSkuFor(pk, {}, items), { sku: "1010892074", typed: false }, "the list's first Target one");
+  assert.deepEqual(R.raffleSkuFor(pk, { [pk]: { sku: "88897899", at: 1 } }, items), { sku: "88897899", typed: true }, "one typed wins");
+  assert.deepEqual(R.raffleSkuFor(pk, { [pk]: { sku: "", at: 2 } }, items), { sku: "1010892074", typed: false }, "taken off: the list's again");
+  assert.equal(R.raffleSkuFor("sample tin", {}, items), null, "a SKU that isn't one");
+  assert.equal(R.raffleSkuFor("cut|30th celebration binder collection", {}, items), null, "a name the email cut short: never the list's");
+  assert.deepEqual(R.raffleSkuFor("cut|30th celebra", { "cut|30th celebra": { sku: "1234567" } }, []), { sku: "1234567", typed: true });
+  assert.equal(R.raffleSkuFor("|", { "|": { sku: "1234567" } }, items), null, "no product: none");
+  for (const bad of [null, undefined, 5, ""]) assert.equal(R.raffleSkuFor(bad, {}, items), null, String(bad));
+  assert.equal(R.raffleSkuFor(pk, { [pk]: { sku: "bad sku" } }, null), null);
+  assert.equal(R.raffleSkuFor(pk, { [pk]: "1010892074" }, null), null, "an entry that isn't one");
+  assert.equal(R.raffleSkuFor(pk, Object.create({ [pk]: { sku: "1234567" } }), []), null, "its own keys only");
+});
+
+await test("a win's purchase (1.9.168): a Target order on the account that won, of its product, from the day before it was won to the day after its deadline", () => {
+  const W1 = "c1d2e3f4a5b6c7d8e9f0a1b2", W2 = "d2e3f4a5b6c7d8e9f0a1b2c3", W3 = "e3f4a5b6c7d8e9f0a1b2c3d4", W4 = "f4a5b6c7d8e9f0a1b2c3d4e5";
+  const won = Date.UTC(2026, 11, 6, 16), due = Date.UTC(2026, 11, 8, 16);   // Sun, Dec 6, 10 AM CT; Tue, Dec 8, 10 AM CT
+  const map = {
+    [W1]: ownE({ p: "Pok" + cp(0xe9) + "mon Trading Card Game: 30th Celebration Figure Collection- Mew", acct: "Sam.T1@example.com", won, due, at: won + MIN }),
+    [W2]: ownE({ p: "Pok" + cp(0xe9) + "mon TCG: Delta Re", cut: true, acct: "pat.t2@example.com", won, due, at: won + MIN }),
+    [W3]: ownE({ p: "Sample Tin", acct: "kim.t3@example.com", won, due: 0, tz: "", at: won + MIN }),
+    [W4]: ownE({ p: "Pok" + cp(0xe9) + "mon TCG: Me", cut: true, acct: "lee.t4@example.com", won, due, at: won + MIN }),
+    s0123456789abcdef0123: { v: 1, src: "seller", p: "Sample Box", due, tz: "CT", won, at: won, acct: "seller.acct@example.com" },
+    [KEY2.replace("b", "0")]: { v: 2, src: "own", p: "Later", won, acct: "later.t9@example.com" },
+  };
+  const idx = R.raffleOrderIndex(map);
+  assert.deepEqual([...idx.keys()].sort(), ["kim.t3@example.com", "pat.t2@example.com", "sam.t1@example.com"], "own v1 wins with a product; one cut to under 8 characters finds none");
+  const o = (x) => Object.assign({ store: "target", orderNo: "912000000000001", item: "Pok" + cp(0xe9) + "mon Trading Card Game: 30th Celebration Figure Collection- Mew", sentTo: "sam.t1@example.com", inbox: "inbox@example.com", at: "2026-12-07" }, x);
+  const of = (x) => R.raffleOrderOf(o(x), idx);
+  assert.equal(of({}), W1);
+  assert.equal(of({ sentTo: " SAM.T1@EXAMPLE.COM " }), W1, "any case");
+  assert.equal(of({ item: "30th Celebration Figure Collection: Mew" }), W1, "written another way");
+  assert.deepEqual(["2026-12-04", "2026-12-05", "2026-12-09", "2026-12-10"].map((at) => of({ at })), ["", W1, W1, ""], "from the day before it was won to the day after its deadline");
+  assert.equal(of({ at: "2026-12-07T15:00:00Z" }), W1, "a time after the day");
+  for (const [x, why] of [[{ item: "Pok" + cp(0xe9) + "mon Trading Card Game: 30th Celebration Figure Collection- Mewtwo" }, "another product"], [{ sentTo: "sam.t1+x@example.com" }, "another account"],
+    [{ sentTo: "", inbox: "" }, "no account"], [{ store: "pokemoncenter" }, "Target only"], [{ orderNo: "" }, "no order number"], [{ at: "" }, "no day"], [{ at: "Dec 7" }, "not a day"], [{ item: "" }, "no item"]])
+    assert.equal(of(x), "", why);
+  assert.equal(of({ sentTo: "", inbox: "sam.t1@example.com" }), W1, "no address kept: its inbox");
+  assert.equal(of({ store: "other", storeName: " TARGET " }), W1, "a store typed as Target");
+  // A name the email cut short: the item starts with it.
+  assert.equal(of({ sentTo: "pat.t2@example.com", item: "Pok" + cp(0xe9) + "mon Trading Card Game: Delta Reign Booster Bundle" }), W2);
+  assert.equal(of({ sentTo: "pat.t2@example.com", item: "Pok" + cp(0xe9) + "mon Trading Card Game: Destined Rivals Booster Bundle" }), "");
+  assert.equal(of({ sentTo: "lee.t4@example.com", item: "Pok" + cp(0xe9) + "mon Trading Card Game: Mega Evolution Elite Trainer Box" }), "", "cut to under 8 characters: none");
+  // No deadline: the two days it's open, and a day after.
+  assert.deepEqual(["2026-12-05", "2026-12-08", "2026-12-09", "2026-12-10"].map((at) => of({ sentTo: "kim.t3@example.com", item: "Sample Tin", at })), [W3, W3, W3, ""]);
+  // The seller's wins and a later page's entries find nothing; nor does no index.
+  assert.equal(of({ sentTo: "seller.acct@example.com", item: "Sample Box" }), "");
+  assert.equal(of({ sentTo: "later.t9@example.com", item: "Later" }), "");
+  assert.equal(R.raffleOrderOf(o({}), new Map()), "");
+  assert.equal(R.raffleOrderOf(o({}), null), "");
+  assert.equal(R.raffleOrderOf(null, idx), "");
+  for (const x of [null, undefined, [], "x"]) assert.equal(R.raffleOrderIndex(x).size, 0, String(x));
 });
 // The text helpers the license worker has too: its own, read from license-worker/src/index.js, against the page's.
 const WORKER = join(root, "license-worker", "src", "index.js");
@@ -493,6 +573,18 @@ await test("sync: two devices' new wins both stay; one tidied stays gone; a resu
   L6.settings.raffleChecked.ba = 50; R6.settings.raffleChecked.ba = 60;
   assert.equal(merge(L6, R6, b5, { "s:raffleChecked": 9 }, { "s:raffleChecked": 3 }).state.settings.raffleChecked.ba, 50);
   assert.equal(merge(L6, R6, b5, { "s:raffleChecked": 3 }, { "s:raffleChecked": 9 }).state.settings.raffleChecked.ba, 60);
+  if (/:raffleSkus"/.test(CORE)) {
+    // The SKUs typed (raffleSkus, 1.9.168): two devices' SKUs for two products both stay, with or without a version to go by; one
+    // product's, the later change; one taken off ("") stays off against the other's older one.
+    const b7 = blank(); b7.settings.raffleSkus = { "zeta box": { sku: "1010892074", at: 1 } };
+    const L7 = clone(b7), R7 = clone(b7);
+    L7.settings.raffleSkus["alpha bundle"] = { sku: "88897899", at: 5 }; R7.settings.raffleSkus["gamma tin"] = { sku: "94300069", at: 6 };
+    for (const bb of [b7, null]) assert.deepEqual(Object.keys(merge(L7, R7, bb, { "s:raffleSkus": 2 }, { "s:raffleSkus": 1 }).state.settings.raffleSkus).sort(), ["alpha bundle", "gamma tin", "zeta box"]);
+    const L8 = clone(b7), R8 = clone(b7);
+    L8.settings.raffleSkus["zeta box"] = { sku: "", at: 9 }; R8.settings.raffleSkus["zeta box"] = { sku: "1010892075", at: 4 };
+    assert.deepEqual(merge(L8, R8, b7, { "s:raffleSkus": 9 }, { "s:raffleSkus": 4 }).state.settings.raffleSkus["zeta box"], { sku: "", at: 9 });
+    assert.ok(!SC.LOCAL_SETTINGS.includes("raffleSkus"), "synced");
+  }
 });
 
 await test("Clean emails never offers a win: kept by its subject in the Inbox and in Spam (Clear all of Spam)", () => {
@@ -515,6 +607,7 @@ const EXPOSE = "\nwindow.__t = {get S(){ return S; }, get UI(){ return UI; }, ge
   + " get OALERT(){ return OALERT; }, get KEY(){ return KEY; }, get VAULT(){ return VAULT; }, get MODE(){ return MODE; }, set MODE(v){ MODE = v; }, RAFFLE_RULES, RAFFLE_PV, RAFFLE_RULES_KEY, CAN_RAFFLE,"
   + " persist, render, renderMain, renderLock, lock, keepTypedLic, refreshPremium, isPremiumOwner, syncUnits, syncPayloadState, syncSeal, syncRun, raffleTick, raffleDropSeller,"
   + " raffleHookReport, loadRaffleHook, raffleCheckAll, raffleRows, syncOneInbox, stamp: (e) => \"b\" + syncHash(cleanBoxKey(e)),"
+  + " interestItems, refreshInterests, raffleMarkOrders, reportOrderAlerts, openSendToBuyer, syncMerge,"
   + " quiet(){ clearInterval(RAFFLE.tick); for (const k of Object.keys(RAFFLE.timers)) clearTimeout(RAFFLE.timers[k].id); RAFFLE.timers = {}; }};";
 const pageOf = (html) => html.replace(END, EXPOSE + END);
 const PAGE = pageOf(HTML);
@@ -523,7 +616,7 @@ const PAGE = pageOf(HTML);
 const LIC = "PVLT-TEST-TEST-TEST-TEST";
 const W = { premium: { premium: false, owner: false }, raffles: [], rafflesStatus: 200, rafflesWait: 0, gets: [], hook: { set: false }, hookWait: 0, hookGets: 0, puts: [], putAnswer: null, actHold: null,
   tests: [], testAnswer: null, mine: [], mineAnswer: null, posts: [], postAnswer: null, postStatus: 200, accounts: [], accountsGets: 0, senderGets: 0,
-  vault: { rev: 1, created: 777, record: null, wait: 0, gets: [], puts: 0 } };
+  alertPosts: [], interests: [], vault: { rev: 1, created: 777, record: null, wait: 0, gets: [], puts: 0 } };
 const CORS = { "access-control-allow-origin": "*" };
 const json = async (route, status, body) => { try { await route.fulfill({ status, contentType: "application/json", headers: CORS, body: JSON.stringify(body) }); } catch (e) {} };
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -561,7 +654,9 @@ async function worker(route, req, u) {
   }
   if (p === "/alerts/accounts") { W.accountsGets++; return json(route, 200, { accounts: W.accounts }); }
   if (p === "/alerts/sender") { W.senderGets++; return json(route, 200, { status: "allowed" }); }
+  if (p === "/alerts" && m === "POST") { const b = body(); W.alertPosts.push(b); return json(route, 200, { ok: true }); }
   if (p === "/alerts") return json(route, 200, { alerts: [], now: Date.now() });
+  if (p === "/interests" && m === "GET") return json(route, 200, { rev: 1, owner: false, items: W.interests, sent: null });
   if (p === "/billing") return json(route, 200, { on: false });
   if (p === "/vault" && m === "GET") {
     const have = +u.searchParams.get("have"), V = W.vault; V.gets.push({ have, at: Date.now() });
@@ -610,11 +705,15 @@ const wins = () => ev(() => JSON.parse(JSON.stringify(window.__t.S.settings.raff
 const view = async () => { await ev(() => { const T = window.__t; T.UI.view = "raffle"; T.UI.q = ""; document.querySelector("#q").value = ""; T.render(); }); await page.waitForSelector("#main .view-title"); };
 const settingsOf = (k) => ev((k) => { const v = window.__t.S.settings[k]; return v === undefined ? null : JSON.parse(JSON.stringify(v)); }, k);
 const kpis = () => page.$$eval("#main .rf-kpis .p-kpi", (l) => l.map((e) => [e.firstChild.textContent.trim(), e.querySelector("strong").textContent, e.classList.contains("rf-kpi-open")]));
-const rows = () => page.$$eval("#main .rf-list > *", (els) => els.map((e) => e.classList.contains("rf-head")
-  ? { head: e.querySelector(".rf-head-t").textContent, sub: e.querySelector(".rf-head-s").textContent, h2: e.querySelector(".rf-head-t").tagName }
-  : { k: e.dataset.rf, title: e.querySelector(".rf-title").textContent, sub: e.querySelector(".rf-sub").textContent.replace(/\s+/g, " ").trim(), told: (e.querySelector(".rf-told") || {}).textContent || "",
+// A row's or header's title without the SKU beside it (1.9.168; skus() reads those).
+const rows = () => page.$$eval("#main .rf-list > *", (els) => { const own = (el) => [...el.childNodes].filter((n) => n.nodeType === 3).map((n) => n.textContent).join(""); return els.map((e) => e.classList.contains("rf-head")
+  ? { head: own(e.querySelector(".rf-head-t")), sub: e.querySelector(".rf-head-s").textContent, h2: e.querySelector(".rf-head-t").tagName }
+  : { k: e.dataset.rf, title: own(e.querySelector(".rf-title")), sub: e.querySelector(".rf-sub").textContent.replace(/\s+/g, " ").trim(), told: (e.querySelector(".rf-told") || {}).textContent || "",
       pill: e.querySelector("[data-rf-due]").textContent, cls: e.querySelector("[data-rf-due]").className, due: e.querySelector(".rf-due").textContent,
-      copy: (e.querySelector('[data-act="raffle-copy"]') || { getAttribute: () => null }).getAttribute("aria-label"), tip: e.querySelector(".rf-sub").getAttribute("title") || "" }));
+      copy: (e.querySelector('[data-act="raffle-copy"]') || { getAttribute: () => null }).getAttribute("aria-label"), tip: e.querySelector(".rf-sub").getAttribute("title") || "" }); });
+// Each SKU shown (1.9.168): [the row's win or the header's product, its SKU or "Add SKU", and Change for one typed by hand].
+const skus = () => page.$$eval("#main .rf-list > *", (els) => els.filter((e) => e.querySelector(".rf-sku, .rf-addsku")).map((e) => { const c = e.querySelector(".rf-sku"), ch = e.querySelector(".rf-sku-edit");
+  return [e.classList.contains("rf-head") ? e.dataset.id : e.dataset.rf, c ? c.textContent.trim() : "Add SKU", ch ? ch.getAttribute("aria-label") : ""]; }));
 // Where the keyboard's focus is: a control's data-act and data-id, else "#" and the element's id; null on the page itself.
 const focused = () => ev(() => { const a = document.activeElement; return !a || a === document.body ? null : a.dataset && a.dataset.act ? [a.dataset.act, a.dataset.id || ""] : ["#" + (a.id || a.tagName.toLowerCase()), ""]; });
 const NOWW = Date.UTC(2026, 11, 7, 11, 0);   // Mon, Dec 7, 2026, 5 AM CT, the clock of the Chromium parts
@@ -639,15 +738,18 @@ const relock = async () => {
 // names as Target's emails have them).
 const T0 = (d, h, mi = 0) => Date.UTC(2026, 11, d, h + 6, mi);   // a December day's hour in Chicago (CST), as ms
 const TN = (d, h, mi = 0) => Date.UTC(2026, 10, d, h + 6, mi);   // the same in November
-const K = { A: "aaaa0000000000000000000a", F: "aaaa0000000000000000000f", C: "aaaa0000000000000000000c", E: "aaaa0000000000000000000e", A2: "aaaa00000000000000000a02", B: "s5b5b5b5b5b5b5b5b5b5b", D: "s5d5d5d5d5d5d5d5d5d5d" };
+const K = { A: "aaaa0000000000000000000a", F: "aaaa0000000000000000000f", C: "aaaa0000000000000000000c", E: "aaaa0000000000000000000e", A2: "aaaa00000000000000000a02", B: "s5b5b5b5b5b5b5b5b5b5b", D: "s5d5d5d5d5d5d5d5d5d5d",
+  X: "aaaa00000000000000000ee1" };
+// A win past its deadline (1.9.168 deletes it from the list: "Delete Raffles when it expires").
+const XWIN = () => ({ [K.X]: { v: 1, src: "own", p: "Pok" + cp(0xe9) + "mon Trading Card Game: Sample Old Collection", due: TN(22, 10), tz: "CT", won: TN(21, 10), acct: "kim.sample.x@example.com", af: "to", ibx: "kim.inbox@example.com", pv: 1, at: TN(21, 10, 1) } });
 const SEED = () => ({
   [K.A]: { v: 1, src: "own", p: "Pok" + cp(0xe9) + "mon Trading Card Game: Mega Evolution Elite Trainer Box", due: T0(7, 10), tz: "CT", won: T0(6, 10, 2), acct: "sam.sample.t1@example.com", af: "to", ibx: "sample.inbox@example.com", pv: 1, at: T0(6, 10, 3) },
   [K.A2]: { v: 1, src: "own", p: "Pokemon TCG: Mega Evolution Elite Trainer Box", due: T0(7, 10), tz: "CT", won: T0(6, 10, 4), acct: "sam.sample.t1@example.com", af: "to", ibx: "sample.inbox@example.com", pv: 1, at: T0(6, 11) },
   [K.B]: { v: 1, src: "seller", p: "Pok" + cp(0xe9) + "mon TCG: Mega Evolution Elite Trainer Box", due: T0(7, 10), tz: "CT", won: T0(6, 9), at: T0(6, 9, 5), pf: "Sam T3", acct: "hidden.acct@example.com" },
   [K.F]: { v: 1, src: "own", p: "Sample Tin", due: 0, tz: "", won: T0(6, 8), acct: "pat.sample@example.com", af: "guess", ibx: "pat.sample@example.com", fold: "trash", pv: 1, at: T0(6, 8, 1) },
-  [K.C]: { v: 1, src: "own", p: "Pok" + cp(0xe9) + "mon Trading Card Game: 30th Celebration Ultra-Premium Collection- Night", due: TN(22, 10), tz: "CT", won: TN(21, 10), acct: "alex.example.a@example.com", af: "to", ibx: "alex.inbox@example.com", pv: 1, at: TN(21, 10, 1) },
-  [K.D]: { v: 1, src: "seller", p: "30th Celebration Ultra-Premium Collection: Night", due: TN(22, 10), tz: "CT", won: TN(21, 9), at: TN(21, 9, 1) },
-  [K.E]: { v: 1, src: "own", p: "Delta Reign Booster Bundle", due: TN(22, 10), tz: "CT", won: TN(21, 11), acct: "casey.sample.d@example.com", af: "to", ibx: "alex.inbox@example.com", fold: "spam", unv: 1, pv: 1, at: TN(21, 11, 1) },
+  [K.C]: { v: 1, src: "own", p: "Pok" + cp(0xe9) + "mon Trading Card Game: 30th Celebration Ultra-Premium Collection- Night", due: T0(8, 10), tz: "CT", won: T0(5, 10), acct: "alex.example.a@example.com", af: "to", ibx: "alex.inbox@example.com", pv: 1, at: T0(5, 10, 1) },
+  [K.D]: { v: 1, src: "seller", p: "30th Celebration Ultra-Premium Collection: Night", due: T0(8, 10), tz: "CT", won: T0(5, 9), at: T0(5, 9, 1) },
+  [K.E]: { v: 1, src: "own", p: "Delta Reign Booster Bundle", due: T0(8, 10), tz: "CT", won: T0(5, 11), acct: "casey.sample.d@example.com", af: "to", ibx: "alex.inbox@example.com", fold: "spam", unv: 1, pv: 1, at: T0(5, 11, 1) },
   "aaaa0000000000000000000b": { v: 2, src: "own", p: "A later page's", won: T0(6, 7), extra: 1 },
 });
 const seed = (map, told) => ev(({ map, told }) => { const S = window.__t.S; S.settings.raffleWins = map; if (told) S.settings.raffleTold = told; else delete S.settings.raffleTold; window.__t.persist(); window.__t.render(); }, { map, told });
@@ -698,24 +800,24 @@ try {
     assert.equal(await text("#main .view-sub"), "Drawings your inboxes won · your desktop app checks them");
     assert.equal(await page.$('#main [data-act="raffle-check"]'), null);
     assert.equal(await text("#main .rf-note"), "FAFO's desktop app looks in each inbox you've set up for Target's " + cp(0x201c) + "You were selected in the drawing!" + cp(0x201d)
-      + " email every time it syncs your email, and the wins it finds show here once this browser syncs. Turn on sync (Settings, then Web version & sync) to see your desktop app's wins here.");
-    assert.deepEqual(await kpis(), [["Wins", "4", false], ["Products", "4", false], ["Open now", "2", true]]);
+      + " email every time it syncs your email, and the wins it finds show here once this browser syncs. Turn on sync (Settings, then Web version & sync) to see your desktop app's wins here. A win leaves this list once its deadline passes.");
+    assert.deepEqual(await kpis(), [["Wins", "4", false], ["Products", "4", false]], "no Open now: every win listed is open (1.9.168)");
     assert.deepEqual(await page.$$eval('#main [data-act="raffle-view"]', (l) => l.map((b) => [b.dataset.id, b.textContent, b.getAttribute("aria-pressed")])), [["date", "By date", "true"], ["product", "By product", "false"]]);
     assert.equal(await page.$eval("#main .rf-bar .seg", (e) => e.getAttribute("aria-label")), "Show");
     assert.deepEqual(await rows(), [
       { head: "Sun, Dec 6", sub: "2 wins · 2 products", h2: "H2" },
       { k: K.A, title: "Mega Evolution Elite Trainer Box", sub: "Won by sam.sample.t1@example.com · in sample.inbox@example.com", told: "", pill: "Open · 5 h left", cls: "ppill ppill-warn", due: "Buy by Mon, Dec 7, 10 AM CT", copy: "Copy sam.sample.t1@example.com", tip: "" },
       { k: K.F, title: "Sample Tin", sub: "Won by pat.sample@example.com · found in Trash", told: "", pill: "Deadline not found", cls: "ppill", due: "No deadline found in the email", copy: "Copy pat.sample@example.com", tip: "" },
-      { head: "Sat, Nov 21", sub: "2 wins · 2 products", h2: "H2" },
-      { k: K.C, title: "30th Celebration Ultra-Premium Collection: Night", sub: "Won by alex.example.a@example.com · in alex.inbox@example.com", told: "", pill: "Deadline passed", cls: "ppill", due: "Was due Sun, Nov 22, 10 AM CT", copy: "Copy alex.example.a@example.com", tip: "" },
-      { k: K.E, title: "Delta Reign Booster Bundle", sub: "Won by casey.sample.d@example.com · in alex.inbox@example.com · found in Spam (your mail provider didn't confirm it's from Target)", told: "", pill: "Deadline passed", cls: "ppill", due: "Was due Sun, Nov 22, 10 AM CT", copy: "Copy casey.sample.d@example.com", tip: "" },
+      { head: "Sat, Dec 5", sub: "2 wins · 2 products", h2: "H2" },
+      { k: K.C, title: "30th Celebration Ultra-Premium Collection: Night", sub: "Won by alex.example.a@example.com · in alex.inbox@example.com", told: "", pill: "Open · 29 h left", cls: "ppill ppill-ok", due: "Buy by Tue, Dec 8, 10 AM CT", copy: "Copy alex.example.a@example.com", tip: "" },
+      { k: K.E, title: "Delta Reign Booster Bundle", sub: "Won by casey.sample.d@example.com · in alex.inbox@example.com · found in Spam (your mail provider didn't confirm it's from Target)", told: "", pill: "Open · 29 h left", cls: "ppill ppill-ok", due: "Buy by Tue, Dec 8, 10 AM CT", copy: "Copy casey.sample.d@example.com", tip: "" },
     ]);
     // The seller's (K.B, K.D): nowhere on the page or in the sidebar's count, though still in the vault (nothing has run to delete them).
     assert.doesNotMatch(await page.$eval("#main", (e) => e.innerHTML), /hidden\.acct|Sam T3|seller gave you|s5b5b|s5d5d/);
     const w = await wins();
     assert.ok(w[K.B] && w[K.D]);
-    assert.equal(await page.$eval('#side [data-id="raffle"] .n', (e) => e.textContent), "2 open wins: 4");
-    assert.equal(await page.$eval('#side [data-id="raffle"] .nav-light', (e) => e.getAttribute("title")), "2 open wins");
+    assert.equal(await page.$eval('#side [data-id="raffle"] .n', (e) => e.textContent), "4 open wins: 4");
+    assert.equal(await page.$eval('#side [data-id="raffle"] .nav-light', (e) => e.getAttribute("title")), "4 open wins");
     assert.ok(await page.$('#side [data-id="raffle"] .lt.lt-warn'));
   });
 
@@ -725,15 +827,15 @@ try {
     assert.deepEqual((await rows()).map((r) => r.head ? `# ${r.head} (${r.sub})` : `${r.k} ${r.title}`), [
       "# Mega Evolution Elite Trainer Box (1 win)", `${K.A} Sun, Dec 6`,
       "# Sample Tin (1 win)", `${K.F} Sun, Dec 6`,
-      "# Delta Reign Booster Bundle (1 win)", `${K.E} Sat, Nov 21`,
-      "# 30th Celebration Ultra-Premium Collection: Night (1 win)", `${K.C} Sat, Nov 21`]);
+      "# Delta Reign Booster Bundle (1 win)", `${K.E} Sat, Dec 5`,
+      "# 30th Celebration Ultra-Premium Collection: Night (1 win)", `${K.C} Sat, Dec 5`]);
     const q = async (s) => { await page.fill("#q", s); await page.waitForFunction((s) => window.__t.UI.q === s, s); return (await rows()).filter((r) => r.k).map((r) => r.k); };
     assert.deepEqual(await q("alex.example"), [K.C]);
     assert.deepEqual(await q("ALEX.INBOX"), [K.E, K.C]);
     assert.deepEqual(await q("hidden.acct"), []);
     assert.deepEqual(await q("sam t3"), [], "a seller's win's profile finds nothing");
     assert.deepEqual(await q("pokemon night"), [K.C]);
-    assert.deepEqual(await kpis(), [["Wins", "1", false], ["Products", "1", false], ["Open now", "0", false]]);
+    assert.deepEqual(await kpis(), [["Wins", "1", false], ["Products", "1", false]]);
     await q("nothing like this");
     assert.equal(await text("#main .item-sub"), 'No wins match "nothing like this". Clear');
     await page.click('#main [data-act="clear-q"]');
@@ -787,7 +889,7 @@ try {
     await page.click('#main [data-act="raffle-view"][data-id="date"]');
   });
 
-  await test("web: as the clock passes a deadline: the pill in place, then Was due, Open now and the sidebar's light", async () => {
+  await test("web: as the clock passes a deadline: the pill in place, then the win leaves the list, the counts, the pickers and the sidebar (1.9.168)", async () => {
     await ev(() => { document.querySelector("#main .rf-list").dataset.mark = "1"; });
     await page.clock.setFixedTime(NOWW + 60 * MIN);
     await ev(() => window.__t.raffleTick());
@@ -795,16 +897,46 @@ try {
     assert.equal(await ev(() => document.querySelector("#main .rf-list").dataset.mark), "1", "in place: nothing drawn again");
     await page.clock.setFixedTime(NOWW + 6 * HOUR);
     await ev(() => window.__t.raffleTick());
-    const r = (await rows()).find((x) => x.k === K.A);
-    assert.deepEqual([r.pill, r.cls, r.due], ["Deadline passed", "ppill", "Was due Mon, Dec 7, 10 AM CT"]);
-    assert.deepEqual((await kpis()).find((x) => x[0] === "Open now"), ["Open now", "1", true]);
-    assert.equal(await page.$eval('#side [data-id="raffle"] .n', (e) => e.textContent), "1 open win: 4");
+    assert.deepEqual((await rows()).map((r) => r.k || r.head), ["Sun, Dec 6", K.F, "Sat, Dec 5", K.C, K.E], "its deadline passed: gone from the list");
+    assert.deepEqual(await kpis(), [["Wins", "3", false], ["Products", "3", false]]);
+    assert.deepEqual(await page.$$eval("#rf-day option, #rf-prod option", (l) => l.map((o) => o.textContent)), ["All dates (3)", "Sun, Dec 6 (1)", "Sat, Dec 5 (2)",
+      "All products (3)", "30th Celebration Ultra-Premium Collection: Night (1)", "Delta Reign Booster Bundle (1)", "Sample Tin (1)"]);
+    assert.equal(await page.$eval('#side [data-id="raffle"] .n', (e) => e.textContent), "3 open wins: 3");
+    assert.ok((await wins())[K.A], "still kept, unseen, so a check doesn't add it again");
     await page.clock.setFixedTime(NOWW + 30 * HOUR);
     await ev(() => window.__t.raffleTick());
-    assert.deepEqual((await kpis()).find((x) => x[0] === "Open now"), ["Open now", "0", false]);
+    assert.equal(await text("#main .empty h2"), "No wins to buy right now");
+    assert.equal(await text("#main .empty p"), "A win leaves this list once its deadline passes. Your desktop app checks your inboxes when it syncs your email.");
+    assert.equal(await page.$("#main .rf-kpis"), null);
     assert.equal(await page.$('#side [data-id="raffle"] .nav-light'), null);
+    assert.equal(await page.$eval('#side [data-id="raffle"]', (e) => (e.querySelector(".n") || { textContent: "" }).textContent.trim()), "");
     await page.clock.setFixedTime(NOWW);
     await ev(() => window.__t.raffleTick());
+    assert.ok(await page.$(`#main [data-rf="${K.A}"]`), "back with the clock");
+  });
+
+  await test("web: a win past its deadline is on no list, count, picker, search or Product section, in either view (1.9.168)", async () => {
+    await seed(Object.assign(SEED(), XWIN()));
+    await view();
+    for (const by of ["date", "product"]) {
+      await page.click(`#main [data-act="raffle-view"][data-id="${by}"]`);
+      await page.waitForFunction((by) => window.__t.S.settings.raffleView === by, by);
+      assert.ok(!(await rows()).some((r) => r.k === K.X || r.head === "Sample Old Collection" || r.head === "Sat, Nov 21"), by);
+      assert.deepEqual(await kpis(), [["Wins", "4", false], ["Products", "4", false]], by);
+      assert.doesNotMatch((await page.$$eval("#rf-day option, #rf-prod option", (l) => l.map((o) => o.textContent))).join("|"), /Nov 21|Old Collection/, by);
+    }
+    await page.fill("#q", "kim.sample");
+    await page.waitForFunction(() => window.__t.UI.q === "kim.sample");
+    assert.equal(await text("#main .item-sub"), 'No wins match "kim.sample". Clear');
+    await page.click('#main [data-act="clear-q"]');
+    await page.waitForFunction(() => window.__t.UI.q === "");
+    assert.equal(await page.$eval('#side [data-id="raffle"] .n', (e) => e.textContent), "4 open wins: 4");
+    await page.click('#main [data-act="raffle-view"][data-id="date"]');
+    await page.waitForFunction(() => window.__t.S.settings.raffleView === "date");
+    // Only past ones: the empty state says why.
+    await seed(XWIN());
+    assert.equal(await text("#main .empty h2"), "No wins to buy right now");
+    await seed(SEED());
   });
 
   await test("web: the keyboard's focus stays put: Show pressed with Enter and Space, a row's Copy email when a deadline passing draws the view again; never taken from elsewhere", async () => {
@@ -844,34 +976,35 @@ try {
     const nRows = (n) => page.waitForFunction((n) => document.querySelectorAll("#main .rf-row").length === n, n);
     const tools = () => page.$$eval('#main [data-act="raffle-fold-all"]', (l) => l.map((b) => [b.textContent.trim(), b.getAttribute("aria-disabled"), b.disabled]));
     assert.deepEqual(await heads(), [["Sun, Dec 6", "2 wins · 2 products", "true", "Minimize Sun, Dec 6", "Minimize", "2026-12-06", "2026-12-06"],
-      ["Sat, Nov 21", "2 wins · 2 products", "true", "Minimize Sat, Nov 21", "Minimize", "2026-11-21", "2026-11-21"]]);
+      ["Sat, Dec 5", "2 wins · 2 products", "true", "Minimize Sat, Dec 5", "Minimize", "2026-12-05", "2026-12-05"]]);
     assert.deepEqual(await tools(), [["Minimize all", null, false], ["Maximize all", "true", false]]);
     // Its arrow.
     await page.click('#main .rf-head[data-id="2026-12-06"] .rf-fold');
     await nRows(2);
-    assert.deepEqual(await under(), { "2026-12-06": 0, "2026-11-21": 2 });
+    assert.deepEqual(await under(), { "2026-12-06": 0, "2026-12-05": 2 });
     assert.deepEqual((await heads())[0], ["Sun, Dec 6", "2 wins · 2 products · minimized", "false", "Maximize Sun, Dec 6", "Maximize", "2026-12-06", "2026-12-06"]);
     assert.deepEqual(await settingsOf("raffleMin"), { date: ["2026-12-06"] });
     assert.deepEqual(await tools(), [["Minimize all", null, false], ["Maximize all", null, false]]);
     // Anywhere on its header: its title.
     await page.click('#main .rf-head[data-id="2026-12-06"] .rf-head-t');
     await nRows(4);
-    assert.deepEqual(await under(), { "2026-12-06": 2, "2026-11-21": 2 });
+    assert.deepEqual(await under(), { "2026-12-06": 2, "2026-12-05": 2 });
     assert.deepEqual(await settingsOf("raffleMin"), { date: [] });
     // Minimize all, then pressed again while it's off: nothing more.
     await page.click('#main [data-act="raffle-fold-all"][data-id="min"]');
     await nRows(0);
     assert.deepEqual(await tools(), [["Minimize all", "true", false], ["Maximize all", null, false]]);
-    assert.deepEqual((await settingsOf("raffleMin")).date.slice().sort(), ["2026-11-21", "2026-12-06"]);
+    assert.deepEqual((await settingsOf("raffleMin")).date.slice().sort(), ["2026-12-05", "2026-12-06"]);
     // Playwright won't press one that's aria-disabled. A press that ran would store a new raffleMin object (raffleMinSet always does),
     // even with nothing to change, so the same object shows the press did nothing.
     assert.equal(await ev(() => { const T = window.__t, before = T.S.settings.raffleMin; document.querySelector('#main [data-act="raffle-fold-all"][data-id="min"]').click(); return T.S.settings.raffleMin === before; }), true);
-    assert.deepEqual((await settingsOf("raffleMin")).date.slice().sort(), ["2026-11-21", "2026-12-06"]);
+    assert.deepEqual((await settingsOf("raffleMin")).date.slice().sort(), ["2026-12-05", "2026-12-06"]);
     // By product: its own sections, none minimized; one is.
     await page.click('#main [data-act="raffle-view"][data-id="product"]');
     await nRows(4);
     // A product's name dragged over to copy it: selected, not minimized. A double click minimizes it once, not twice.
-    const title = await page.$('#main .rf-head[data-id="sample tin"] .rf-head-t'), tb = await title.boundingBox();
+    // (its name's own text: from 1.9.168 Add SKU is beside it)
+    const tb = await page.$eval('#main .rf-head[data-id="sample tin"] .rf-head-t', (h) => { const r = document.createRange(); r.selectNodeContents(h.firstChild); const b = r.getBoundingClientRect(); return { x: b.left, y: b.top, width: b.width, height: b.height }; });
     await page.mouse.move(tb.x + 1, tb.y + tb.height / 2); await page.mouse.down();
     await page.mouse.move(tb.x + tb.width - 1, tb.y + tb.height / 2, { steps: 6 }); await page.mouse.up();
     assert.deepEqual([await ev(() => String(getSelection()).trim()), (await settingsOf("raffleMin")).product || []], ["Sample Tin", []]);
@@ -897,13 +1030,13 @@ try {
     await nRows(4);
     assert.deepEqual(await settingsOf("raffleMin"), { date: [], product: ["sample tin"] });
     // The keyboard: an arrow pressed with Enter, then Space, and Minimize all once it's off, keep the focus.
-    await page.focus('#main .rf-head[data-id="2026-11-21"] .rf-fold');
+    await page.focus('#main .rf-head[data-id="2026-12-05"] .rf-fold');
     await page.keyboard.press("Enter");
     await nRows(2);
-    assert.deepEqual(await focused(), ["raffle-fold", "2026-11-21"]);
+    assert.deepEqual(await focused(), ["raffle-fold", "2026-12-05"]);
     await page.keyboard.press(" ");
     await nRows(4);
-    assert.deepEqual(await focused(), ["raffle-fold", "2026-11-21"]);
+    assert.deepEqual(await focused(), ["raffle-fold", "2026-12-05"]);
     await page.focus('#main [data-act="raffle-fold-all"][data-id="min"]');
     await page.keyboard.press("Enter");
     await nRows(0);
@@ -929,7 +1062,7 @@ try {
     const nRows = (n) => page.waitForFunction((n) => document.querySelectorAll("#main .rf-row").length === n, n);
     const showing = () => page.$eval("#main .rf-filtered", (e) => [e.querySelector("span").textContent.replace(/\s+/g, " "), e.querySelector('[data-act="raffle-unfilter"]').textContent]);
     const picks = () => ev(() => [window.__t.RAFFLE.day, window.__t.RAFFLE.pk]);
-    assert.deepEqual(await opts("rf-day"), [["", "All dates (4)", true], ["2026-12-06", "Sun, Dec 6 (2)", false], ["2026-11-21", "Sat, Nov 21 (2)", false]]);
+    assert.deepEqual(await opts("rf-day"), [["", "All dates (4)", true], ["2026-12-06", "Sun, Dec 6 (2)", false], ["2026-12-05", "Sat, Dec 5 (2)", false]]);
     assert.deepEqual(await opts("rf-prod"), [["", "All products (4)", true], ["30th celebration ultra premium collection night", "30th Celebration Ultra-Premium Collection: Night (1)", false],
       ["delta reign booster bundle", "Delta Reign Booster Bundle (1)", false], ["mega evolution elite trainer box", "Mega Evolution Elite Trainer Box (1)", false], ["sample tin", "Sample Tin (1)", false]]);
     assert.deepEqual(await page.$$eval("#main .rf-pick select", (l) => l.map((x) => [x.getAttribute("aria-label"), x.id])), [["Date", "rf-day"], ["Product", "rf-prod"]]);
@@ -939,9 +1072,9 @@ try {
     await nRows(2);
     assert.deepEqual((await rows()).map((r) => r.head || r.k), ["Sun, Dec 6", K.A, K.F]);
     assert.deepEqual(await opts("rf-prod"), [["", "All products (2)", true], ["mega evolution elite trainer box", "Mega Evolution Elite Trainer Box (1)", false], ["sample tin", "Sample Tin (1)", false]]);
-    assert.deepEqual(await opts("rf-day"), [["", "All dates (4)", false], ["2026-12-06", "Sun, Dec 6 (2)", true], ["2026-11-21", "Sat, Nov 21 (2)", false]]);
+    assert.deepEqual(await opts("rf-day"), [["", "All dates (4)", false], ["2026-12-06", "Sun, Dec 6 (2)", true], ["2026-12-05", "Sat, Dec 5 (2)", false]]);
     assert.deepEqual(await showing(), ["Showing 2 of 4 wins: Sun, Dec 6", "Show all wins"]);
-    assert.deepEqual(await kpis(), [["Wins", "4", false], ["Products", "4", false], ["Open now", "2", true]]);
+    assert.deepEqual(await kpis(), [["Wins", "4", false], ["Products", "4", false]]);
     // And a product: one win; the days follow it.
     await page.selectOption("#rf-prod", "sample tin");
     await nRows(1);
@@ -977,7 +1110,7 @@ try {
     assert.deepEqual(await picks(), ["", ""]);
     await seed(SEED());
     // Reset at a lock.
-    await page.selectOption("#rf-day", "2026-11-21");
+    await page.selectOption("#rf-day", "2026-12-05");
     await nRows(2);
     await relock();
     await view();
@@ -1172,9 +1305,9 @@ try {
     // Saved: the open wins post at once, by their first email (one per win); never closed ones, nor the seller's wins.
     await until(() => W.mine.length > m0, "POST /raffles/mine");
     const b = W.mine[m0], w = await wins();
-    assert.deepEqual(b.wins.map((x) => x.mail), [K.F, K.A], "open, one per win, the first stored of each");
-    assert.deepEqual(b.wins[1], { mail: K.A, account: "sam.sample.t1@example.com", product: w[K.A].p, cut: false, wonAt: w[K.A].won, due: w[K.A].due, tz: "CT" });
-    assert.deepEqual(b.wins[0], { mail: K.F, account: "pat.sample@example.com", product: "Sample Tin", cut: false, wonAt: w[K.F].won, due: null, tz: "" });
+    assert.deepEqual(b.wins.map((x) => x.mail), [K.C, K.E, K.F, K.A], "open, one per win, the first stored of each");
+    assert.deepEqual(b.wins[3], { mail: K.A, account: "sam.sample.t1@example.com", product: w[K.A].p, cut: false, wonAt: w[K.A].won, due: w[K.A].due, tz: "CT" });
+    assert.deepEqual(b.wins[2], { mail: K.F, account: "pat.sample@example.com", product: "Sample Tin", cut: false, wonAt: w[K.F].won, due: null, tz: "" });
     assert.equal("passed" in b, false, "no seller's win, by id or otherwise");
     // Save again with the masked link in the box: nothing sent.
     await page.click('[data-act="raffle-hook-save"]');
@@ -1307,6 +1440,7 @@ try {
   });
 
   await test("web: posting to Discord: off stops it for 10 minutes; what was posted isn't sent again; a closed win never is", async () => {
+    await seed(Object.assign(SEED(), XWIN()));
     let m0 = W.mine.length;
     await ev(() => { window.__t.RAFFLE.hookOffAt = 0; window.__t.RAFFLE.hookDone.clear(); return window.__t.raffleHookReport(); });
     await until(() => W.mine.length > m0, "a request");
@@ -1321,7 +1455,8 @@ try {
     await ev(() => { const T = window.__t; T.RAFFLE_HOOK.set = true; T.RAFFLE.hookOffAt = 0; return T.raffleHookReport(); });
     await until(() => W.mine.length > m0, "posted");
     const sent = W.mine[m0];
-    assert.ok(!sent.wins.some((x) => [K.C, K.E].includes(x.mail)) && !("passed" in sent), "closed wins never go, nor the seller's");
+    assert.ok(!sent.wins.some((x) => x.mail === K.X) && !("passed" in sent), "a closed win never goes, nor the seller's");
+    assert.deepEqual(sent.wins.map((x) => x.mail).sort(), [K.A, K.C, K.E, K.F].sort(), "the open ones");
     m0 = W.mine.length;
     await ev(() => window.__t.raffleHookReport());
     await sleep(300);
@@ -1335,6 +1470,89 @@ try {
     await sleep(1300);
     await ev(() => window.__t.raffleHookReport());
     await until(() => W.mine.length > m0, "again");
+  });
+
+  await test("web: each product's SKU: the Interests list's Target one of the same name, else Add SKU; one typed shows on every win of it and syncs; Change and take off; copied; searched (1.9.168)", async () => {
+    W.interests = [{ sku: "1010892074", store: "target", name: "Mega Evolution Elite Trainer Box", about: "", set: "", ref: "" },
+      { sku: "10-10315-108", store: "pokemoncenter", name: "Sample Tin", about: "", set: "", ref: "" }];
+    await ev(() => window.__t.refreshInterests(true));
+    await until(async () => (await ev(() => window.__t.interestItems().length)) === 2, "the Interests list");
+    await seed(SEED());
+    await view();
+    await page.click('#main [data-act="raffle-view"][data-id="date"]');
+    await page.waitForFunction(() => window.__t.S.settings.raffleView === "date");
+    // By date, beside each row's product: Pokémon Center's Sample Tin isn't Target's.
+    assert.deepEqual(await skus(), [[K.A, "SKU 1010892074", ""], [K.F, "Add SKU", ""], [K.C, "Add SKU", ""], [K.E, "Add SKU", ""]]);
+    assert.deepEqual(await page.$eval(`#main [data-rf="${K.A}"] .rf-sku`, (b) => [b.tagName, b.title, b.getAttribute("aria-label")]), ["BUTTON", "Copy SKU", "Copy SKU 1010892074"]);
+    assert.equal(await page.$eval(`#main [data-rf="${K.F}"] .rf-addsku`, (b) => b.getAttribute("aria-label")), "Add SKU for Sample Tin");
+    // Copied.
+    let t0 = (await toasts()).length;
+    await page.click(`#main [data-rf="${K.A}"] .rf-sku`);
+    await until(async () => (await toasts()).length > t0, "the toast");
+    assert.equal((await toasts()).slice(t0)[0], "Copied SKU 1010892074");
+    assert.equal(await ev(() => navigator.clipboard.readText()), "1010892074");
+    // Add SKU: a SKU, or the product's Target link; nothing else.
+    await page.click(`#main [data-rf="${K.C}"] [data-act="raffle-sku"]`);
+    await page.waitForSelector("#pd");
+    assert.equal(await text(".layer:not([inert]) .panel-head h2"), "Add SKU");
+    assert.equal(await page.$eval("label[for=pd]", (l) => l.textContent), "Target SKU for 30th Celebration Ultra-Premium Collection: Night");
+    await page.fill("#pd", "12");
+    await page.click("#pd-go");
+    assert.equal(await text("#pd-err"), "Enter its SKU (3 to 24 letters, digits or dashes), or paste the product's Target link.");
+    await page.fill("#pd", "https://www.target.com/p/pokemon-trading-card-game-30th-celebration-ultra-premium-collection-night/-/A-1009876543#lnk=sametab");
+    t0 = (await toasts()).length;
+    await page.click("#pd-go");
+    await until(async () => (await toasts()).length > t0, "saved");
+    assert.equal((await toasts()).slice(t0)[0], "Saved SKU 1009876543 for 30th Celebration Ultra-Premium Collection: Night");
+    const PK = "30th celebration ultra premium collection night";
+    assert.deepEqual(await settingsOf("raffleSkus"), { [PK]: { sku: "1009876543", at: NOWW } });
+    assert.deepEqual(await skus(), [[K.A, "SKU 1010892074", ""], [K.F, "Add SKU", ""], [K.C, "SKU 1009876543", "Change SKU for 30th Celebration Ultra-Premium Collection: Night"], [K.E, "Add SKU", ""]]);
+    await until(async () => JSON.stringify(await focused()) === JSON.stringify(["raffle-sku", PK]), "the focus on Change");
+    // Synced (a setting every device has), and another email about the product shows it too: by product, on its header.
+    assert.equal(await ev(() => "raffleSkus" in window.__t.syncPayloadState(window.__t.S).settings), true);
+    await page.click('#main [data-act="raffle-view"][data-id="product"]');
+    await page.waitForFunction(() => window.__t.S.settings.raffleView === "product");
+    assert.deepEqual(await skus(), [["mega evolution elite trainer box", "SKU 1010892074", ""], ["sample tin", "Add SKU", ""], ["delta reign booster bundle", "Add SKU", ""],
+      [PK, "SKU 1009876543", "Change SKU for 30th Celebration Ultra-Premium Collection: Night"]]);
+    // Clicking a header's SKU copies it, never minimizing the section.
+    t0 = (await toasts()).length;
+    await page.click('#main .rf-head[data-id="mega evolution elite trainer box"] .rf-sku');
+    await until(async () => (await toasts()).length > t0, "copied");
+    assert.deepEqual([(await toasts()).slice(t0)[0], (await settingsOf("raffleMin") || {}).product || []], ["Copied SKU 1010892074", []]);
+    // Searched.
+    await page.fill("#q", "1009876543");
+    await page.waitForFunction(() => window.__t.UI.q === "1009876543");
+    assert.deepEqual((await rows()).filter((r) => r.k).map((r) => r.k), [K.C]);
+    await page.click('#main [data-act="raffle-view"][data-id="date"]');
+    await page.fill("#q", "");
+    await page.waitForFunction(() => window.__t.UI.q === "");
+    // Change, then empty: taken off (kept as "" so a merge doesn't bring it back), Add SKU again.
+    await page.click(`#main [data-rf="${K.C}"] .rf-sku-edit`);
+    await page.waitForSelector("#pd");
+    assert.equal(await text(".layer:not([inert]) .panel-head h2"), "Change SKU");
+    assert.equal(await page.$eval("#pd", (e) => e.value), "1009876543");
+    await page.fill("#pd", "");
+    t0 = (await toasts()).length;
+    await page.click("#pd-go");
+    await until(async () => (await toasts()).length > t0, "taken off");
+    assert.equal((await toasts()).slice(t0)[0], "Took the SKU off 30th Celebration Ultra-Premium Collection: Night");
+    assert.deepEqual(await settingsOf("raffleSkus"), { [PK]: { sku: "", at: NOWW } });
+    assert.deepEqual((await skus()).find((x) => x[0] === K.C), [K.C, "Add SKU", ""]);
+    // Empty in Add SKU saves nothing.
+    await page.click(`#main [data-rf="${K.C}"] [data-act="raffle-sku"]`);
+    await page.waitForSelector("#pd");
+    await page.click("#pd-go");
+    assert.equal(await text("#pd-err"), "Enter its SKU.");
+    await page.keyboard.press("Escape");
+    await page.waitForFunction(() => !document.querySelector("#pd"));
+    // A typed SKU wins over the list's; one for a win whose email named no product is never asked.
+    await ev(() => { const T = window.__t; T.S.settings.raffleSkus = { "mega evolution elite trainer box": { sku: "88897899", at: 1 } }; T.persist(); T.renderMain(); });
+    assert.deepEqual((await skus()).find((x) => x[0] === K.A), [K.A, "SKU 88897899", "Change SKU for Mega Evolution Elite Trainer Box"]);
+    await seed(Object.assign(SEED(), { aaaa00000000000000000d05: { v: 1, src: "own", p: "", due: T0(7, 10), tz: "CT", won: T0(6, 9), acct: "noname.sample@example.com", af: "to", ibx: "sample.inbox@example.com", pv: 1, at: T0(6, 9, 1) } }));
+    assert.ok(!(await skus()).some((x) => x[0] === "aaaa00000000000000000d05"));
+    await ev(() => { const T = window.__t; delete T.S.settings.raffleSkus; T.persist(); });
+    W.interests = [];
+    await seed(SEED());
   });
 
   await test("web: the words' contrast is 4.5:1 or more in all five themes; phones at 375 and 320 px scroll nowhere sideways", async () => {
@@ -1358,7 +1576,7 @@ try {
       };
       return [...document.querySelectorAll(sel)].filter((el) => el.textContent.trim() && el.getClientRects().length).map((el) => ({ what: el.className + " " + el.textContent.trim().slice(0, 30), r: Math.round(ratio(rgba(getComputedStyle(el).color), bgOf(el)) * 100) / 100 }));
     };
-    const SEL = "#main .view-sub, #main .rf-note, #main .rf-note .link, #main .p-kpi, #main .p-kpi strong, #main .rf-fail span, #main .rf-bar .o-sort-l, #main .rf-head-t, #main .rf-head-s, #main .rf-title, #main .rf-sub, #main .rf-sub b, #main .ppill, #main .rf-due, #main .rf-pick select, #main .rf-tools .btn";
+    const SEL = "#main .view-sub, #main .rf-note, #main .rf-note .link, #main .rf-note strong, #main .p-kpi, #main .p-kpi strong, #main .rf-fail span, #main .rf-bar .o-sort-l, #main .rf-head-t, #main .rf-head-s, #main .rf-title, #main .rf-sub, #main .rf-sub b, #main .ppill, #main .rf-due, #main .rf-pick select, #main .rf-tools .btn, #main .rf-sku, #main .rf-addsku";
     // The pickers' line, a section minimized and Minimize all off, measured apart (a pick leaves fewer rows).
     const SEL2 = "#main .rf-filtered span, #main .rf-filtered strong, #main .rf-filtered .link, #main .rf-head-s, #main .rf-pick select, #main .rf-tools .btn";
     const lowest = {};
@@ -1366,9 +1584,9 @@ try {
       await ev((attr) => { const d = document.documentElement; if (attr) d.setAttribute("data-theme", attr); else d.removeAttribute("data-theme"); if (attr && /^space/.test(attr)) d.setAttribute("data-stars", ""); else d.removeAttribute("data-stars"); }, attr);
       const all = await page.evaluate(`(${CONTRAST})(${JSON.stringify(SEL)})`);
       // Own wins only since 1.9.168 (the seller's rows went), with the pickers and Minimize all and Maximize all.
-      assert.ok(all.length >= 30 && ["All dates", "All products", "Minimize all", "Maximize all"].every((w) => all.some((x) => x.what.includes(w))), name + " " + JSON.stringify(all.map((x) => x.what)));
+      assert.ok(all.length >= 30 && ["All dates", "All products", "Minimize all", "Maximize all", "rf-sku SKU", "rf-addsku Add SKU", "A win leaves this list"].every((w) => all.some((x) => x.what.includes(w))), name + " " + JSON.stringify(all.map((x) => x.what)));
       assert.deepEqual(all.filter((x) => x.r < 4.5), [], name);
-      await ev(() => { const T = window.__t; T.RAFFLE.day = "2026-12-06"; T.S.settings.raffleMin = { date: ["2026-11-21"] }; T.renderMain(); });
+      await ev(() => { const T = window.__t; T.RAFFLE.day = "2026-12-06"; T.S.settings.raffleMin = { date: ["2026-12-05"] }; T.renderMain(); });
       const more = await page.evaluate(`(${CONTRAST})(${JSON.stringify(SEL2)})`);
       await ev(() => { const T = window.__t; T.RAFFLE.day = ""; T.S.settings.raffleMin = { date: [] }; T.renderMain(); });
       assert.ok(more.length >= 6 && more.some((x) => /rf-filtered|Showing/.test(x.what)), name + " " + JSON.stringify(more.map((x) => x.what)));
@@ -1446,7 +1664,7 @@ try {
     };
   };
   Object.assign(W, { premium: { premium: false, owner: false }, raffles: [], rafflesStatus: 200, gets: [], hook: { set: false }, hookWait: 0, posts: [], postAnswer: null,
-    postStatus: 200, accounts: [], accountsGets: 0, senderGets: 0, mine: [], mineAnswer: null, vault: { rev: 1, created: 777, record: null, wait: 0, gets: [], puts: 0 } });
+    postStatus: 200, accounts: [], accountsGets: 0, senderGets: 0, mine: [], mineAnswer: null, alertPosts: [], interests: [], vault: { rev: 1, created: 777, record: null, wait: 0, gets: [], puts: 0 } });
   let CLOCK = NOWW;
   const tick = async (ms) => { CLOCK += ms; await page.clock.setFixedTime(CLOCK); };
   const DUE8 = Date.UTC(2026, 11, 8, 16, 0);   // Tue, Dec 8, 10 AM CT
@@ -1606,7 +1824,7 @@ try {
     assert.equal(await page.$("#main .rf-fail"), null);
   });
 
-  await test("desktop 16: notifications: once per win, none for another email about a win already here; a win already past only a toast, after an email sync", async () => {
+  await test("desktop 16: notifications: once per win, none for another email about a win already here; a win already past none (1.9.168: it isn't listed), after an email sync", async () => {
     // The open wins earlier tests announced aren't on this test's notification list.
     await ev(() => { window.__t.RAFFLE.told = []; });
     const n0 = (await notes()).length;
@@ -1614,7 +1832,8 @@ try {
     await addMail("sam.sample@gmail.com", [dmail(7, { at: CLOCK - 2 * DAY, until: "Dec 5 at 10am CT", p: "Sample Past Tin" })]);
     await synced("ibA");
     assert.equal((await notes()).length, n0);
-    assert.deepEqual((await toasts()).slice(t0).filter((x) => /drawing/.test(x)), ["Found 1 past Target drawing win"]);
+    assert.deepEqual((await toasts()).slice(t0).filter((x) => /drawing/.test(x)), [], "no notice for a win already past");
+    assert.ok((await wins())[hx(7)], "kept, unseen, so the next check doesn't add it again");
     // Two emails about one new win, and another email about a win already here: one notification.
     t0 = (await toasts()).length;
     await addMail("sam.sample@gmail.com", [dmail(8, { at: CLOCK - 5 * MIN, p: "Sample Night Collection" }), dmail(9, { at: CLOCK - 4 * MIN, p: "Sample Night Collection" }), dmail(10, { at: CLOCK - 3 * MIN })]);
@@ -1622,13 +1841,14 @@ try {
     assert.deepEqual(c[0].wins.slice().sort(), [hx(8), hx(9), hx(10)]);
     assert.deepEqual((await notes()).slice(n0), [{ title: "You won Target's drawing", body: "Sample Night Collection " + cp(0xb7) + " buy by Tue, Dec 8, 10 AM CT", tag: "pv-raffle" }]);
     assert.deepEqual((await toasts()).slice(t0).filter((x) => /drawing/.test(x)), ["You won Target's drawing: Sample Night Collection " + cp(0xb7) + " buy by Tue, Dec 8, 10 AM CT"]);
-    // Check inboxes counts its own: a past win found there has no toast of its own.
+    // Check inboxes counts its own, the open ones (1.9.168: a past win isn't listed): a past win found there is no new win.
     t0 = (await toasts()).length;
     await addMail("sam.sample@gmail.com", [dmail(11, { at: CLOCK - DAY, until: "Dec 6 at 10am CT", p: "Sample Past Box" })]);
     await view();
     await page.click('#main [data-act="raffle-check"]');
     await until(async () => (await toasts()).slice(t0).some((x) => x.startsWith("Checked")), "Check inboxes");
-    assert.deepEqual((await toasts()).slice(t0).filter((x) => /drawing|Checked/.test(x)), ["Checked 1 inbox: 1 new win"]);
+    assert.deepEqual((await toasts()).slice(t0).filter((x) => /drawing|Checked/.test(x)), ["Checked 1 inbox: no new wins"]);
+    assert.ok((await wins())[hx(11)], "kept, unseen");
     assert.equal((await notes()).length, n0 + 1);
     assert.match(await text("#main p.rf-note:not(.rf-hook-line)"), /^FAFO looks in each inbox you've set up for Target's /);
     // Another email about a win already here (hx(10)'s: the same To, product and deadline, another id): no new win, as no
@@ -1778,8 +1998,8 @@ try {
     const rs = await rows();
     assert.deepEqual(rs.filter((r) => r.k).map((r) => r.k).sort(), [G(1), G(7), hx(31)].sort());
     assert.ok(rs.every((r) => !r.k || r.told === ""), "no Passed on line");
-    assert.deepEqual((await kpis()).map(([l]) => l), ["Wins", "Products", "Open now", "Inboxes checked"]);
-    assert.ok((await text("#main .rf-note")).endsWith("Wins stay in your FAFO: none go to a buyer's FAFO, even on an account you gave them."), await text("#main .rf-note"));
+    assert.deepEqual((await kpis()).map(([l]) => l), ["Wins", "Products", "Inboxes checked"]);
+    assert.ok((await text("#main .rf-note")).endsWith("Wins stay in your FAFO: none go to a buyer's FAFO, even on an account you gave them. A win leaves this list once its deadline passes."), await text("#main .rf-note"));
     assert.doesNotMatch(await page.$eval("#main", (e) => e.innerText), /Passed on|Sent to buyers|Sam T3|seller gave you|Order alerts for buyers/);
     // What 1.9.167 wrote: the result saying a win was passed on becomes kept (no buyer's profile), the other stays as it was.
     assert.deepEqual(Object.values(await settingsOf("raffleTold")).map((t) => [t.r, t.pf || null]).sort(), [["kept", null], ["unknown", null]]);
@@ -1793,6 +2013,48 @@ try {
     await view();
   });
 
+
+  await test("desktop 16, the owner's FAFO: a drawing win's purchase reaches no buyer: no order alert (only a cancel for one that went before), and Send to buyer won't send it (1.9.168)", async () => {
+    // The owner: "For raffles, don't send invoice or wins to any buyers. That will be a separate process." G(1) is Sample Booster
+    // Bundle won on sam.sample+t1@gmail.com, G(7) Sample Tin on pat.t2@example.com, both accounts given out (the test above).
+    const ord = (id, x) => Object.assign({ id, store: "target", qty: "1", total: "$54.99", inbox: "sam.sample@gmail.com", at: "2026-12-07", stage: "placed", createdAt: CLOCK, updatedAt: CLOCK, tracking: [] }, x);
+    const orders = [
+      ord("o-raffle", { orderNo: "912000000000101", item: "Pok" + cp(0xe9) + "mon Trading Card Game: Sample Booster Bundle", sentTo: "sam.sample+t1@gmail.com" }),
+      ord("o-bot", { orderNo: "912000000000102", item: "Pok" + cp(0xe9) + "mon Trading Card Game: Sample Elite Trainer Box", sentTo: "sam.sample+t1@gmail.com" }),
+      ord("o-before", { orderNo: "912000000000103", item: "Sample Tin", sentTo: "pat.t2@example.com", inbox: "pat@example.com", stage: "canceled", buyerTold: { placed: 1 }, dates: { canceled: "2026-12-07" } }),
+      ord("o-old", { orderNo: "912000000000104", item: "Pok" + cp(0xe9) + "mon Trading Card Game: Sample Booster Bundle", sentTo: "sam.sample+t1@gmail.com", at: "2026-11-20" }),
+    ];
+    await ev((orders) => { const T = window.__t; T.S.orders = orders; T.OALERT.accounts = null; T.persist(); }, orders);
+    const a0 = W.alertPosts.length;
+    await ev(() => window.__t.reportOrderAlerts());
+    await until(() => W.alertPosts.length > a0, "the alerts");
+    const evs = W.alertPosts.slice(a0).flatMap((b) => b.events);
+    assert.deepEqual(evs.map((e) => [e.orderNo, e.stage]).sort(), [["912000000000102", "placed"], ["912000000000103", "canceled"], ["912000000000104", "placed"]],
+      "the bot's checkout and an older order of the product go; the purchase doesn't; one sent before sends its cancel");
+    assert.ok(!("tracking" in evs.find((e) => e.orderNo === "912000000000103")), "the cancel carries no tracking");
+    const marks = await ev(() => Object.fromEntries(window.__t.S.orders.map((o) => [o.id, o.raffle || ""])));
+    assert.deepEqual(marks, { "o-raffle": G(1), "o-bot": "", "o-before": G(7), "o-old": "" }, "marked with their win (synced, so it stays once the win is tidied away)");
+    assert.equal(await ev(() => "raffle" in window.__t.syncPayloadState(window.__t.S).orders.find((o) => o.id === "o-raffle")), true);
+    // Nothing more: its steps never go, its cancel went once.
+    await ev(() => { const o = window.__t.S.orders.find((x) => x.id === "o-raffle"); o.stage = "shipped"; o.tracking = [{ number: "9400100000000000000000", carrier: "usps" }]; window.__t.persist(); });
+    const a1 = W.alertPosts.length;
+    await ev(() => window.__t.reportOrderAlerts());
+    await sleep(500);
+    assert.deepEqual(W.alertPosts.slice(a1).flatMap((b) => b.events).map((e) => e.orderNo), [], "nothing left to send");
+    // Send to buyer: alone, it can't be sent; with another order, that one goes and a line says why it doesn't.
+    let t0 = (await toasts()).length;
+    await ev(() => window.__t.openSendToBuyer(new Set(["o-raffle"])));
+    await until(async () => (await toasts()).length > t0, "the refusal");
+    assert.equal((await toasts()).slice(t0)[0], "It's a Target drawing win's purchase, so it can't be sent: Target Raffle stays apart from buyers.");
+    assert.equal(await page.$(".layer:not([inert]) #sb-send"), null);
+    await ev(() => window.__t.openSendToBuyer(new Set(["o-raffle", "o-bot"])));
+    await page.waitForSelector(".layer:not([inert]) #sb-send");
+    assert.equal(await text(".layer:not([inert]) .panel-head h2"), "Send 1 order to a buyer");
+    assert.ok((await page.$eval(".layer:not([inert]) .panel-body", (e) => e.innerText)).includes("1 order you picked is a Target drawing win's purchase, so it isn't sent: Target Raffle stays apart from buyers."));
+    await page.click(".layer:not([inert]) [data-close]");
+    await page.waitForFunction(() => !document.querySelector(".layer:not([inert]) #sb-send"));
+    await ev(() => { window.__t.S.orders = []; window.__t.persist(); });
+  });
 
   await test("desktop 16: the 600-win cap: a check looks back no further than the oldest win kept, what tidy cuts goes in skip, and nothing is downloaded twice", async () => {
     await ev(() => { const S = window.__t.S; S.inboxes = S.inboxes.filter((i) => i.id === "ibA" || i.id === "ibB"); window.__desk.mail = {}; window.__t.persist(); });
@@ -1931,7 +2193,7 @@ try {
     await addInbox(INB("ibH", "hand.off@gmail.com"));
     await view();
     const cases = [[31, CLOCK - HOUR, "Dec 8 at 10am CT", "Sample Handoff Box", ["You won Target's drawing: Sample Handoff Box " + cp(0xb7) + " buy by Tue, Dec 8, 10 AM CT", "Checked 1 inbox: 1 new win"], 1],
-      [32, CLOCK - DAY, "Dec 6 at 10am CT", "Sample Handoff Past", ["Checked 1 inbox: 1 new win"], 0]];
+      [32, CLOCK - DAY, "Dec 6 at 10am CT", "Sample Handoff Past", ["Checked 1 inbox: no new wins"], 0]];   // past: not listed, so no new win (1.9.168)
     for (const [n, at, until_, p, want, notices] of cases) {
       await tick(6 * MIN);
       await setMail("hand.off@gmail.com", [dmail(n, { at, to: "hand.off+t1@gmail.com", until: until_, p })]);
@@ -2118,7 +2380,7 @@ try {
   // What an automatic check announced before Check inboxes was pressed isn't counted again by the button's toast: only what its
   // calls apply while the button runs is handed over (the fifth review of 1.9.167). Each in a vault of its own.
   for (const [n, past, p, before, notices] of [
-    [96, true, "Sample Past First", ["Found 1 past Target drawing win"], 0],
+    [96, true, "Sample Past First", [], 0],
     [97, false, "Sample Open First", ["You won Target's drawing: Sample Open First " + cp(0xb7) + " buy by Tue, Dec 8, 10 AM CT"], 1]]) {
     await page.context().close();
     await deskOpen(16);
@@ -2538,7 +2800,7 @@ try {
     await ev(() => { window.__t.S._local.on = false; window.__t.persist(); });
   });
 
-  await test("desktop 15 with wins (another computer's, and a seller's from 1.9.167): the banner, and the note never says this copy looks; the owner's sentence, else none", async () => {
+  await test("desktop 15 with wins (another computer's, and a seller's from 1.9.167): the banner, and the note never says this copy looks; the owner's sentence and the one about deadlines", async () => {
     const SK = "s" + "7e".repeat(10);
     await seedD({ [hx(70)]: own({ p: "Sample Synced Tin" }), [SK]: { v: 1, src: "seller", p: "Sample Seller Tin", due: DUE8, tz: "CT", won: CLOCK - 2 * HOUR, at: CLOCK - 2 * HOUR + MIN } });
     const note = () => page.$$eval("#main p.rf-note:not(.rf-hook-line)", (l) => l.map((e) => e.textContent.replace(/\s+/g, " ").trim()));
@@ -2549,15 +2811,15 @@ try {
     assert.equal(await text("#main .upd-banner strong"), "Get the newest FAFO download to check your inboxes for wins");
     assert.ok((await text("#main .upd-banner .item-sub")).endsWith("Wins your other computers find still show here."), await text("#main .upd-banner .item-sub"));
     assert.deepEqual((await rows()).filter((r) => r.k).map((r) => r.k), [hx(70)], "never the seller's");
-    assert.deepEqual(await note(), [], "a buyer's FAFO: no sentence about sellers");
+    assert.deepEqual(await note(), ["A win leaves this list once its deadline passes."], "a buyer's FAFO: no sentence about sellers");
     // The seller's own FAFO: its sentence alone.
     W.premium = { premium: true, owner: true };
     await ev(() => window.__t.refreshPremium(true));
     await page.waitForFunction(() => window.__t.isPremiumOwner());
     await view();
     assert.ok(await page.$("#main .upd-banner"));
-    assert.deepEqual(await note(), ["Wins stay in your FAFO: none go to a buyer's FAFO, even on an account you gave them."]);
-    // Neither (no license on this computer): no paragraph at all, not an empty one.
+    assert.deepEqual(await note(), ["Wins stay in your FAFO: none go to a buyer's FAFO, even on an account you gave them. A win leaves this list once its deadline passes."]);
+    // Neither (no license on this computer): the sentence about deadlines alone (1.9.168).
     W.premium = { premium: false, owner: false };
     await ev(() => window.__t.refreshPremium(true));
     await page.waitForFunction(() => !window.__t.isPremiumOwner());
@@ -2567,7 +2829,7 @@ try {
       try { window.__t.renderMain(); return [document.querySelectorAll("#main p.rf-note").length, !!document.querySelector("#main .upd-banner"), document.querySelectorAll("#main .rf-row").length]; }
       finally { localStorage.setItem("pv-license", k); window.__t.renderMain(); }
     });
-    assert.deepEqual(none, [0, true, 1]);
+    assert.deepEqual(none, [1, true, 1]);
     assert.ok(!(await page.$eval("#main", (m) => m.textContent)).includes("FAFO looks in each inbox"));
     // Its seller's win goes too (this copy can't check, but deleting needs no check).
     await ev(() => window.__t.raffleDropSeller());
