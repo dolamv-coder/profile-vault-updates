@@ -2324,13 +2324,15 @@ try {
     const dlg = async () => { await page.waitForSelector(".layer:not([inert]) #cf-go"); return [await text(".layer:not([inert]) .panel-head h2"), await text(".layer:not([inert]) [data-cf-no]"), await text(".layer:not([inert]) #cf-go")]; };
     // Its confirm takes a press only after a moment, and looks it until then (aria-disabled): a press at once, made in the page so
     // it can't come late, doesn't take (the third and fourth reviews).
-    const early = await ev(() => {
+    const early = await ev(async () => {
+      const t0 = performance.now();
       window.__t.openSendToBuyer(new Set(["o-raffle"]));
       const b = document.querySelector(".layer:not([inert]) #cf-go"), held = b.getAttribute("aria-disabled");
       b.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true, detail: 1 }));
-      return held;
+      await new Promise((res) => setTimeout(res, 700 - (performance.now() - t0)));   // just past its 600 ms hold
+      return [held, b.getAttribute("aria-disabled")];
     });
-    assert.equal(early, "true", "its confirm looks held");
+    assert.deepEqual(early, ["true", null], "its confirm looks held, and not once its hold is over (the last review: nothing pinned when the look ends)");
     assert.deepEqual(await dlg(), ["This is a Target drawing win's purchase", "Don't send", "It's a regular checkout: send it"], "too soon: the press didn't take");
     // It names the order, the cursor starting on Don't send (the third review).
     assert.ok((await text(".layer:not([inert]) .panel-body")).startsWith("#912000000000101 (Pok" + cp(0xe9) + "mon Trading Card Game: Sample Booster Bundle). It was bought on the account that won the drawing"), await text(".layer:not([inert]) .panel-body"));
@@ -2441,9 +2443,11 @@ try {
       await wait(700 - (performance.now() - t0));   // a press about 700 ms on: within its 1-second hold
       click(b, 1);
       await wait(50);
-      return [title, held, dbl, q() === b, b.getAttribute("aria-disabled")];
+      const r = [title, held, dbl, q() === b, b.getAttribute("aria-disabled")];
+      await wait(1100 - (performance.now() - t0));   // just past its 1-second hold
+      return r.concat([b.getAttribute("aria-disabled")]);
     });
-    assert.deepEqual(r0, ["#912000000000102 is the win's purchase now", "true", true, true, "true"], "neither the double click's second click nor a press 700 ms on answered it, and it looks held");
+    assert.deepEqual(r0, ["#912000000000102 is the win's purchase now", "true", true, true, "true", null], "neither the double click's second click nor a press 700 ms on answered it; it looks held, and not once its hold is over");
     assert.equal(await page.evaluate(() => document.activeElement && document.activeElement.textContent.trim()), "Send the others only", "the cursor starts on the other button");
     await page.waitForFunction(() => !document.querySelector(".layer:not([inert]) #cf-go").hasAttribute("aria-disabled"), null, { timeout: 3000 });   // past its hold it looks ready
     assert.equal(await text(".layer:not([inert]) .panel-head h2"), "#912000000000102 is the win's purchase now");

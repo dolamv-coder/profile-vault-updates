@@ -3927,12 +3927,12 @@ passed on, and approved the mockups as drawn).
     24 hours at most, and a remembered address's share once it goes.
   - On the owner's desktop: the purchase marked and its steps and cancel never sent while the order before the win, a second order
     and one sent before go; a purchase in the same email sync as its win held until the check and the other new order sent after it;
-    Send to buyer's answers (the orders named, the confirm held and looking it), Cancel after a regular checkout, the follow-up
+    Send to buyer's answers (the orders named, the confirm held and looking it, and not once the hold ends), Cancel after a regular checkout, the follow-up
     question about the next order (its title naming it, its confirm held), a double click's second click and a press 700 ms on, made
     in the page on its own confirm so neither lands elsewhere or late, three orders of one win (the third question's title not the
     second's), and the toast for a purchase found as it sends; and the hold: an email sync that brings the purchase (`mailAt`, `rwait`, the check at once), a later
-    email then its confirmation, an order from before 1.9.168 given no time by a refund email, a lock with the check out and 3 hours
-    away (26 hours, the mailbox checked again by the tick, with no email sync), a check that left Spam unread, a sleep of 3 hours not
+    email then its confirmation, an order from before 1.9.168 given no time by a refund email, a lock with the check out and 26 hours
+    away (held: no wall-clock limit lets it go there before a check; then the mailbox checked again by the tick, with no email sync), a check that left Spam unread, a sleep of 3 hours not
     counted and 2 hours of FAFO running counted (the mailbox checked again every 15 minutes meanwhile), the check failing after a
     sleep of 8 hours, 2.5 hours with the check hanging (nothing let go until it ends), 2.5 hours of checks failing on the network,
     the recheck through the copy that works, a sync during Check inboxes, a release while another alert run is out, checks that
