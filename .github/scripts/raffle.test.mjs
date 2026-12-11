@@ -1781,8 +1781,8 @@ try {
     assert.deepEqual((await kpis()).map(([l]) => l), ["Wins", "Products", "Open now", "Inboxes checked"]);
     assert.ok((await text("#main .rf-note")).endsWith("Wins stay in your FAFO: none go to a buyer's FAFO, even on an account you gave them."), await text("#main .rf-note"));
     assert.doesNotMatch(await page.$eval("#main", (e) => e.innerText), /Passed on|Sent to buyers|Sam T3|seller gave you|Order alerts for buyers/);
-    // What 1.9.167 wrote stays as it was (it goes only with its win).
-    assert.deepEqual(Object.values(await settingsOf("raffleTold")).map((t) => t.r).sort(), ["sent", "unknown"]);
+    // What 1.9.167 wrote: the result saying a win was passed on becomes kept (no buyer's profile), the other stays as it was.
+    assert.deepEqual(Object.values(await settingsOf("raffleTold")).map((t) => [t.r, t.pf || null]).sort(), [["kept", null], ["unknown", null]]);
     // Settings → Order alerts for buyers no longer says the wins go to buyers.
     await page.click('#side [data-id="settings-view"]');
     await page.waitForSelector("#s-raffle");
