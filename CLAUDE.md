@@ -489,7 +489,7 @@ alone (every store's rows of one account) from reading the whole table. Only
     post 210). Nothing is billed or posted to the owner's channel.
   - `/admin/raffles` answers the webhooks only (`{hooks: {set, posted, failing}}`); the order alerts' review page no longer
     names the drawings. Tests: `e2e.mjs`'s Target drawing wins section (every win `kept` and nothing written, read or posted;
-    rows from before served to no one and purged; a passed id `unknown`).
+    rows from before served to no one and purged; a passed id `unknown`, also one still in `raffle_wins`).
   Since 2026-11-06 (the owner's request, with a screenshot of two Target orders shipping to a buyer: "a function to share
   this a specific buyer that has FAFO… I want to send this to his Order page"; their choices: its updates too, the ship-to name
   and address with the tracking, remembering the address for future orders, never billed) the sender can also send any order
@@ -3743,13 +3743,18 @@ passed on, and approved the mockups as drawn).
   device that still has one (one on 1.9.167, or a first merge after sync is turned back on) brings it back, and the next tick
   deletes it again. While a round can't merge (a window open, email syncing, Clean emails busy: `syncBlocked`), waiting starts no
   round of its own (`raffleWantRound`, from `raffleWait` and `raffleTick`): each one downloaded the online copy only to wait,
-  every 30 seconds (the first review of 1.9.168); sync's own round once the block ends runs what waited. `raffleTold` and
-  `raffleSince` stay in the data, written by nothing.
+  every 30 seconds (the first review of 1.9.168); sync's own round once the block ends runs what waited. On the owner's FAFO
+  the same step rewrites the results 1.9.167 kept for the wins it passed on (r sent, updated or already, with the buyer's
+  profile: `raffleToldPassed`) as `{at, r:"kept", s}`, keeping their time and sig, which 1.9.167 neither shows as passed on nor
+  sends again (the second review: the owner's devices still on 1.9.167 kept showing "Passed on to the buyer who has it"); a result
+  isn't deleted, which would make that page send its win again. Otherwise `raffleTold` is only tidied with its wins, while the
+  owner's devices still on 1.9.167 store POST /raffles's "kept" answers there; `raffleSince` is written by nothing.
 - **Minimize and maximize:** each section's header (`raffleHeadHTML`) has an arrow (`.rf-fold`, `aria-expanded`, "Minimize
   <day or product>" or "Maximize …") and minimizes or maximizes it anywhere on it (`data-act="raffle-fold"` on the header too);
   a minimized one keeps its counts, adds "· minimized" and shows no rows. Minimize all and Maximize all (`raffle-fold-all`, at the
   bar's right) act on the sections shown, each off by `aria-disabled` when there's nothing to do, so a keyboard's focus stays on
-  it. What's minimized is this device's own, per view (`raffleMin` {date:[day keys], product:[product keys]}, 500 each, the
+  it. A click on the header that ends a text selection, or a double click's second click, leaves it as it is, so a product's
+  name can be dragged over and copied (the second review). What's minimized is this device's own, per view (`raffleMin` {date:[day keys], product:[product keys]}, 500 each, the
   newest last, in `LOCAL_SETTINGS`, so never synced), kept across a lock; a new day or product shows maximized.
 - **Date and Product pickers** (`#rf-day`, `#rf-prod`, `.rf-pick`, as the Dashboard's inbox picker): each day with its wins
   (newest first) and each product by name, counted after the search and the other picker (`raffleRows`' `days`, `products`,
@@ -3757,16 +3762,21 @@ passed on, and approved the mockups as drawn).
   `raffleReset`), with "Showing N of M wins: <day> · <product>" and **Show all wins** (`raffle-unfilter`, which puts the focus on
   the Date picker); the strip's counts never follow the pickers. A pick a search hides stays, at 0, with "No wins match … and
   these picks." and both ways back; one whose wins have all gone is let go. A picker changed from the keyboard keeps the focus
-  (`raffleFocusOf`, by its `data-act`). On a phone (900px or less) the pickers share a row and the buttons take the next. A win
+  (`raffleFocusOf`, by its `data-act`), and after a letter typed in a picker the redraw waits until no letter has come for a
+  second (`rafflePickRedraw`, `RAFFLE_TYPED`; a click or an arrow key draws at once), as it replaces the picker and with it the
+  letters typed so far (the second review: "Si" picked the first S, then an i). On a phone (900px or less) the pickers share a
+  row and the buttons take the next. A win
   whose email named no product ("A Target drawing") has the key `|` (`raffleProductKey`), which no name folds to, so the Product
   picker can pick it and its section minimizes on its own (`""` is All products; until the first review of 1.9.168 it was both).
 - **A win's notification** opens Target Raffle with no search and nothing picked, and maximizes the sections of the wins it lists,
   only those (`raffleOpenFromNote`), so the new win shows whatever was picked or minimized before.
 - **Tests:** `raffle.test.mjs` (the rows with the pickers, a win with no product's key and `raffleSellerKeys` in node; in the web
   version the sections, the pickers (A Target drawing too), the keyboard, the seller's wins hidden and deleted, with sync on only
-  once caught up and again after an older device syncs one in, with no round while a window is open, and no GET /raffles; the
-  owner's desktop FAFO sending no POST /raffles; a win's notification clicked over picks, a search and minimized sections; the new
-  words' contrast in all five themes; phones) and the worker's `e2e.mjs`.
+  once caught up and again after an older device syncs one in, with no round while a window is open, and no GET /raffles, from
+  the web or a buyer's desktop; the owner's results from 1.9.167 rewritten as kept, once; letters typed in a picker; a header's
+  name selected; the owner's desktop FAFO sending no POST /raffles; a win's notification clicked over picks, a search and
+  minimized sections; the new words' contrast in all five themes; phones) and the worker's `e2e.mjs` (a passed id still in
+  `raffle_wins` answered unknown and never posted).
 - Settings gain `raffleMin` (this device only); nothing synced gains a field.
 
 From 1.9.65, Settings → Web version & sync keeps a vault in step across the

@@ -18805,7 +18805,7 @@ const raffleClean = (s, max = 20000) => raffleCut(raffleDecode(s).replace(/\r\n?
 const raffleFromTarget = (addr) => RAFFLE_FROM_RE.test(norm(addr));
 // The product: what follows "complete your purchase for" on a line of the preheader, else of the email's text, else of its text
 // part; else the name the email shows cut short ("…", which Target does at 30 characters: cut); else none (shown "A Target
-// drawing": a wrong guess would reach buyers).
+// drawing": a wrong guess would mislead, on the list and in Discord posts).
 const RAFFLE_FOR = /\bcomplete\s+your\s+purchase\s+(?:for|of)\s+(.+)$/i;
 function raffleProduct(e){
   e = e || {};
@@ -19014,6 +19014,10 @@ function raffleMerge(wins, list, ibEmail, skipped, now, boxOf){
 }
 // The seller's wins a buyer's FAFO got until 1.9.168 (src "seller", as this page knows them): their keys, to delete.
 const raffleSellerKeys = (map) => rafflePlain(map) ? Object.keys(map).filter(k => raffleV1(k, map[k]) && map[k].src === "seller") : [];
+// The results a page 1.9.167 kept on the owner's FAFO for the wins it passed on (r sent, updated or already, with the buyer's
+// profile): their keys, to rewrite as "kept", which that page neither shows as passed on nor sends again.
+const RAFFLE_PASSED_R = ["sent", "updated", "already"];
+const raffleToldPassed = (told) => rafflePlain(told) ? Object.keys(told).filter(k => rafflePlain(told[k]) && RAFFLE_PASSED_R.includes(told[k].r)) : [];
 
 // ---- Showing
 // Open: before its deadline, or with none found, won in the last two days.
@@ -19129,7 +19133,7 @@ const RAFFLE_SYNC_TROUBLE = ["offline", "error", "password", "license", "locked"
 // one notification lists (raffleNotify); day and pk: the Date and Product pickers ("" for all), until the vault locks.
 const RAFFLE = { gen:0, busy:"", running:false, queue:[], want:new Set(), skipIds:new Set(), fail:{}, last:null,
   hookBusy:false, hookDone:new Set(), hookOffAt:0, timers:{}, tick:null, tenAt:0, progress:"", navSig:"", again:new Set(),
-  handoff:null, told:[], day:"", pk:"" };
+  handoff:null, told:[], day:"", pk:"", pickTimer:0 };
 const RAFFLE_CHECKING = new Map(), RAFFLE_AT = new Map();   // mailbox -> the run checking it; mailbox -> when its last automatic check ended
 // The license's Discord webhook for its wins, as the worker answered (never the link itself: masked shows its end).
 const RAFFLE_HOOK = { known:false, set:false, posted:0, lastError:"", masked:"", at:0, busy:false, askedAt:0, acting:false };
@@ -19197,6 +19201,27 @@ function raffleWait(kind){
 // would download the online copy only to wait, every 30 seconds while the seller's wins wait to go; raffleTick asks again.
 function raffleWantRound(){
   if (RAFFLE.want.size && !SYNC.busy && !syncBlocked() && !RAFFLE_SYNC_TROUBLE.includes(SYNC.state)) syncSoon(0);
+}
+// A picker's change draws the list again, which replaces the picker, and with it the letters typed so far (its type-ahead, so
+// "Si" went to the first S, then to an i). After a letter or digit typed in a picker, the redraw waits until none has come for a
+// second (Chromium's type-ahead window) or the picker loses the focus; a click or an arrow key draws it at once.
+let RAFFLE_TYPED = false;   // the last key in a picker was a letter, a digit or a space (its type-ahead)
+const rafflePicker = (t) => !!t && (t.id === "rf-day" || t.id === "rf-prod");
+document.addEventListener("keydown", (e) => {
+  if (!rafflePicker(e.target)) return;
+  RAFFLE_TYPED = !!e.key && e.key.length === 1 && !e.ctrlKey && !e.metaKey && !e.altKey;
+  if (RAFFLE_TYPED && RAFFLE.pickTimer){ clearTimeout(RAFFLE.pickTimer); RAFFLE.pickTimer = setTimeout(rafflePickNow, 1000); }
+}, true);
+document.addEventListener("pointerdown", (e) => { if (e.target && e.target.closest && e.target.closest(".rf-pick")) RAFFLE_TYPED = false; }, true);
+document.addEventListener("focusout", (e) => { if (rafflePicker(e.target)){ RAFFLE_TYPED = false; if (RAFFLE.pickTimer) rafflePickNow(); } }, true);
+function rafflePickNow(){
+  clearTimeout(RAFFLE.pickTimer); RAFFLE.pickTimer = 0;
+  if (S && UI.view === "raffle") renderMain();
+}
+function rafflePickRedraw(){
+  if (!RAFFLE_TYPED) return rafflePickNow();
+  clearTimeout(RAFFLE.pickTimer);
+  RAFFLE.pickTimer = setTimeout(rafflePickNow, 1000);
 }
 // From syncExclusive's finally: what waited runs once a round has caught up.
 function raffleSynced(){
@@ -19472,11 +19497,17 @@ function raffleOpenFromNote(){
 // ---- The seller's wins a buyer's FAFO got until 1.9.168 (src "seller"): deleted, only from a copy that has caught up (a write
 // before this device's first merge would bring tidied entries back and drop the other side's newer ones). The worker serves
 // none any more (GET /raffles answers none), so only a device that had one and syncs it in later brings one back, and this
-// deletes it again (raffleTick asks every 30 seconds while one is there).
+// deletes it again (raffleTick asks every 30 seconds while one is there). On the owner's FAFO, the results 1.9.167 kept for the
+// wins it passed on become "kept" the same way (the second review of 1.9.168: the owner's devices still on 1.9.167 kept showing
+// them as "Passed on to the buyer who has it", with the buyer's profile), keeping their time and sig, so that page sends none
+// of them again; a result isn't deleted, which would make it send the win again.
 function raffleDropSeller(){
-  if (!S || !raffleSellerKeys(S.settings.raffleWins).length) return;
+  if (!S || (!raffleSellerKeys(S.settings.raffleWins).length && !raffleToldPassed(S.settings.raffleTold).length)) return;
   if (!raffleCaughtUp()) return raffleWait("drop");
-  if (raffleWrite((d) => { for (const k of raffleSellerKeys(d.wins)) delete d.wins[k]; })){
+  if (raffleWrite((d, now) => {
+    for (const k of raffleSellerKeys(d.wins)) delete d.wins[k];
+    for (const k of raffleToldPassed(d.told)){ const t = d.told[k]; d.told[k] = Object.assign({at:Number.isFinite(t.at) ? t.at : now, r:"kept"}, typeof t.s === "string" ? {s:t.s} : {}); }
+  })){
     persist(); RAFFLE_MEMO = null; renderSide(); if (UI.view === "raffle") renderMain();
   }
 }
@@ -19802,16 +19833,16 @@ function raffleTick(){
     $$("#main [data-rf-due]").forEach(el => { const L = raffleLeft(+el.dataset.rfDue, now); if (el.textContent !== L.pill) el.textContent = L.pill; const cls = raffleLeftCls(L.k); if (el.className !== cls) el.className = cls; });
     $$("#main [data-rf-ago]").forEach(el => { const v = interestAgo(+el.dataset.rfAgo); if (el.textContent !== v) el.textContent = v; });
   }
-  if (raffleSellerKeys(S.settings.raffleWins).length) raffleSoon("drop");   // one a device before 1.9.168 synced in
+  if (raffleSellerKeys(S.settings.raffleWins).length || raffleToldPassed(S.settings.raffleTold).length) raffleSoon("drop");   // one a device before 1.9.168 synced in
   else if (RAFFLE.want.size && !raffleCaughtUp()) raffleWantRound();   // what waited while sync couldn't merge
   if (now - RAFFLE.tenAt >= 10 * 60000){ RAFFLE.tenAt = now; raffleSoon("hook"); }
 }
 function raffleReset(){
   RAFFLE.gen++;
-  clearInterval(RAFFLE.tick);
+  clearInterval(RAFFLE.tick); clearTimeout(RAFFLE.pickTimer); RAFFLE_TYPED = false;
   for (const k of Object.keys(RAFFLE.timers)) clearTimeout(RAFFLE.timers[k].id);
   Object.assign(RAFFLE, {busy:"", running:false, queue:[], want:new Set(), skipIds:new Set(), fail:{}, last:null,
-    hookBusy:false, hookDone:new Set(), hookOffAt:0, timers:{}, tick:null, tenAt:0, progress:"", navSig:"", again:new Set(), handoff:null, day:"", pk:""});
+    hookBusy:false, hookDone:new Set(), hookOffAt:0, timers:{}, tick:null, tenAt:0, progress:"", navSig:"", again:new Set(), handoff:null, day:"", pk:"", pickTimer:0});
   RAFFLE_CHECKING.clear(); RAFFLE_AT.clear();
   Object.assign(RAFFLE_HOOK, {known:false, set:false, posted:0, lastError:"", masked:"", at:0, busy:false, askedAt:0, acting:false});
   RAFFLE_MEMO = null;
@@ -24285,7 +24316,7 @@ document.addEventListener("click", async (e) => {
     // Target Raffle (1.9.167)
     case "raffle-check": raffleCheckAll(); break;
     case "raffle-view": if (id === "date" || id === "product"){ S.settings.raffleView = id; persist(); renderMain(); } break;
-    case "raffle-fold": if (UI.view === "raffle" && typeof id === "string"){ const by = S.settings.raffleView === "product" ? "product" : "date"; raffleMinSet(by, (m) => { if (m.has(id)) m.delete(id); else m.add(id); }); renderMain(); } break;
+    case "raffle-fold": if (UI.view === "raffle" && typeof id === "string" && (t.tagName === "BUTTON" || (e.detail < 2 && !String(window.getSelection ? getSelection() : "").trim()))){ const by = S.settings.raffleView === "product" ? "product" : "date"; raffleMinSet(by, (m) => { if (m.has(id)) m.delete(id); else m.add(id); }); renderMain(); } break;
     case "raffle-fold-all": if (UI.view === "raffle" && (id === "min" || id === "max") && t.getAttribute("aria-disabled") !== "true"){ const {by, R} = raffleListNow(Date.now()); raffleMinSet(by, (m) => R.groups.forEach(g => { if (id === "min") m.add(g.g); else m.delete(g.g); })); renderMain(); } break;
     case "raffle-unfilter": if (UI.view === "raffle"){ RAFFLE.day = ""; RAFFLE.pk = ""; renderMain(); const d = $("#rf-day"); if (d) d.focus({preventScroll:true}); } break;
     case "raffle-copy": { const w = (S.settings.raffleWins || {})[id]; if (raffleV1(id, w) && w.src === "own") copyText(w.acct, w.acct); break; }
@@ -24394,7 +24425,7 @@ document.addEventListener("click", async (e) => {
   // Target Raffle's Date and Product pickers (1.9.168): the list narrows, and the keyboard's focus stays on the picker (raffleFocusOf).
   if (S && e.type === "change" && (e.target.id === "rf-day" || e.target.id === "rf-prod") && UI.view === "raffle"){
     if (e.target.id === "rf-day") RAFFLE.day = e.target.value; else RAFFLE.pk = e.target.value;
-    renderMain();
+    rafflePickRedraw();
   }
   if (S && e.type === "change" && e.target.id === "o-inbox"){
     UI.orderInbox = e.target.value; UI.store = "all"; renderMain();

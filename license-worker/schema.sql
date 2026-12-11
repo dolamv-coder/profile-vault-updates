@@ -436,7 +436,7 @@ CREATE TABLE IF NOT EXISTS raffle_webhooks (
   posted INTEGER NOT NULL DEFAULT 0);
 -- Send test's count per license and UTC day (10 a day). Rows older than 2 days go.
 CREATE TABLE IF NOT EXISTS raffle_tests (key_hash TEXT NOT NULL, day TEXT NOT NULL, n INTEGER NOT NULL, PRIMARY KEY (key_hash, day));
--- The wins each license's webhook got, so each posts once whichever computer (or the seller's) sends it: hashes only. 60 days.
+-- The wins each license's webhook got, so each posts once whichever of its computers sends it: hashes only. 60 days.
 -- A row is a request's claim while sent is NULL (posted_at: when it claimed it), and sent is 1 once Discord took its message: a
 -- claim whose request stopped before that is taken over after 15 minutes.
 CREATE TABLE IF NOT EXISTS raffle_posts (

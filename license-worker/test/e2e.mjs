@@ -4127,12 +4127,18 @@ try {
     } finally { buyerHookDown = false; }
     assert.deepEqual((await rafMine(ginaKey, { wins: [d] })).body.res, ["posted"]);
     assert.equal((await rafHookGet(ginaKey)).body.lastError, null);
-    // Ids a page 1.9.167 had for wins passed on to it, with its own wins: the ids are unknown, the wins post.
-    const p0 = buyerHookPosts.length, e = own({ product: "Sample Own Mini Tin" });
-    const p = await rafMine(ginaKey, { wins: [e], passed: ["0".repeat(20), "f".repeat(20), "not-an-id", 7] });
+    // Ids a page 1.9.167 had for wins passed on to it, with its own wins: the ids are unknown, the wins post. One of them is still in
+    // raffle_wins, open, as between the deploy and the first purge (the worker before 2026-12-08 would post it): unknown all the
+    // same, never posted, and the call's purge deletes it.
+    const p0 = buyerHookPosts.length, e = own({ product: "Sample Own Mini Tin" }), keptWid = rafMail().slice(0, 20), tK = Date.now();
+    sqlRun(`INSERT INTO raffle_wins (mail, acct, wid, key_hash, store, profile, product, cut, won_at, due_at, tz, pv, created_at)
+      VALUES ('${rafMail()}', '${await rafAcct(gEmail)}', '${keptWid}', '${gHash}', 'target', 'Gina T1', 'Sample Kept Night', 0, ${tK - 3600e3}, ${tK + 3600e3}, 'CT', 1, ${tK})`);
+    const p = await rafMine(ginaKey, { wins: [e], passed: [keptWid, "f".repeat(20), "not-an-id", 7] });
     assert.deepEqual([p.body.res, p.body.passedRes], [["posted"], ["unknown", "unknown", "bad", "bad"]]);
     mineTally(p.body);
     assert.deepEqual(buyerHookPosts.slice(p0).map((x) => x.embeds.map((em) => em.fields[0].value)), [["Sample Own Mini Tin"]], "only its own win");
+    await pause(500);
+    assert.equal(dbRows("SELECT COUNT(*) AS n FROM raffle_wins")[0].n, 0, "the call's purge deleted the kept row");
     // 200 posts a day: claims of the test's own leave room for one, so the second waits.
     const used = dbRows(`SELECT COUNT(*) AS n FROM raffle_posts WHERE key_hash = '${gHash}' AND posted_at > ${Date.now() - 86400000}`)[0].n;
     assert.equal(used, 5, "a, b, c, d and e");

@@ -803,8 +803,8 @@ won (the desktop app's v1.9.167 download looks for them). Each win stays in the 
 - **None go to buyers** (from 2026-12-08, the owner: "Keep Target Raffle separate from buyer's link accounts"). Until then a
   win on an account you gave a buyer was passed on to that buyer's FAFO (`POST /raffles`, `GET /raffles`); those were taken
   back. `POST /raffles` (from FAFO 1.9.167) now answers each win `kept` and keeps nothing, `GET /raffles` answers none, and
-  the `raffle_wins` table, which nothing writes any more, is emptied by the hourly purge. FAFO 1.9.168 deletes the wins a
-  buyer's FAFO already had.
+  the `raffle_wins` table, which nothing writes any more, is emptied by the purge raffle requests run (at most once an hour).
+  FAFO 1.9.168 deletes the wins a buyer's FAFO already had.
 - Nothing is billed, and nothing goes to your channel.
 
 ### Posting wins to Discord
