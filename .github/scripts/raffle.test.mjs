@@ -531,6 +531,10 @@ await test("a win's purchase (1.9.168): the first Target order of its product on
   const bun2 = o({ sentTo: "pat.t2@example.com", item: bun.item, mailAt: won + 50 * MIN });
   assert.deepEqual(marks([etb, bun], PRIS), {}, "two products: no guess");
   assert.deepEqual(marks([bun2, bun], PRIS), { [bun.id]: "a".repeat(24) }, "one product: its first order");
+  // Marked as the only product then, it stays when another product of the set comes in later (the fourth review: its mark went
+  // and its alert with it).
+  const etbLate = o({ sentTo: "pat.t2@example.com", item: etb.item, mailAt: won + 90 * MIN });
+  assert.deepEqual(marks([Object.assign({}, bun, { raffle: "a".repeat(24) }), etbLate], PRIS), {}, "the purchase keeps its mark; the later order isn't taken");
   // The window's days are Central time's, the same on a device in Los Angeles (the third review: each device's own days moved a
   // mark back and forth between two devices).
   const mid = { ["c".repeat(24)]: ownE({ p: "Sample Midnight Box", acct: "max.t5@example.com", won: Date.UTC(2026, 11, 6, 6, 30), due: Date.UTC(2026, 11, 8, 16), at: Date.UTC(2026, 11, 6, 6, 31) }) };
@@ -694,7 +698,7 @@ const EXPOSE = "\nwindow.__t = {get S(){ return S; }, get UI(){ return UI; }, ge
   + " get OALERT(){ return OALERT; }, get KEY(){ return KEY; }, get VAULT(){ return VAULT; }, get MODE(){ return MODE; }, set MODE(v){ MODE = v; }, RAFFLE_RULES, RAFFLE_PV, RAFFLE_RULES_KEY, CAN_RAFFLE,"
   + " persist, render, renderMain, renderLock, lock, keepTypedLic, refreshPremium, isPremiumOwner, syncUnits, syncPayloadState, syncSeal, syncRun, raffleTick, raffleDropSeller,"
   + " raffleHookReport, loadRaffleHook, raffleCheckAll, raffleRows, syncOneInbox, stamp: (e) => \"b\" + syncHash(cleanBoxKey(e)),"
-  + " get INTEREST(){ return INTEREST; }, planOrderImport, interestItems, refreshInterests, raffleMarkOrders, reportOrderAlerts, openSendToBuyer, syncMerge, raffleHeld, reportSharedOrders, renderSide, parseOrderEmail, shareAddrKey,"
+  + " get INTEREST(){ return INTEREST; }, planOrderImport, raffleCaughtUp, interestItems, refreshInterests, raffleMarkOrders, reportOrderAlerts, openSendToBuyer, syncMerge, raffleHeld, reportSharedOrders, renderSide, parseOrderEmail, shareAddrKey,"
   + " quiet(){ clearInterval(RAFFLE.tick); for (const k of Object.keys(RAFFLE.timers)) clearTimeout(RAFFLE.timers[k].id); RAFFLE.timers = {}; }};";
 const pageOf = (html) => html.replace(END, EXPOSE + END);
 const PAGE = pageOf(HTML);
@@ -3228,7 +3232,7 @@ try {
     assert.equal((await ord("912000000000809")).mailAt, CLOCK - 6 * MIN - HOUR, "the confirmation's time");
   });
 
-  await test("desktop 16, the owner's FAFO: locked while that check runs and back 3 hours later: held until a check of its mailbox has ended, then marked and never sent (1.9.168)", async () => {
+  await test("desktop 16, the owner's FAFO: locked while that check runs and back 26 hours later: held until a check of its mailbox has ended, then marked and never sent (1.9.168)", async () => {
     const a0 = W.alertPosts.length;
     await addMail("sam.sample@gmail.com", [dmail(82, { at: CLOCK - 30 * MIN, p: "Sample Lock Box", until: "Dec 9 at 10am CT" })]);
     await queueMail([omail(912000000000803, "Sample Lock Box", CLOCK - 10 * MIN)]);
@@ -3241,7 +3245,7 @@ try {
     await ev(() => window.__t.lock());
     await page.waitForSelector("#pw1");
     await ev(() => { window.__desk.hold = false; window.__desk.release(); });
-    await tick(3 * HOUR);
+    await tick(26 * HOUR);   // a weekend away counts for nothing on the desktop that checks (the fourth review)
     await deskUnlock();
     await ev(() => window.__t.reportOrderAlerts());
     await sleep(600);
@@ -3317,6 +3321,65 @@ try {
     assert.ok(!sentNos(a0).includes("912000000000811"), "never sent");
   });
 
+  await test("desktop 16, the owner's FAFO: 2 hours of FAFO running with no check able to run let nothing go; the first check after does (1.9.168)", async () => {
+    const a0 = W.alertPosts.length;
+    await queueMail([omail(912000000000812, "Sample Blocked Tin", CLOCK - 5 * MIN)]);
+    await ev(() => { window.__desk.hold = true; });
+    await tick(16 * MIN);
+    const n = await callsNow();
+    await ev(() => { window.__t.syncOneInbox(window.__t.S.inboxes.find((i) => i.id === "ibA"), true); });
+    await until(async () => (await callsNow()) > n && (await ev(() => !!window.__desk.release)), "its check's call, held open");
+    // The check never ends (it hangs): no check can tell for 2.5 hours of FAFO running.
+    for (let i = 0; i < 75; i++) { await tick(2 * MIN); await ev(() => window.__t.raffleTick()); }
+    await ev(() => window.__t.reportOrderAlerts());
+    await sleep(500);
+    assert.ok(!sentNos(a0).includes("912000000000812"), "held: no check reached its mailbox");
+    await ev(() => { window.__desk.hold = false; window.__desk.release(); });
+    await idle();
+    assert.equal(typeof (await ord("912000000000812")).rck, "number");
+    await until(() => sentNos(a0).includes("912000000000812"), "its alert once a check let it go");
+  });
+
+  await test("desktop 16, the owner's FAFO: checks that fail on the network for 2 hours of FAFO running let nothing go; the first that signs in does (1.9.168)", async () => {
+    const a0 = W.alertPosts.length, NET = { ok: false, error: "The mail server stopped answering partway through (a network hiccup or a busy server). Try again in a moment." };
+    await queueMail([omail(912000000000815, "Sample Offline Tin", CLOCK - 5 * MIN)]);
+    await answer(Array(30).fill(NET), "ibA");
+    await synced("ibA");
+    const c0 = await callsNow();
+    for (let i = 0; i < 75; i++) { await tick(2 * MIN); await ev(() => window.__t.raffleTick()); await sleep(20); }
+    await idle();
+    assert.ok((await callsNow()) - c0 >= 6, "checked again every 15 minutes");
+    await ev(() => window.__t.reportOrderAlerts());
+    await sleep(500);
+    assert.ok(!sentNos(a0).includes("912000000000815"), "held: none of those checks reached its mailbox");
+    await answer([], "ibA");
+    await tick(16 * MIN);
+    await ev(() => window.__t.raffleTick());
+    await idle();
+    assert.equal(typeof (await ord("912000000000815")).rck, "number");
+    await until(() => sentNos(a0).includes("912000000000815"), "its alert once a check signed in");
+  });
+
+  await test("desktop 16, the owner's FAFO: the recheck signs in with the copy of a mailbox whose last sync worked (1.9.168)", async () => {
+    // A stale copy of the same mailbox saved first, its last sync failing.
+    await ev(() => { const S = window.__t.S; S.inboxes.unshift({ id: "ibA0", email: "Sam.Sample@gmail.com", password: "old-app-pw", host: "imap.gmail.com", port: 993, provider: "gmail", auto: false, syncError: "Sign-in failed." });
+      S.inboxes.find((i) => i.id === "ibA").lastSync = Date.now(); window.__t.persist(); });
+    await queueMail([omail(912000000000813, "Sample Copy Tin", CLOCK - 5 * MIN)]);
+    await ev(() => { window.__desk.hold = true; });
+    await tick(16 * MIN);
+    await ev(() => { window.__t.syncOneInbox(window.__t.S.inboxes.find((i) => i.id === "ibA"), true); });
+    await until(async () => await ev(() => !!window.__desk.release), "its check's call");
+    await ev(() => window.__t.lock());   // the lock cuts the check and forgets when it ran
+    await page.waitForSelector("#pw1");
+    await ev(() => { window.__desk.hold = false; window.__desk.release(); });
+    await deskUnlock();
+    const n = await callsNow();
+    await ev(() => window.__t.raffleTick());
+    await idle();
+    assert.deepEqual((await callsFrom(n)).map((c) => c.cfg.id), ["ibA"], "not the stale copy");
+    await ev(() => { const S = window.__t.S; S.inboxes = S.inboxes.filter((i) => i.id !== "ibA0"); window.__t.persist(); });
+  });
+
   await test("desktop 16, the owner's FAFO: a sync that brings orders while Check inboxes reads that mailbox gets a check of its own after it, which lets them go (1.9.168)", async () => {
     const a0 = W.alertPosts.length, n = await callsNow();
     await ev(() => { window.__desk.hold = true; });
@@ -3352,6 +3415,37 @@ try {
     assert.ok(!sentNos(a0).includes("912000000000808"), "the other run is still out");
     W.alertHold = null; open();
     await until(() => sentNos(a0).includes("912000000000808"), "sent when that run ended");
+  });
+
+  await test("desktop 16, the owner's FAFO: with sync on and a window holding a newer online copy back, a held order's mailbox is still checked and the purchase marked (1.9.168)", async () => {
+    const a0 = W.alertPosts.length;
+    await syncOnNow();
+    // Another device's save, and a window open: rounds can't merge it, so the copy isn't caught up.
+    W.vault.record = await ev(async (rev) => {
+      const T = window.__t, st = JSON.parse(JSON.stringify(T.syncPayloadState(T.S))), now = Date.now() + 1;
+      st.settings.sampleOther = 1;
+      return await T.syncSeal(T.KEY, T.VAULT.salt, T.VAULT.iter, { format: "orbit-sync-state", v: 1, seq: rev, vid: 777, at: now, device: "Laptop", mt: { "s:sampleOther": now }, state: st });
+    }, W.vault.rev + 1);
+    W.vault.rev += 1;
+    await ev(() => { const T = window.__t; T.UI.view = "orders"; T.render(); });
+    await page.click('#main [data-act="new-order"] >> nth=0');
+    await page.waitForSelector(".layer:not([inert])");
+    await ev(() => window.__t.syncRun());
+    await until(async () => !(await ev(() => window.__t.SYNC.busy)), "the round, left waiting");
+    await tick(MIN);   // past the 30 seconds a round's read counts as caught up
+    assert.equal(await ev(() => window.__t.raffleCaughtUp()), false, "the copy is behind, and can't merge while the window is open");
+    // An email sync brings the purchase and its win.
+    await addMail("sam.sample@gmail.com", [dmail(86, { at: CLOCK - 30 * MIN, p: "Sample Window Box", until: "Dec 9 at 10am CT" })]);
+    await queueMail([omail(912000000000814, "Sample Window Box", CLOCK - 10 * MIN)]);
+    const n = await callsNow();
+    await ev(() => window.__t.syncOneInbox(window.__t.S.inboxes.find((i) => i.id === "ibA"), true));
+    await until(async () => (await callsNow()) > n, "its check, with the window still open", 15000);
+    await idle();
+    const o = await ord("912000000000814");
+    assert.deepEqual([o.raffle, typeof o.rck], [hx(86), "number"]);
+    await sleep(400);
+    assert.ok(!sentNos(a0).includes("912000000000814"));
+    assert.ok(await page.$(".layer:not([inert])"), "the window is still open");
     W.premium = { premium: false, owner: false }; W.accounts = [];
   });
   await page.context().close();
