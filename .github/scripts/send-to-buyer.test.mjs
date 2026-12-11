@@ -245,7 +245,9 @@ const BILL = html.includes("needBill");
 // 1.9.168 (the owner: "For raffles, don't send invoice or wins to any buyers. That will be a separate process."): a Target drawing
 // win's purchase (o.raffle, the win's key, which the raffle side writes) goes to no buyer. One that went to a buyer before it was
 // marked (a device before 1.9.168 sent it) goes on as any order, so the buyer's copy and invoice line aren't frozen (the review).
-if (html.includes("if (o.raffle && !(o.shareTold && o.shareTold.id)) continue;")) await test("a Target drawing win's purchase goes to no buyer, by hand, by its address or billed; one that went before goes on as any order, its cancel and emails too", () => {
+// Guarded by the page having the raffle side (raffleOrderMarks), never by the line it tests (the review of 1.9.168: deleting that
+// line skipped the test).
+if (html.includes("function raffleOrderMarks(")) await test("a Target drawing win's purchase goes to no buyer, by hand, by its address or billed; one that went before goes on as any order, its cancel and emails too", async () => {
   const hand = { id: "b1", name: "@sam", by: "hand" };
   assert.equal(api.sharePlan([order({ raffle: "w1", shareTo: hand })], {}).size, 0, "by hand");
   assert.equal(api.sharePlan([order({ raffle: "w1" })], addrs()).size, 0, "by its address");
@@ -269,6 +271,14 @@ if (html.includes("if (o.raffle && !(o.shareTold && o.shareTold.id)) continue;")
   assert.equal(api.forwardPlan([f({})], EM, IB, now).groups.length, 1, "its twin is");
   assert.equal(api.forwardPlan([f({ raffle: "w1" })], EM, IB, now).groups.length, 1, "one that went before is too");
   assert.equal(api.forwardPlan([f({ raffle: "w1", shareTold: undefined })], EM, IB, now).groups.length, 0, "one never sent isn't");
+  // Sent by hand, it isn't counted as on the buyer's Dashboard: Send's toast says it wasn't sent (the review of 1.9.168).
+  const mk = (x) => order(Object.assign({ shareTo: { id: "b1", name: "@sam", by: "hand", at: T0 } }, x));
+  const a = mk({ raffle: "w1" }), b = mk({ orderNo: "102000000000009", shareTold: { id: "b1", steps: { placed: 1 }, det: api.shareDetOf(mk({})), acct: "seller@example.com" } });
+  api.setS({ orders: [a, b], settings: { buyerAddrs: {} } });
+  api.setServer(async () => ({ ok: true, status: 200, json: async () => ({ ok: true, res: [] }) }));
+  const r = await api.reportSharedOrders(new Set([a.id, b.id]));
+  assert.equal(r.byBuyer.b1.raffled, 1, "the drawing purchase: not sent");
+  assert.ok(!(r.byBuyer.b1.done > 1), "never counted as there");
 });
 const sb = (o) => o.shareBill || {};
 if (BILL) await test("Add to their invoice: the order's step as it is now asks for the bill, with its amount before tax, until the worker answered", () => {

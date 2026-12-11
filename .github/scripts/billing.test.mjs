@@ -486,7 +486,9 @@ try {
           ord({ id: "o-rf-buy", orderNo: "6000000001", item: "Pok\u00e9mon Trading Card Game: Sample Elite Trainer Box", mailAt: won + 3600000 }),   // the win's purchase
           ord({ id: "o-rf-other", orderNo: "6000000002", item: "Sample Booster Bundle", mailAt: won + 7200000 }),
           ord({ id: "o-rf-told", orderNo: "6000000003", item: "Sample Tin", mailAt: won + 3600000, stage: "canceled", dates: { canceled: "2026-11-11" }, billTold: { placed: 1 } }),   // reported by a FAFO before 1.9.168
+          ord({ id: "o-rf-wait", orderNo: "6000000004", item: "Sample Wait Box", mailAt: won + 7200000 }),   // a desktop waits on its mailbox's check (rwait)
         ] });
+      await ev((email) => { const o = window.__t.S.orders.find((x) => x.id === "o-rf-wait"); o.inbox = email; o.createdAt = o.rwait = Date.now() - 3600000; }, email);
       try {
         await answer({ plans: ["checkout"], family: true, exempt: null, plan: "checkout", prices: PRICES_SUN, report: { from: "2026-11-01", accts: [hash] } });
         const n = W.reports.length;
@@ -494,7 +496,12 @@ try {
         const sent = (await sentAfter(W.reports, n)).flatMap((b) => b.orders).filter((x) => /^60000000/.test(x.orderNo));
         assert.deepEqual(sent.map((x) => [x.orderNo, x.stage]).sort(), [["6000000002", "placed"], ["6000000003", "canceled"]]);
         assert.deepEqual(await ev(() => Object.fromEntries(window.__t.S.orders.filter((o) => /^o-rf-/.test(o.id)).map((o) => [o.id, [o.raffle || "", o.billTold || null]]))),
-          { "o-rf-buy": [K, null], "o-rf-other": ["", { placed: 1 }], "o-rf-told": ["", { placed: 1, canceled: 1 }] });
+          { "o-rf-buy": [K, null], "o-rf-other": ["", { placed: 1 }], "o-rf-told": ["", { placed: 1, canceled: 1 }], "o-rf-wait": ["", null] }, "the one a desktop waits on: held");
+        // Its check let it go (rck): reported.
+        await ev(() => { window.__t.S.orders.find((x) => x.id === "o-rf-wait").rck = Date.now(); });
+        const n1 = W.reports.length;
+        await ev(() => window.__t.reportCheckouts());
+        assert.deepEqual((await sentAfter(W.reports, n1)).flatMap((b) => b.orders).filter((x) => /^60000000/.test(x.orderNo)).map((x) => [x.orderNo, x.stage]), [["6000000004", "placed"]]);
         // Its cancel isn't reported either: the buyer was never billed for it.
         await ev(() => { const o = window.__t.S.orders.find((x) => x.id === "o-rf-buy"); o.stage = "canceled"; o.dates = { canceled: "2026-11-12" }; });
         const n2 = W.reports.length;
