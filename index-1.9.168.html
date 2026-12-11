@@ -1081,7 +1081,9 @@ button.p-kpi.p-kpi-bad[aria-pressed="true"]{border-color:var(--danger);box-shado
 .rf-sku svg{width:13px;height:13px;color:var(--ink-2)}
 .rf-head .rf-sku{background:var(--sheet)}
 .rf-addsku{margin-left:10px;font-size:calc(12.5px*var(--fs));font-weight:600;vertical-align:1px;white-space:nowrap;color:var(--ink)}
-.icon-btn.rf-sku-edit{width:26px;height:26px;margin-left:2px;vertical-align:-7px;color:var(--ink-2)}
+.rf-skuw{display:inline-flex;align-items:center;gap:2px;margin-left:10px;vertical-align:2px;white-space:nowrap}
+.rf-skuw > .rf-sku{margin-left:0;vertical-align:baseline}
+.icon-btn.rf-sku-edit{width:26px;height:26px;color:var(--ink-2)}
 .icon-btn.rf-sku-edit svg{width:14px;height:14px}
 .rf-row .item-actions{grid-area:acts;align-self:center}
 .rf-row .item-actions .icon-btn{width:30px;height:30px;color:var(--ink-2)}
@@ -19820,8 +19822,8 @@ function raffleSkuHTML(pk, name, sk){
   if (!pk || pk === "|") return "";
   const x = sk(pk);
   if (!x) return `<button class="link rf-addsku" type="button" data-act="raffle-sku" data-id="${esc(pk)}" aria-label="${esc("Add SKU for " + name)}">Add SKU</button>`;
-  return `<button class="rf-sku" type="button" data-act="raffle-sku-copy" data-id="${esc(x.sku)}" title="Copy SKU" aria-label="${esc("Copy SKU " + x.sku)}">SKU ${esc(x.sku)}${ic("copy")}</button>`
-    + (x.typed ? `<button class="icon-btn rf-sku-edit" type="button" data-act="raffle-sku" data-id="${esc(pk)}" title="Change SKU" aria-label="${esc("Change SKU for " + name)}">${ic("edit")}</button>` : "");
+  const chip = `<button class="rf-sku" type="button" data-act="raffle-sku-copy" data-id="${esc(x.sku)}" title="Copy SKU" aria-label="${esc("Copy SKU " + x.sku)}">SKU ${esc(x.sku)}${ic("copy")}</button>`;
+  return x.typed ? `<span class="rf-skuw">${chip}<button class="icon-btn rf-sku-edit" type="button" data-act="raffle-sku" data-id="${esc(pk)}" title="Change SKU" aria-label="${esc("Change SKU for " + name)}">${ic("edit")}</button></span>` : chip;
 }
 function raffleRowHTML(r, by, now, sk){
   const w = r.w, title = by === "product" ? raffleDayLabel(r.day, now) : r.name;
