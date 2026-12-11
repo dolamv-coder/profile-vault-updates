@@ -3807,17 +3807,20 @@ passed on, and approved the mockups as drawn).
     account) that fits it (`raffleOrderFits`), whose item is the win's product (`raffleNameKey` equal, or both 60 characters or more
     with one starting with the other, as an order's item keeps 120).
     - **When:** its email sent between the win and its end, its deadline or with none the two days it's open, 10 minutes' slack
-      each way for two servers' clocks (`RAFFLE_MAIL_SLACK`), where FAFO kept that time (`o.mailAt`, a new order field: the earliest
-      of the order's emails FAFO read, from `emailsToRows`, lowered by `repairFromConfirmations` when its confirmation comes after a
-      later email). A checkout after the deadline is never a drawing purchase (the second review of 1.9.168: one up to 38 hours after
+      each way for two servers' clocks (`RAFFLE_MAIL_SLACK`), where FAFO kept that time (`o.mailAt`, a new order field: the time of
+      the email it was added from, `emailsToRows`; `repairFromConfirmations` lowers it to an earlier email's, and gives one with none
+      its confirmation's, never a later email's: a refund or update about an order from before 1.9.168 would read as bought then, the
+      third review). A checkout after the deadline is never a drawing purchase (the second review of 1.9.168: one up to 38 hours after
       went to no buyer and wasn't billed). With no email time (an order from before 1.9.168, or a 1.9.167 desktop's, or pasted):
-      dated from the win's day to its end's (local days) and not added to FAFO before the win came (`createdAt`).
+      dated from the win's day to its end's and not added to FAFO before the win came (`createdAt`), the days in Central time
+      (`raffleCtDay`, the same on every device: each device's own days had two in different zones move a mark back and forth).
     - **One per win** (`raffleOrderIndex`): an account's own v1 wins clustered by when they came, each email joining a win it can
       be part of (`raffleNameMatch`: its name, cut or not; a time before that win's end; a deadline read only when both read one and
       they differ makes another drawing), else starting one, so a reminder with no deadline, or two emails either side of
       `raffleSame`'s two-day bucket, are one win, and the whole name replaces a cut one once an email has it. A name the email cut short
-      marks an order whose name starts with it, from 12 letters (`RAFFLE_CUT_MIN`: a set's name alone would take its other
-      products); a win whose email named no product marks nothing.
+      marks an order whose name starts with it, from 12 letters (`RAFFLE_CUT_MIN`), and only when the orders that fit it are all one
+      product: "Scarlet & Violet—Prismatic…" starts every product of that set, so it never guesses between two (the third review); a
+      win whose email named no product marks nothing.
     - **Deterministic** (`raffleOrderMarks`, the second review: marks were final, and depended on the order emails came in): each
       win, the first won first, takes the first fitting order (by `raffleOrderWhen`: the email's time, else `createdAt`, else noon of
       its day) that no earlier win took, among orders not marked for a win no longer here (tidied away: they keep their mark) and not
@@ -3833,19 +3836,25 @@ passed on, and approved the mockups as drawn).
   - **Held until its mailbox's check** (`raffleHeld`; the reviews of 1.9.168: a purchase that came in the same email sync as its win
     went out before the check found the win, from another device too). Not marked, not sent, not the seller's, it gets no alert, Send
     to buyer (but one picked by hand) or checkout report until a full check of its mailbox that started after it came lets it go:
-    - **`o.rwait`** (a new order field, synced): a desktop 16 that adds a Target order from a mailbox it checks (an email sync, a
-      paste, the own server: `raffleWaitNew`, before it's saved, so it syncs with the order) notes when, and every device holds it.
+    - **`o.rwait`** (a new order field, synced): a desktop 16 that adds a Target order from a mailbox it checks (an email sync, or
+      the own server's orders when they name their inbox: `raffleWaitNew`, before it's saved, so it syncs with the order; a pasted
+      order has no inbox or account, so it's never held, nor ever a win's purchase) notes when, and every device holds it.
       A full check (every folder read: one that left Spam or Trash unread lets nothing go, as the win can be there) marks its
       purchases, then writes `o.rck` (synced: when) on the Target orders it covered (`raffleChecked(box, started)`), and what waited
-      goes at once (`reportOrderAlerts`, `shareSoon`, `reportCheckoutsSoon`). On that desktop it goes anyway 2 hours on
-      (`RAFFLE_HOLD_MS`) once a check of its mailbox has ended without letting it go (failed, or left a folder unread: `RAFFLE_AT`,
-      its last check's end, in memory, cleared at a lock), at that check's end, never by the clock alone, as a lock or a sleep stops
-      the check; anywhere, it goes 24 hours on (`RAFFLE_HOLD_MAX_MS`: a desktop that never came back).
+      goes at once (`reportOrderAlerts`, `shareSoon`, `reportCheckoutsSoon`).
+    - **On that desktop** it goes anyway after 2 hours (`RAFFLE_HOLD_MS`) of FAFO running unlocked there since it first held it
+      (`RAFFLE_AWAKE`, in memory: `raffleAwake` adds the time between calls, at most 3 minutes, `RAFFLE_AWAKE_STEP`, as `raffleTick`
+      calls it every 30 seconds, so a sleep, a lock or FAFO closed doesn't count; `RAFFLE_HELD` notes when each order was first held;
+      both start over at a lock). By the clock, one failed check after a night's sleep let a purchase go (the third review).
+      Meanwhile `raffleRecheck` (from `raffleTick`) checks its mailbox again 15 minutes after its last check ended
+      (`RAFFLE_RECHECK_MS`; at once after a lock, which forgets when, so an Auto-off inbox's orders aren't held a day), and runs the
+      reports once for an order whose 2 hours ran out (`RAFFLE_FREED`). Anywhere, it goes 24 hours on (`RAFFLE_HOLD_MAX_MS`: a
+      desktop that never came back).
     - **With no `rwait`** (added by a page before this, typed or pasted elsewhere): as before, 2 hours from when it was added, while
       a desktop 16 checks its mailbox (its shared stamp in `raffleChecked` from the last 6 hours, or this desktop with its password).
     - **Checks:** an email sync that added orders checks its mailbox then (`raffleAfterSync(ib, true)`: past the 5-minute wait, and
-      queued behind a check under way or Check inboxes, which runs the queue when it ends; a paste or the own server's orders queue one
-      too, `raffleOrdersAdded`). Check inboxes takes out of the queue what its own check of a mailbox covers as it starts.
+      queued behind a check under way or Check inboxes, which runs the queue when it ends; the own server's orders queue one too,
+      `raffleOrdersAdded`). Check inboxes takes out of the queue what its own check of a mailbox covers as it starts.
       `reportOrderAlerts` called while a run is out runs again when that run ends (`OALERT.again`), so a release is never dropped.
   - **Then:** no order alert, step, tracking or invoice line for it; Send to buyer never sends it, by hand, by a remembered address
     or billed (`sharePlan`), and so its emails aren't forwarded (only orders sent to a buyer are); a buyer's FAFO doesn't report it as
@@ -3853,15 +3862,21 @@ passed on, and approved the mockups as drawn).
   - **Send to buyer asks** when an order picked is one (`openSendToBuyer`, a `confirmDialog`): "This is a Target drawing win's
     purchase" ("N of these are Target drawing wins' purchases"), saying FAFO keeps it from buyers and that a regular checkout of the
     same product can be sent anyway.
+    - The question names the orders it's about ("#912000000000101 (Sample Booster Bundle)", three at most, then "and N more"), and
+      its confirm takes a press only after 600 ms, with the cursor on the other button (`confirmDialog`'s `hold`).
     - **It's a regular checkout: send it** opens the window (`sendToBuyerWindow`) and changes nothing until Send is pressed (the
       second review: Cancel left it unmarked, for a remembered address to send): Send takes the mark off for good (`o.raffleNot`, a new
       order field, synced, which `raffleOrderMarks` never marks again) as the orders go. When that makes another picked order the
-      win's purchase (a dry run of `raffleOrderMarks` with those unmarked), FAFO asks about that one too, before the window.
+      win's purchase (a dry run of `raffleOrderMarks` with those unmarked), FAFO asks about that one too, before the window, as
+      another question: "This order is the win's purchase now" ("These N orders are wins' purchases now"), "#…: with the order you
+      said is a regular checkout sent as such, this is now the purchase of that win.", then the same words, its confirm held 1
+      second (the third review: an identical second question was answered unread by a second Enter or click).
     - **Don't send** (with other orders, **Send the others only**, whose window says "N Target drawing win's purchase(s) you picked
       isn't/aren't sent: Target Raffle stays apart from buyers.") leaves it.
     - A double click on the dialog's button presses nothing in the window that opens under it (`raffleEatDbl`: a second click within
       400 ms is dropped). A picked order that turns out to be a drawing purchase as it sends (a check meanwhile) isn't sent, isn't
-      counted as on the buyer's Dashboard (`shareRun`'s `raffled`), and the toast says the approved sentence above for it.
+      counted as on the buyer's Dashboard (`shareRun`'s `raffled`), and the toast says the approved sentence above for it (with the
+      forwarding address taken off other buyers, when Send took it off them, as every other toast of Send does).
     - Not changed (known): a new Target order still waiting for its mailbox's check is sent by hand with no question (only marked
       orders are asked about); once it went, the check can't mark it.
     - The Dashboard row of an order picked for a buyer before it was marked and not sent yet (`shareTo` without `shareTold`, as a
@@ -3872,7 +3887,8 @@ passed on, and approved the mockups as drawn).
   - In node: the rows with the pickers, a win with no product's key, `raffleSellerKeys`, `raffleSkuRead` with its link forms, and the
     purchase (`raffleOrderIndex`, `raffleOrderFits`, `raffleOrderMarks`, `raffleOrderSent`: the first order after the win, one per win,
     never after the deadline or one sent or unmarked; a reminder or two emails across the bucket's edge one win, another drawing
-    another; cut names from 12 letters; marks that move, the same result in any order and from wrong marks).
+    another; cut names from 12 letters, never a guess between two products; marks that move, the same result in any order and from
+    wrong marks, and in Los Angeles' time zone as in Chicago's, in a second node process).
   - In the web version: the sections, the pickers (A Target drawing too), the keyboard, the seller's wins hidden and deleted, with sync
     on only once caught up and again after an older device syncs one in, with no round while a window is open, and no GET /raffles,
     from the web or a buyer's desktop; the owner's results from 1.9.167 rewritten as kept, once; letters typed in a picker; a header's
@@ -3884,10 +3900,14 @@ passed on, and approved the mockups as drawn).
     24 hours at most, and a remembered address's share once it goes.
   - On the owner's desktop: the purchase marked and its steps and cancel never sent while the order before the win, a second order
     and one sent before go; a purchase in the same email sync as its win held until the check and the other new order sent after it;
-    Send to buyer's answers, Cancel after a regular checkout, the question about the next order, a double click, and the toast for a
+    Send to buyer's answers (the orders named, the confirm held), Cancel after a regular checkout, the follow-up question about the
+    next order (another title, the order named, its confirm held), a double click and a second press on it, and the toast for a
     purchase found as it sends; and the hold: an email sync that brings the purchase (`mailAt`, `rwait`, the check at once), a later
-    email then its confirmation, a lock with the check out and 3 hours away, a check that left Spam unread, 2 hours past a check that
-    ended, a sync during Check inboxes, and a release while another alert run is out.
+    email then its confirmation, an order from before 1.9.168 given no time by a refund email, a lock with the check out and 3 hours
+    away (the mailbox checked again by the tick, with no email sync), a check that left Spam unread, a sleep of 3 hours not counted
+    and 2 hours of FAFO running counted (the mailbox checked again every 15 minutes meanwhile), the check failing after a sleep of
+    8 hours, a sync during Check inboxes, and a release while another alert run is out (with order alerts off meanwhile in Send to
+    buyer's tests, as the unlock's 20-second run would alert their orders).
   - Also `send-to-buyer.test.mjs` (`sharePlan` and `forwardPlan` with `o.raffle`: none sent, its cancel neither, one sent before goes
     on; one picked by hand counted as not sent; guarded by `raffleOrderMarks`, never by the line it tests), `billing.test.mjs` (a buyer's
     own purchase not reported as a checkout, its cancel neither, one reported before goes on, one a desktop waits on reported once its

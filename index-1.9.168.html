@@ -12342,7 +12342,7 @@ function openEmailImport(){
       }, 250); });
       go.addEventListener("click", () => {
         if (!plan || !plan.add.length) return;
-        unforgetOrders(plan.add); raffleWaitNew(plan.add); S.orders.push(...plan.add); persist(); raffleOrdersAdded(plan.add); UI.view = "orders"; render(); autoPicturesSoon(); reportCheckoutsSoon();
+        unforgetOrders(plan.add); S.orders.push(...plan.add); persist(); UI.view = "orders"; render(); autoPicturesSoon(); reportCheckoutsSoon();
         toast(`Added ${plural(plan.add.length,"order")}`); close();
       });
     }
@@ -13829,9 +13829,15 @@ function openSendToBuyer(ids, unmark, left){
   const marks = raffleOrderMarks(list, wins), markOf = (o) => unmark.has(o.id) ? "" : marks.has(o.id) ? marks.get(o.id) : (o.raffle || "");
   const raffledOs = (S.orders || []).filter(o => ids.has(o.id) && o.orderNo && !o.fromSeller && markOf(o) && !(o.shareTold && o.shareTold.id));
   if (!raffledOs.length){ sendToBuyerWindow(ids, left, unmark); return; }
-  const n = raffledOs.length, one = n === 1, rest = ids.size > n, vault = S;
-  confirmDialog({title:one ? "This is a Target drawing win's purchase" : `${n} of these are Target drawing wins' purchases`,
-    body:`${one ? "It was" : "They were"} bought on the account that won the drawing, after the win, so FAFO keeps ${one ? "it" : "them"} away from buyers: Target Raffle is a separate process. If ${one ? "it's" : "they're"} a regular checkout of the same product instead, you can send ${one ? "it" : "them"} anyway.`,
+  const n = raffledOs.length, one = n === 1, rest = ids.size > n, vault = S, again = unmark.size > 0;
+  // Which orders it's about, so a question asked again reads as another (the third review: an identical second question was
+  // answered unread by a second Enter or click).
+  const which = raffledOs.slice(0, 3).map(o => `#${o.orderNo} (${o.item || "Order"})`).join(", ") + (n > 3 ? ` and ${n - 3} more` : "");
+  const why = `${one ? "It was" : "They were"} bought on the account that won the drawing, after the win, so FAFO keeps ${one ? "it" : "them"} away from buyers: Target Raffle is a separate process. If ${one ? "it's" : "they're"} a regular checkout of the same product instead, you can send ${one ? "it" : "them"} anyway.`;
+  confirmDialog({title:again ? (one ? "This order is the win's purchase now" : `These ${n} orders are wins' purchases now`) : one ? "This is a Target drawing win's purchase" : `${n} of these are Target drawing wins' purchases`,
+    body:again ? `${which}: with ${unmark.size === 1 ? "the order you said is a regular checkout" : "the orders you said are regular checkouts"} sent as such, ${one ? "this is" : "these are"} now the purchase of ${one ? "that win" : "those wins"}. ${why}` : `${which}. ${why}`,
+    // The confirm takes a press only after a moment, with the cursor on the other button, so a double press can't answer it unread.
+    hold:again ? 1000 : 600,
     confirm:one ? "It's a regular checkout: send it" : "They're regular checkouts: send them", cancel:rest ? "Send the others only" : "Don't send"}).then(ans => {
     if (S !== vault) return;
     raffleEatDbl();   // a double click's second click would land on the next window (a checkbox under it)
@@ -14053,7 +14059,7 @@ function sendToBuyerWindow(ids, raffled, unmark){
           }
         }
         if (removed.length) fwdLater += ` ${removed.join(", ")} had ${hadTo} too: it was taken off ${removed.length === 1 ? "them" : "each of them"} as well, so their orders' emails aren't forwarded until you give ${removed.length === 1 ? "them an address" : "them addresses"} in Send to buyer.`;
-        if (!sn) toast(sayR.trim());
+        if (!sn) toast((sayR + fwdLater).trim());
         else if (there >= sn) toast((mine.sent ? `Sent ${plural(sn, "order")} to ${name}. ${sn === 1 ? "Its" : "Their"} updates go there too.` : `${sn === 1 ? "It's" : "They're"} on ${name}'s Dashboard already. ${sn === 1 ? "Its" : "Their"} updates go there too.`) + onInv + fwdLater + sayR);
         else if (!there) toast(`Couldn't send ${sn === 1 ? "it" : "them"} to ${name}${mine.why ? ": " + mine.why : "."} FAFO tries again by itself.` + fwdLater + sayR, "err");
         else toast(`${plural(there, "order")} of ${sn} went to ${name}${mine.why ? ": " + mine.why : ""}. FAFO tries the rest again by itself.` + fwdLater + sayR, "err");
@@ -15414,9 +15420,11 @@ function repairFromConfirmations(rows){
     if (!o) return;
     // Any order email with the delivery address fills it in when the order doesn't have one.
     if (!o.shipAddr && r.shipAddr){ o.shipAddr = r.shipAddr; o.updatedAt = Date.now(); }
-    // When its email was sent: the earliest of its order emails (1.9.168: an order first seen from a later email gets its
-    // confirmation's time, which a drawing win's purchase is judged by). Quietly, like the subtotal below.
-    if (Number.isFinite(r.mailAt) && r.mailAt > 0 && !(o.mailAt > 0 && o.mailAt <= r.mailAt)) o.mailAt = r.mailAt;
+    // When its email was sent (1.9.168: a drawing win's purchase is judged by it): its confirmation's time, or an earlier email's
+    // than the one kept (an order first seen from a later email). A later email (a refund, a pickup, an update) never gives an order
+    // with none a time: one from before 1.9.168 would read as placed weeks after it was (the third review). Quietly, like the
+    // subtotal below.
+    if (Number.isFinite(r.mailAt) && r.mailAt > 0 && (o.mailAt > 0 ? r.mailAt < o.mailAt : r.confirm)) o.mailAt = r.mailAt;
     if (!r.confirm) return;
     let changed = false;
     if (r.at && (!o.at || r.at < o.at || o.atGuess)){ o.at = r.at; delete o.atGuess; changed = true; }
@@ -19145,6 +19153,9 @@ const raffleSame = (k, w) => w.src === "own" ? ["o", w.acct, raffleProductKey(w)
 // The day a win came, on this device's calendar ("YYYY-MM-DD"), and how a header writes it ("Sun, Dec 6"; the year when it isn't
 // this one).
 const raffleDayKey = (ms) => { const d = new Date(ms); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`; };
+// The day an instant falls on in Central time, the drawings' own: the same on every device, whatever its time zone (a purchase
+// window by each device's own days had two devices in different zones move a mark back and forth: the third review).
+const raffleCtDay = (ms) => { const d = new Date(ms + raffleOffset(ms, "C") * 60000); return `${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, "0")}-${String(d.getUTCDate()).padStart(2, "0")}`; };
 function raffleDayLabel(key, now, locale){
   const [y, m, d] = String(key).split("-").map(Number), dt = new Date(y, m - 1, d);
   return dt.toLocaleDateString(locale, Object.assign({weekday:"short", month:"short", day:"numeric"}, y !== new Date(now).getFullYear() ? {year:"numeric"} : {}));
@@ -19242,8 +19253,8 @@ function raffleSkuFor(pk, typed, items){
 // win are one, and an order is one win's at most. The page keeps the win's key on it (o.raffle), so it stays a win's purchase
 // once the win is tidied away after 60 days, as a preorder's later steps can come later; while the win is here, the mark moves to
 // an earlier order of it that comes in late (its email arrived after a later one's), and the later one is let go. A win whose
-// email named no product marks nothing, nor one whose name it cut to under 12 letters (a set's name: it would take the set's
-// other products).
+// email named no product marks nothing, nor one whose name it cut to under 12 letters; a cut name marks only when the orders that
+// fit it are one product (a set's name would take the set's other products).
 const RAFFLE_MAIL_SLACK = 10 * 60000;   // two servers' clocks: an order's email may read as sent this far outside the win's times
 const RAFFLE_CUT_MIN = 12;              // a name the email cut short marks orders whose name starts with it, from 12 letters
 // The emails' product keys a win and an order are compared by: as shown and folded; a cut one without its "cut|".
@@ -19274,7 +19285,7 @@ function raffleOrderIndex(map){
         into.end = into.due ? into.due : into.maxWon + RAFFLE_OPEN_NODUE;
       } else out.push({k:m.k, keys:[m.k], n:m.n, cut:m.cut, won:m.w.won, maxWon:m.w.won, due, end:due ? due : m.w.won + RAFFLE_OPEN_NODUE});
     }
-    idx.set(a, out.map(e => Object.assign(e, {from:raffleDayKey(e.won), to:raffleDayKey(e.end)})));
+    idx.set(a, out.map(e => Object.assign(e, {from:raffleCtDay(e.won), to:raffleCtDay(e.end)})));
   }
   return idx;
 }
@@ -19283,8 +19294,9 @@ const raffleMailAt = (o) => Number.isFinite(o.mailAt) && o.mailAt > 0 ? o.mailAt
 // Whether order o can be the purchase of win e (one of raffleOrderIndex's): a Target order of its product (a title past 60
 // characters may be cut on one side: an order's item keeps 120; a win's name the email cut short starts the order's), its email
 // sent between the win and its end (its deadline, or with none the two days it's open) where FAFO kept that time (o.mailAt, the
-// earliest of its emails FAFO read), else dated from the win's day to its end's and not added to FAFO before the win came. A
-// checkout after the deadline is never a drawing purchase (the second review of 1.9.168: it went to no buyer and wasn't billed).
+// earliest of its emails FAFO read), else dated from the win's day to its end's (Central time's) and not added to FAFO before the
+// win came. A checkout after the deadline is never a drawing purchase (the second review of 1.9.168: it went to no buyer and
+// wasn't billed).
 function raffleOrderFits(o, e){
   if (!raffleTargetOrder(o)) return false;
   const n = typeof o.item === "string" ? raffleNameKey(o.item) : "";
@@ -19307,7 +19319,8 @@ const raffleOrderWhen = (o) => raffleMailAt(o) || (Number.isFinite(o.createdAt) 
 const raffleOrderSent = (o) => !!o && ((rafflePlain(o.buyerTold) && Object.keys(o.buyerTold).length > 0) || (rafflePlain(o.shareTold) && !!o.shareTold.id)
   || (rafflePlain(o.shareBill) && Array.isArray(o.shareBill.asked) && o.shareBill.asked.length > 0) || (rafflePlain(o.billTold) && !!o.billTold.placed));
 // What to change (Map order id -> the win's key to mark it with, or "" to let it go). Each win, the first won first, takes the first
-// order on the account that won that fits it and no earlier win took, among those not marked for a win no longer here (tidied
+// order on the account that won that fits it and no earlier win took (for a name the email cut short, only when those that fit are
+// one product), among those not marked for a win no longer here (tidied
 // away: they keep their mark) and not ones the owner said aren't a drawing purchase (o.raffleNot, whose mark always goes). That
 // order is its purchase whatever the marks say now, so every device marks the same orders from the same wins and orders, and a
 // mark moves to an earlier order that comes in late. One that already went to a buyer takes up its win and isn't marked, and an
@@ -19330,8 +19343,11 @@ function raffleOrderMarks(orders, map){
   for (const [a, es] of idx){
     const os = (byAcct.get(a) || []).sort((x, y) => (raffleOrderWhen(x) - raffleOrderWhen(y)) || ((+x.createdAt || 0) - (+y.createdAt || 0)) || (String(x.id) < String(y.id) ? -1 : 1));
     for (const e of es.slice().sort((x, y) => x.won - y.won || (x.k < y.k ? -1 : 1))){
-      const buy = os.find(o => !buyOf.has(o.id) && raffleOrderFits(o, e));
-      if (buy) buyOf.set(buy.id, e);
+      const fits = os.filter(o => !buyOf.has(o.id) && raffleOrderFits(o, e));
+      // A name the email cut short ("Scarlet & Violet—Prismatic…" starts every product of that set): only when the orders that fit
+      // are all one product, never a guess between two (the third review: it took another product's checkout and left the purchase).
+      if (e.cut && new Set(fits.map(o => raffleNameKey(o.item))).size > 1) continue;
+      if (fits.length) buyOf.set(fits[0].id, e);
     }
   }
   for (const o of list){
@@ -19516,34 +19532,72 @@ function raffleMarkOrders(){
 // purchase that came in the same email sync as its win went out before the check found the win). A desktop 16 that adds a Target
 // order from a mailbox it checks notes when (o.rwait, synced, so every device holds it: the second review found a web tab or
 // another computer sending it before the check's result synced in), and it's held, unless marked or sent already, until a full
-// check of its mailbox that started after it was added lets it go (o.rck, synced, which that check writes). On that desktop it
-// goes anyway 2 hours on once a check of its mailbox has ended without letting it go (one that failed, or left a folder unread):
-// never by the clock alone, as a lock or a sleep stops the check. Anywhere, it goes 24 hours on (a desktop that never came back).
-// An order with no rwait (added by a page before this, typed or pasted elsewhere) is held as before: 2 hours from when it was
-// added, while a desktop 16 checks its mailbox (its shared stamp from the last 6 hours, or this desktop with its password).
-const RAFFLE_HOLD_MS = 2 * 3600000, RAFFLE_HOLD_MAX_MS = 24 * 3600000;
+// check of its mailbox that started after it was added lets it go (o.rck, synced, which that check writes). On that desktop it goes
+// anyway after 2 hours of FAFO running unlocked there since it first held it (RAFFLE_AWAKE: a sleep, a lock or FAFO closed doesn't
+// count, so one failed check after a night's sleep can't let it go: the third review), while raffleRecheck checks its mailbox again
+// every 15 minutes. Anywhere, it goes 24 hours on (a desktop that never came back). An order with no rwait (added by a page before
+// this, typed or pasted) is held as before: 2 hours from when it was added, while a desktop 16 checks its mailbox (its shared
+// stamp from the last 6 hours, or this desktop with its password).
+const RAFFLE_HOLD_MS = 2 * 3600000, RAFFLE_HOLD_MAX_MS = 24 * 3600000, RAFFLE_RECHECK_MS = 15 * 60000;
 const raffleCanCheck = (box) => DESK && CAN_RAFFLE && !!S && (S.inboxes || []).some(i => i.password && cleanBoxKey(i.email) === box);
+// FAFO's running time on this desktop since unlock (in memory): each call adds the time since the last one, at most
+// RAFFLE_AWAKE_STEP. raffleTick calls it every 30 seconds while unlocked (a minute in a throttled background window), so a longer
+// gap was a sleep, or the clock moved, and adds no more than that.
+const RAFFLE_AWAKE_STEP = 3 * 60000;
+const RAFFLE_AWAKE = {t:0, last:0};
+const RAFFLE_HELD = new Map();   // order id -> RAFFLE_AWAKE.t when this desktop first held it
+function raffleAwake(now){
+  const A = RAFFLE_AWAKE;
+  if (A.last && now > A.last) A.t += Math.min(now - A.last, RAFFLE_AWAKE_STEP);
+  if (now > A.last) A.last = now;   // a clock set back adds nothing until it's past the last call again
+  return A.t;
+}
 function raffleHeld(o, now){
   if (!S || !o || o.raffle || o.rck || o.fromSeller || !o.inbox || !raffleTargetOrder(o) || raffleOrderSent(o)) return false;
   const box = cleanBoxKey(o.inbox), since = Number.isFinite(o.rwait) && o.rwait > 0 ? o.rwait : 0;
   if (since){
     if (now - since >= RAFFLE_HOLD_MAX_MS) return false;
-    if (raffleCanCheck(box)){ const ended = RAFFLE_AT.get(box) || 0; return !(ended > since && now - since >= RAFFLE_HOLD_MS); }   // RAFFLE_AT: its last check's end
-    return true;
+    if (!raffleCanCheck(box)) return true;
+    const t = raffleAwake(now);
+    if (!RAFFLE_HELD.has(o.id)) RAFFLE_HELD.set(o.id, t);
+    return t - RAFFLE_HELD.get(o.id) < RAFFLE_HOLD_MS;
   }
   if (!(now - (+o.createdAt || 0) < RAFFLE_HOLD_MS)) return false;
   const ch = S.settings.raffleChecked, st = rafflePlain(ch) ? ch["b" + syncHash(box)] : undefined;
   return (Number.isFinite(st) && now - st < 6 * 3600000) || raffleCanCheck(box);
 }
-// New Target orders this desktop can check the mailbox of wait for that check (o.rwait, above): set as they're added (email sync,
-// a paste, the own server), before they're saved, so they sync with it.
+// From raffleTick: the mailboxes of orders held here checked again, 15 minutes after their last check ended (or at once after a
+// lock, which forgets when: the third review found an Auto-off inbox's orders held a day after a lock cut its check), and the
+// reports run once for an order whose 2 hours here have run out (they'd wait for the next email sync otherwise).
+const RAFFLE_FREED = new Set();
+function raffleRecheck(now){
+  if (!S || !DESK || !CAN_RAFFLE) return;
+  const t = raffleAwake(now);
+  let freed = false;
+  for (const [id, t0] of RAFFLE_HELD) if (t - t0 >= RAFFLE_HOLD_MS && !RAFFLE_FREED.has(id)){ RAFFLE_FREED.add(id); freed = true; }
+  if (freed){ const vault = S; setTimeout(() => { if (S === vault){ reportOrderAlerts(); shareSoon(1000); reportCheckoutsSoon(1500); } }, 0); }
+  if (RAFFLE.busy) return;   // Check inboxes checks every mailbox
+  const boxes = new Set();
+  for (const o of S.orders || []) if (o.rwait > 0 && !o.rck && !o.raffle && o.inbox && now - o.rwait < RAFFLE_HOLD_MAX_MS && raffleTargetOrder(o) && !raffleOrderSent(o)) boxes.add(cleanBoxKey(o.inbox));
+  let n = 0;
+  for (const box of boxes){
+    if (RAFFLE_CHECKING.has(box) || RAFFLE.queue.some(q => q.box === box)) continue;
+    const last = RAFFLE_AT.get(box) || 0;
+    if (last && now - last < RAFFLE_RECHECK_MS) continue;
+    const ib = (S.inboxes || []).find(i => i.password && cleanBoxKey(i.email) === box);
+    if (ib){ RAFFLE.queue.push({id:ib.id, box}); n++; }
+  }
+  if (n) raffleRunQueue();
+}
+// New Target orders this desktop can check the mailbox of wait for that check (o.rwait, above): set as they're added (an email
+// sync, or the own server's orders that name their inbox; a pasted order has none), before they're saved, so they sync with it.
 function raffleWaitNew(list){
   if (!DESK || !CAN_RAFFLE || !S) return 0;
   let n = 0;
   for (const o of list || []) if (o && !o.rwait && !o.rck && raffleTargetOrder(o) && o.inbox && raffleCanCheck(cleanBoxKey(o.inbox))){ o.rwait = +o.createdAt || Date.now(); n++; }
   return n;
 }
-// After orders were added by a paste or the own server (an email sync asks itself): a check of each mailbox they wait for.
+// After the own server's orders were added (an email sync asks itself): a check of each mailbox they wait for.
 function raffleOrdersAdded(list){
   if (!CAN_RAFFLE || !S) return;
   const boxes = new Set((list || []).filter(o => o && o.rwait && !o.rck && o.inbox).map(o => cleanBoxKey(o.inbox)));
@@ -19618,14 +19672,7 @@ async function raffleCheckBox(ib, who){
     return out;
   } finally {
     if (RAFFLE_CHECKING.get(box) === run) RAFFLE_CHECKING.delete(box);
-    if (RAFFLE.gen === gen){
-      RAFFLE_AT.set(box, Date.now());
-      // A check that ended without letting its mailbox's orders go (it failed, or left a folder unread): those waiting 2 hours go
-      // now (raffleHeld), not at the next email sync.
-      const now = Date.now();
-      if (S === vault && (S.orders || []).some(o => o.rwait > 0 && !o.rck && !o.raffle && o.inbox && cleanBoxKey(o.inbox) === box && now - o.rwait >= RAFFLE_HOLD_MS && !raffleHeld(o, now)))
-        setTimeout(() => { if (S === vault){ reportOrderAlerts(); shareSoon(1000); reportCheckoutsSoon(1500); } }, 0);
-    }
+    if (RAFFLE.gen === gen) RAFFLE_AT.set(box, Date.now());
   }
 }
 // After an email sync of an inbox that went through (syncOneInbox): its mailbox's check, unless Check inboxes runs, it's being
@@ -20197,6 +20244,7 @@ function raffleTick(){
     $$("#main [data-rf-due]").forEach(el => { const L = raffleLeft(+el.dataset.rfDue, now); if (el.textContent !== L.pill) el.textContent = L.pill; const cls = raffleLeftCls(L.k); if (el.className !== cls) el.className = cls; });
     $$("#main [data-rf-ago]").forEach(el => { const v = interestAgo(+el.dataset.rfAgo); if (el.textContent !== v) el.textContent = v; });
   }
+  raffleRecheck(now);   // orders held for their mailbox's drawing check (1.9.168)
   if (raffleSellerKeys(S.settings.raffleWins).length || raffleToldPassed(S.settings.raffleTold).length) raffleSoon("drop");   // one a device before 1.9.168 synced in
   else if (RAFFLE.want.size && !raffleCaughtUp()) raffleWantRound();   // what waited while sync couldn't merge
   if (now - RAFFLE.tenAt >= 10 * 60000){ RAFFLE.tenAt = now; raffleSoon("hook"); }
@@ -20207,7 +20255,7 @@ function raffleReset(){
   for (const k of Object.keys(RAFFLE.timers)) clearTimeout(RAFFLE.timers[k].id);
   Object.assign(RAFFLE, {busy:"", running:false, queue:[], want:new Set(), skipIds:new Set(), fail:{}, last:null,
     hookBusy:false, hookDone:new Set(), hookOffAt:0, timers:{}, tick:null, tenAt:0, progress:"", navSig:"", again:new Set(), handoff:null, day:"", pk:"", pickTimer:0});
-  RAFFLE_CHECKING.clear(); RAFFLE_AT.clear();
+  RAFFLE_CHECKING.clear(); RAFFLE_AT.clear(); RAFFLE_HELD.clear(); RAFFLE_FREED.clear(); RAFFLE_AWAKE.t = 0; RAFFLE_AWAKE.last = 0;
   Object.assign(RAFFLE_HOOK, {known:false, set:false, posted:0, lastError:"", masked:"", at:0, busy:false, askedAt:0, acting:false});
   RAFFLE_MEMO = null;
 }
@@ -20796,7 +20844,7 @@ function openSyncInbox(inbox){
       go.addEventListener("click", () => {
         if (!plan || !plan.add.length) return;
         if (inbox) plan.add.forEach(o => { if (!o.buyer) o.buyer = inbox.email; });
-        unforgetOrders(plan.add); raffleWaitNew(plan.add); S.orders.push(...plan.add); persist(); raffleOrdersAdded(plan.add); UI.view = "orders"; render(); autoPicturesSoon(); reportCheckoutsSoon();
+        unforgetOrders(plan.add); S.orders.push(...plan.add); persist(); UI.view = "orders"; render(); autoPicturesSoon(); reportCheckoutsSoon();
         toast(`Synced ${plural(plan.add.length,"order")}`); close();
       });
     }
