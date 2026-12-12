@@ -5882,8 +5882,9 @@ try {
     assert.deepEqual([g[0].store, g[0].storeKey, g[0].csv], ["Costco", "costco", coCsv]);
     assert.deepEqual(g[0].aycd, coAycd, "the page's own AYCD list");
     assert.equal(g[0].logins, coLogins4, "the logins as posted, with their inbox access");
-    // Not in the feed until it's approved.
+    // Not in the feed until it's approved, nor in what a buyer's FAFO is told the list has.
     assert.ok(!(await mkFeed()).items.some((x) => x.id === mkBatchA));
+    assert.ok(!(await (await getAuth("/master/backfill?v=vaultone1", miaKey)).json()).have.includes(mkBatchA));
     const before = (await mkStatus()).changedAt;
     const link = approveLink(s.posts[0].content);
     await approvePost(link, "approve");
@@ -5894,6 +5895,12 @@ try {
     assert.deepEqual([it.kind, it.bid, it.label], ["batch", miaHash.slice(0, 16), "@mia"]);
     assert.equal(f.changedAt, after.changedAt);
     assert.equal((await mkOpen(it.sealed)).groups[0].csv, coCsv);
+    assert.ok((await (await getAuth("/master/backfill?v=vaultone1", miaKey)).json()).have.includes(mkBatchA));
+    // A decision masterDecided didn't write (a D1 error there) is caught up by the owner's next status.
+    approvalSql(`UPDATE master_items SET ok = 0 WHERE id = '${mkBatchA}'`);
+    await mkStatus();
+    assert.equal(mkRows().find((x) => x.id === mkBatchA).ok, 1, "caught up");
+    assert.equal(dbRows(`SELECT COUNT(*) AS n FROM master_events WHERE id = 'approve:${mkBatchA}'`)[0].n, 1, "its event still once");
   });
   await test("master list: a declined batch is deleted; a Target batch isn't kept; neither is anything while the key isn't confirmed", async () => {
     const s = await coSend(miaKey);
@@ -5924,6 +5931,13 @@ try {
     assert.equal((await slots("/pull", miaKey, body)).status, 502);
     assert.equal((await slots("/pull", miaKey, body)).status, 200);
     assert.deepEqual(dbRows(`SELECT n FROM master_events WHERE id LIKE 'pull:%:${batch}'`).map((x) => x.n), [1], "counted once");
+    // From a FAFO before 1.9.171 (no batch): sent again after a failed post, it keeps the time it first came.
+    const old = "mpull" + rid(), oldBody = { keyId: "CSV", name: "Sam Sample", batch: old, slots: [{ store: "Costco", storeKey: "costco", profile: "Sam C8" }] };
+    webhookFail.push(500);
+    assert.equal((await slots("/pull", miaKey, oldBody)).status, 502);
+    await new Promise((ok) => setTimeout(ok, 20));
+    assert.equal((await slots("/pull", miaKey, oldBody)).status, 200);
+    assert.equal(dbRows(`SELECT COUNT(*) AS n FROM master_pulls WHERE key_hash = '${miaHash}' AND batch = '' AND h = '${await mkHex(miaHash.slice(0, 16) + "|sam c8")}'`)[0].n, 1, "one row, the first time");
     // Named by the batch its copy went out in: each name once, whatever attempt wrote it.
     const rows = dbRows(`SELECT h FROM master_pulls WHERE key_hash = '${miaHash}' AND batch = 'sentbatch99'`).map((x) => x.h);
     assert.equal(rows.length, 2, "two names, once each");

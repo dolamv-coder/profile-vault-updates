@@ -23651,15 +23651,30 @@ function masterSectionHTML(){
 // A buyer's FAFO (every FAFO with a license): its approved Costco slots still out from batches the list doesn't have, sealed
 // for the owner's key, sent again only when they change (sig), and empty when there are none, so the owner's FAFO knows
 // this buyer has been heard from. Only from a copy that has caught up, so it never sends a slot pulled on another device.
+// A slot sent by a FAFO before 1.9.171 has no `pn` (the name it went out under): its profile's name now stands in, noted as
+// soon as this FAFO sees it, so a rename after this still gives its pull the name the seller's list has.
+function masterNoteNames(){
+  if (!S || !S.subs) return;
+  let n = 0;
+  for (const [k, x] of Object.entries(S.subs)){
+    if (!x || x.pn) continue;
+    const p = S.profiles.find((q) => q.id === k.slice(0, k.indexOf("@")));
+    if (p && p.name){ x.pn = p.name; n++; }
+  }
+  if (n) persist();
+}
 async function masterBackfill(){
+  if (S && MODE === "vault" && !SYNC.oneStoreDue && !(syncOn() && SYNC.busy)) masterNoteNames();
   if (!S || MODE !== "vault" || !sellerLic() || MASTERB.busy || SYNC.oneStoreDue) return;
   if (syncOn() && (SYNC.busy || !sellerCaughtUp())) return;
   MASTERB.busy = true;
   const vault = S;
   try {
     const synced = syncOn() && S._local && typeof S._local.vid === "string" && S._local.vid ? "s" + syncHash("master|" + S._local.vid).slice(0, 12) : "";
-    if (!synced && !S.settings.masterVid){ S.settings.masterVid = Array.from(crypto.getRandomValues(new Uint8Array(9)), (b) => (b % 36).toString(36)).join(""); persist(); }
-    const vid = synced || S.settings.masterVid;
+    // Not synced and not in a backup (S._local), so two copies of a vault that don't sync never share one.
+    if (!synced && S._local && !S._local.mvid){ S._local.mvid = Array.from(crypto.getRandomValues(new Uint8Array(9)), (b) => (b % 36).toString(36)).join(""); persist(); }
+    const vid = synced || (S._local && S._local.mvid);
+    if (!vid) return;
     const r = await alertApi("/master/backfill?v=" + encodeURIComponent(vid));
     if (!r.ok) return;
     const d = await r.json();
@@ -24134,7 +24149,7 @@ function queuePulls(g, rows){
     if (sentToSeller(sub.to) && canTellSeller() && subState(sub) !== "no"){
       // The account it was sent with (1.9.130, sub.acct), and the store's key: the license worker closes that account's
       // time out for the seller's billing.
-      S.pulls.push({id:uid(), key, at, to:sub.to, from:sub.from || S.submitName || "", store:g.name, storeKey:g.key, profile:r.p.name, sent:sub.pn && sub.pn !== r.p.name ? sub.pn : "", batch:sub.batch || "",
+      S.pulls.push({id:uid(), key, at, to:sub.to, from:sub.from || S.submitName || "", store:g.name, storeKey:g.key, profile:r.p.name, sent:sub.pn && sub.pn !== r.p.name ? sub.pn : "", sb:sub.batch || "",
         email:sub.acct || (asksSeller(r.e) ? "Assigned account" : r.l ? r.l.email : (r.e.email || "")), card:c ? `${cardBrand(c)} ${last4(c.number)}` : "", sentAt:sub.at || 0});
       queued++;
     }
@@ -24178,7 +24193,7 @@ async function flushPulls(loud, n){
     let r = null, d = {};
     try {
       r = await relayFetch("/pull", {method:"POST", headers:{authorization:"Bearer " + lic, "content-type":"application/json"},
-        body:JSON.stringify({keyId:list[0].to, name:list[0].from, batch, slots:list.map(x => Object.assign({store:x.store, storeKey:x.storeKey, profile:x.profile, email:x.email, card:x.card, sentAt:x.sentAt}, x.sent ? {sent:x.sent} : {}, x.batch ? {batch:x.batch} : {}))})});
+        body:JSON.stringify({keyId:list[0].to, name:list[0].from, batch, slots:list.map(x => Object.assign({store:x.store, storeKey:x.storeKey, profile:x.profile, email:x.email, card:x.card, sentAt:x.sentAt}, x.sent ? {sent:x.sent} : {}, x.sb ? {batch:x.sb} : {}))})});
       d = await r.json().catch(() => ({}));
     } catch(e){ r = null; }
     if (!S) break;

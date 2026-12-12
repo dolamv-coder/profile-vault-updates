@@ -27,7 +27,7 @@ if (!/async function masterBuild\(/.test(HTML)) {
 const END = "\ntry { if (window.pvDesktop && window.pvDesktop.appReady) window.pvDesktop.appReady(); } catch(e){}\n})();";
 assert.equal(HTML.split(END).length, 2, "couldn't find the end of the app's code");
 const PAGE = HTML.replace(END, "\nwindow.__t = {get S(){ return S; }, persist, render, renderMain, keepTypedLic, refreshPremium, isPremiumOwner, masterRefresh, masterBuild, masterPostNow,"
-  + " masterBackfill, masterHash, sealSubmission, keyIdOf, SLOT_COLS, MASTER, MASTERB, queuePulls, storeGroups, get UI(){ return UI; }};" + END);
+  + " masterBackfill, masterHash, sealSubmission, keyIdOf, SLOT_COLS, MASTER, MASTERB, queuePulls, flushPulls, storeGroups, get UI(){ return UI; }};" + END);
 let chromium;
 try { ({ chromium } = createRequire(import.meta.url)("playwright")); }
 catch (e) { console.error("This test needs Playwright: npm install --no-save playwright, then npx playwright install chromium"); process.exit(1); }
@@ -93,7 +93,7 @@ const L = {
 const BID_SAM = "aaaaaaaaaaaaaaaa", BID_ALEX = "bbbbbbbbbbbbbbbb";
 
 // ---- The pretend license worker.
-const W = { owner: true, st: null, feed: null, posts: [], postAnswer: null, keyOffers: [], onPosts: [], statusGets: 0, bf: { on: false }, bfGets: 0, bfPosts: [] };
+const W = { pulls: [], owner: true, st: null, feed: null, posts: [], postAnswer: null, keyOffers: [], onPosts: [], statusGets: 0, bf: { on: false }, bfGets: 0, bfPosts: [] };
 const statusOf = (o = {}) => Object.assign({ on: true, off: false, pub: null, keyId: null, since: Date.now() - 60 * MIN, now: Date.now(), changedAt: 0, postedUpTo: 0,
   postedAt: 0, postedSlots: 0, postedBuyers: 0, items: 0, buyers: 0, waiting: [] }, o);
 async function worker(route, req, u) {
@@ -112,6 +112,7 @@ async function worker(route, req, u) {
   if (p === "/master/on" && m === "POST") { const b = JSON.parse(req.postData()); W.onPosts.push(b); W.st.off = !b.on; W.st.on = b.on; return json(route, 200, { ok: true, on: b.on }); }
   if (p === "/submit/key" && m === "POST") { const b = JSON.parse(req.postData()); W.keyOffers.push(b); return json(route, 200, { status: "pending" }); }
   if (p === "/master/backfill" && m === "GET") { W.bfGets++; return json(route, 200, W.bf); }
+  if (p === "/pull" && m === "POST") { W.pulls.push(JSON.parse(req.postData())); return json(route, 200, { ok: true, forwarded: true, id: W.pulls.at(-1).batch }); }
   if (p === "/master/backfill" && m === "POST") { W.bfPosts.push(JSON.parse(req.postData())); return json(route, 200, { ok: true }); }
   return json(route, 404, {});
 }
@@ -373,8 +374,9 @@ try {
     assert.equal(W.bfPosts.length, 1);
     const b = W.bfPosts[0];
     assert.equal(b.pub, ownerPub); assert.equal(b.slots, 1);
-    const vid = await ev(() => window.__t.S.settings.masterVid);
-    assert.match(vid, /^[a-z0-9]{6,24}$/); assert.equal(b.v, vid, "this vault's own id, kept in its settings");
+    const vid = await ev(() => window.__t.S._local.mvid);
+    assert.match(vid, /^[a-z0-9]{6,24}$/); assert.equal(b.v, vid, "this vault's own id, kept on this device only");
+    assert.equal(await ev(() => window.__t.S.settings.masterVid), undefined, "never in what syncs or a backup");
     assert.match(b.sig, /^[a-z0-9]{1,24}$/);
     const open = await openSealed(b.sealed);
     assert.equal(open.kind, "backfill");
@@ -412,7 +414,32 @@ try {
       return S.pulls[0] || null;
     });
     assert.ok(p, "queued");
-    assert.deepEqual([p.profile, p.sent, p.batch], ["Sam B1 renamed", "Sam B1", "batch1"]);
+    assert.deepEqual([p.profile, p.sent, p.sb], ["Sam B1 renamed", "Sam B1", "batch1"]);
+  });
+
+  await test("two pulls from one batch each go to the seller, each slot naming the batch it went out in; the request keeps its own id", async () => {
+    W.pulls.length = 0;
+    const sent = await ev(async () => {
+      const { S, storeGroups, queuePulls, flushPulls } = window.__t;
+      S.pulls = [];
+      // B2 and B5 went out in one batch (batch2).
+      S.subs["pB2@costco"] = { at: Date.now() - 1000, to: "CSV", batch: "batch2", okAt: Date.now() - 500 };
+      S.subs["pB4@costco"] = { at: Date.now() - 1000, to: "CSV", batch: "batch2", okAt: Date.now() - 500 };
+      const g = () => storeGroups().find((x) => x.key === "costco");
+      queuePulls(g(), g().rows.filter((r) => r.p.id === "pB2")); await flushPulls(true);
+      queuePulls(g(), g().rows.filter((r) => r.p.id === "pB4")); await flushPulls(true);
+      return S.pulls.length;
+    });
+    assert.equal(sent, 0, "both told");
+    assert.equal(W.pulls.length, 2, "two requests");
+    assert.notEqual(W.pulls[0].batch, W.pulls[1].batch, "each with its own request id");
+    assert.ok(W.pulls.every((b) => b.batch !== "batch2"), "never the slots' batch");
+    assert.deepEqual(W.pulls.map((b) => b.slots.map((x) => x.batch)), [["batch2"], ["batch2"]]);
+  });
+
+  await test("a slot sent by an older FAFO (no name kept) gets its profile's name now, so a rename after it still matches", async () => {
+    const pn = await ev(() => { const { S } = window.__t; S.subs["pB3@costco"] = { at: Date.now(), to: "CSV", batch: "batch3" }; return window.__t.masterBackfill().then(() => S.subs["pB3@costco"].pn); });
+    assert.equal(pn, "Sam B3");
   });
 
   await test("the buyer's Submit page says their seller keeps a master list while it's on", async () => {

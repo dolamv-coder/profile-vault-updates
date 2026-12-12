@@ -7350,6 +7350,18 @@ async function masterDecided(env, r, status, now) {
   if (it && it.slots > 0) await env.DB.prepare("INSERT OR IGNORE INTO master_events (id, at, kind, key_hash, label, n) VALUES (?, ?, 'approve', ?, ?, ?)")
     .bind("approve:" + r.id, now, it.key_hash, it.label, it.slots).run();
 }
+// The owner's decisions that masterDecided didn't write (it runs once, and a D1 error there is only logged): an approved
+// batch still at ok 0 is approved now, with its event; a declined one goes.
+async function masterCatchUp(env, now) {
+  const [ok] = await env.DB.batch([
+    env.DB.prepare(`UPDATE master_items SET ok = 1 WHERE kind = 'batch' AND ok = 0 AND id IN (SELECT id FROM submission_reviews WHERE status = 'approved')
+      RETURNING id, key_hash, label, slots`),
+    env.DB.prepare("DELETE FROM master_items WHERE kind = 'batch' AND id IN (SELECT id FROM submission_reviews WHERE status = 'declined')"),
+  ]);
+  const evs = ok.results.filter((r) => r.slots > 0);
+  if (evs.length) await env.DB.batch(evs.map((r) => env.DB.prepare("INSERT OR IGNORE INTO master_events (id, at, kind, key_hash, label, n) VALUES (?, ?, 'approve', ?, ?, ?)")
+    .bind("approve:" + r.id, now, r.key_hash, r.label, r.slots)));
+}
 // A pull of Costco slots: a hash for each, and an event so the list posts again.
 // Page 1.9.171+ names the batch the pulled copy went out in, and drops only that copy (masterBuild), so a pull that arrives
 // late, or is sent again, never drops a copy sent after it; a slot renamed since it was sent also gives the name it went out
@@ -7361,11 +7373,15 @@ async function masterPulled(env, lic, slots, name, now, batch) {
   const keys = new Map();
   for (const x of co) for (const n of [x.profile, x.sent].filter(Boolean)) keys.set(masterNorm(n) + "|" + x.batch, [masterNorm(n), x.batch]);
   const rows = await Promise.all([...keys.values()].map(async ([n, b]) => [await masterPullHash(lic.hash, n), b]));
+  const evId = "pull:" + lic.hash.slice(0, 16) + ":" + batch;
+  // A pull sent again (its post failed) keeps the time it first came: one with no batch drops by time.
+  const first = await env.DB.prepare("SELECT at FROM master_events WHERE id = ?").bind(evId).first();
+  if (first) now = first.at;
   await env.DB.batch([...rows.map(([h, b]) => env.DB.prepare(b
       ? "INSERT INTO master_pulls (key_hash, h, batch, at) SELECT ?1, ?2, ?3, ?4 WHERE NOT EXISTS (SELECT 1 FROM master_pulls WHERE key_hash = ?1 AND h = ?2 AND batch = ?3)"
       : "INSERT OR IGNORE INTO master_pulls (key_hash, h, batch, at) VALUES (?1, ?2, ?3, ?4)").bind(lic.hash, h, b, now)),
     env.DB.prepare("INSERT OR IGNORE INTO master_events (id, at, kind, key_hash, label, n) VALUES (?, ?, 'pull', ?, ?, ?)")
-      .bind("pull:" + lic.hash.slice(0, 16) + ":" + batch, now, lic.hash, masterLabel(lic, name), co.length)]);
+      .bind(evId, now, lic.hash, masterLabel(lic, name), co.length)]);
 }
 async function masterOwner(request, env) {
   const lic = await slotLicense(request, env);
@@ -7388,7 +7404,7 @@ async function masterStatusGet(request, env) {
   const o = await masterOwner(request, env);
   if (o.err) return o.err;
   const m = await masterOn(env);
-  if (m.on) await masterDropStale(env, Date.now());
+  if (m.on) { await masterDropStale(env, Date.now()); await masterCatchUp(env, Date.now()); }
   // It starts (again) when it's first on and when the owner confirms another key: what was kept for the old key isn't served,
   // so every buyer with approved Costco slots from before is waited on until their FAFO sends them for this one.
   if (m.on && (!m.st.since || m.st.since_pub !== m.key.pub)) {
@@ -7518,7 +7534,7 @@ async function masterBackfillGet(request, env) {
   if (!m.on) return json({ on: false });
   const v = new URL(request.url).searchParams.get("v") || "";
   const [have, bf] = await env.DB.batch([
-    env.DB.prepare("SELECT id FROM master_items WHERE key_hash = ? AND kind = 'batch' AND key_pub = ? LIMIT 5000").bind(lic.hash, m.key.pub),
+    env.DB.prepare("SELECT id FROM master_items WHERE key_hash = ? AND kind = 'batch' AND ok = 1 AND key_pub = ? LIMIT 5000").bind(lic.hash, m.key.pub),
     env.DB.prepare("SELECT sig, key_pub FROM master_items WHERE id = ?").bind(`bf:${lic.hash}:${MASTER_VID_RE.test(v) ? v : "-"}`),
   ]);
   const row = bf.results[0];

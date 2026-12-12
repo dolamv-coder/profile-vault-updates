@@ -239,9 +239,11 @@ The release feed for installed copies of Orbit. It is not the full source tree.
     (`masterPullHash`), never the name, and of the name it was sent under when page 1.9.171+ sends it (`sent`, a profile
     renamed since), with the batch the pulled copy went out in (page 1.9.171+, `batch`; kept once per name and batch, whatever
     attempt wrote it), so it drops that copy only: a pull that arrives late, or is sent again, never drops a copy sent after
-    it, nor a newer profile with that name. One with no batch (a FAFO before 1.9.171) drops by time. Each pull's event is
-    written once (`pull:` + its batch id), so one sent again after a failed post isn't counted twice. Approvals, pulls and backfills are `master_events`, whose latest (but `heard`) is `changedAt`.
-  - **Backfills:** `GET /master/backfill?v=` (any license; `v` the vault's id) answers `{on, pub, keyId, have, sig}`; `POST
+    it, nor a newer profile with that name. One with no batch (a FAFO before 1.9.171) drops by time, at the time it first came
+    (its event's: one sent again after a failed post keeps it). Each pull's event is written once (`pull:` + its batch id),
+    so one sent again isn't counted twice. Approvals, pulls and backfills are `master_events`, whose latest (but `heard`) is `changedAt`.
+  - **Backfills:** `GET /master/backfill?v=` (any license; `v` the vault's id) answers `{on, pub, keyId, have, sig}` (`have`:
+    its approved batches the list serves); `POST
     /master/backfill {pub, sig, sealed, slots, v}` keeps a buyer's FAFO's approved Costco slots from before as one row per vault
     (`bf:<key hash>:<v>`, so a license's vaults that don't sync each keep theirs; the 4 whose vault asked last, `seen_at`,
     moved on by a GET at most hourly; one not seen for 14 days goes, `masterDropStale`, as a change when it had slots), replaced as they change
@@ -252,7 +254,8 @@ The release feed for installed copies of Orbit. It is not the full source tree.
   - **The owner's FAFO** (`ownerHash`; 401, 403 otherwise): `GET /master/status` (`{on, off, pub, keyId, since, now, changedAt,
     postedUpTo, postedAt, postedSlots, postedBuyers, items, buyers, waiting}`; `waiting` names buyers with approved Costco
     batches from before `since` whose FAFO hasn't sent a backfill for the current key, `masterWaiting`; `since` starts again
-    when the owner confirms another key, `since_pub`, and when it's turned on again after off), `GET /master/feed` (the items for the
+    when the owner confirms another key, `since_pub`, and when it's turned on again after off; each status also catches up
+    decisions `masterDecided` couldn't write, `masterCatchUp`), `GET /master/feed` (the items for the
     current key, approved or backfills, and the pulls), `POST /master/post {files, upTo, slots, buyers, force}` (only the five
     `MASTER_FILES` names, 3 MB each; claims `posted_upto` in one statement first, so two devices post once, and gives the claim
     back to the last post that went, `posted_ok`, when Discord refuses: 502; "📋 **Master list** · **N approved slots** from **B buyers**", then Costco N, "Since the
@@ -260,7 +263,8 @@ The release feed for installed copies of Orbit. It is not the full source tree.
     {on}` (off deletes every row of `master_items`).
   - `e2e.mjs`'s master list section (with its own key, whose private half it holds to open what's kept): who can read it, a
     batch kept sealed and opened, approved, declined, a Target batch not kept, an approval or decline before the batch is kept
-    (its post held), a pull's hash, one sent again after a failed post, a renamed slot's two names with its batch, backfills
+    (its post held), a decision caught up, `have` only approved, a pull's hash, one sent again after a failed post (by batch,
+    and with no batch keeping its first time), a renamed slot's two names with its batch, backfills
     (vaults, the 4 kept, heard, 413, a vault not seen for 14 days), the waiting buyers, two posts at once posting once, the message and files, a refused post, off and on
     (starting again), and a new key (starting again).
   On 2026-11-19 the owner also asked for a master list of every buyer's Costco accounts, new and old, in Hayha's account
@@ -4101,18 +4105,20 @@ the channel (the owner, 2026-12-12; the worker section above has its side). Buil
 - **A buyer's FAFO** (`masterBackfill`, 15 seconds after unlock, then every 10 minutes, only from a copy that has caught up):
   its Costco slots at Success (`subState` "ok") whose batch the list doesn't have (`have`), as Submit's files make them
   (`slotsFiles`; each group's logins by position), with the batch each went out in (`bats`), sealed for the owner's key
-  (`sealSubmission`), under the vault's id (with sync on, from the online copy's `vid`, which its devices share; else the
-  setting `masterVid`, made once), sent only
+  (`sealSubmission`), under the vault's id (with sync on, from the online copy's `vid`, which its devices share; else this
+  device's own, `S._local.mvid`, never synced or in a backup), sent only
   when they change (`sig`, a `syncHash`), an empty list once none are left; its Submit page then says the seller keeps a master
   list (`masterNoteHTML`).
-- **Pulls** send the batch the slot went out in (`batch`, from `subs[].batch`) and the name it went out under when it was
-  renamed since (`sent`, from `subs[].pn`, which Submit writes).
+- **Pulls** send the batch each slot went out in (each slot's `batch`, from `subs[].batch`, kept on the queued pull as `sb`:
+  `x.batch` stays the request's own retry id) and the name it went out under when it was renamed since (`sent`, from
+  `subs[].pn`, which Submit writes; a slot an older FAFO sent gets its profile's name then, `masterNoteNames`).
 - **Tests:** `master-list.test.mjs` (in CI after Import's) runs the page in Chromium against a pretend worker: the Settings states,
   the five files (Stellar exactly as the worker's `stellarFromCsv`, Hayha as `hayhaFromCsv`), pulled and repeated slots, a slot
   with no login keeping its line, Costco only, `kind`, `max`, one name per buyer, pulls by batch (late, a backfill's) and by time, the
   lists' quoting, the post once quiet, Post now and its answers, off and on, a buyer's backfill (its `v` and `bats`) and note,
-  and a renamed slot's pull.
-- Settings gain `masterVid` and `subs` entries `pn`, which 1.9.112 syncs as they are (`MASTER` and `MASTERB` are in memory).
+  a renamed slot's pull, two pulls from one batch (two requests, each slot's batch), and an older FAFO's slot's name noted.
+- `subs` entries gain `pn`, which 1.9.112 syncs as it is; `_local` gains `mvid` (per device); `MASTER` and `MASTERB` are in
+  memory.
 
 From 1.9.65, Settings → Web version & sync keeps a vault in step across the
 desktop app, the web version and other computers. The license worker stores
