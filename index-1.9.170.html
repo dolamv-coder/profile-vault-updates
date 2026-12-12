@@ -7228,7 +7228,7 @@ function openBulkAccounts(){
         <input type="hidden" name="store" value=""><input type="hidden" name="storeName" value="">
         <div id="ba-pills">${storePillsHTML(new Set(), {})}</div><span class="err"></span></div>
       <div class="field c6" data-field="lines"><label for="ba-lines">Accounts</label><textarea id="ba-lines" name="lines" spellcheck="false" autocomplete="off" style="min-height:150px" placeholder="One account per line:&#10;email:password&#10;email:password:imapemail:imappassword&#10;email:::password:::imapemail:::apppassword (Costco's logins file)&#10;(or CSV: email,password,imap_email,imap_password)"></textarea>
-        <span class="hint">Add the IMAP email and password to track orders from a separate inbox. Without them, an account uses the inbox with its own email if you've added one. If a password contains a colon, use the CSV form.</span><span class="err"></span></div>
+        <span class="hint">Add the IMAP email and password to track orders from a separate inbox. Without them, an account uses the inbox with its own email if you've added one. If a password contains a colon, use the CSV form (Costco's ::: lines take it as it is).</span><span class="err"></span></div>
       ${fieldHTML({type:"select", name:"i_provider", label:"Mail provider for other domains", options:`<option value="auto">Detect from each IMAP email</option>` + opt(PROVIDERS.map(p => [p[0], p[1]]), ""), cls:"c6", showOpt:false, hint:"Gmail, Outlook, Yahoo, iCloud, AOL and Zoho addresses are detected automatically. This applies to the rest, like catchall domains."})}
       <div class="c6" id="ba-custom" style="display:none">
         ${fieldHTML({name:"i_host", label:"IMAP server", placeholder:"imap.example.com", cls:"c4", showOpt:false})}
