@@ -1,10 +1,10 @@
 {
-  "version": "1.9.168",
-  "url": "index-1.9.168.html",
-  "sha256": "0499876aa587f710758a51cf3a7862887ea89a093fc60279a7fe27d6749afebf",
-  "signature": "yhCkzN3u7yJjMGQhRyhqq0/4qF97qfDgah5bhwHSh0fE48nDiQWBLfpVSGYo67QWR4713QHtCI8NhRGOsUs3Aw==",
+  "version": "1.9.169",
+  "url": "index-1.9.169.html",
+  "sha256": "f1ac34ba4bebb87b611d6d8f5d35c6a9601e635e39d58d440cf07c5799da36e1",
+  "signature": "Buc9Kcs92m3RelFXuwrbWbz9/xmE+BClvaPqBGq1SX2CdOHsfpGM28LkRdb9/BGGSTXggEJrUnz+I7AdGu5pBg==",
   "minAppVersion": "0",
-  "notes": "Target Raffle: minimize or maximize each section, or all of them at once, and pick a date and a product to see only those wins. Each product shows its SKU (from your Interests list, or add it once), and a win leaves the list once its deadline passes. Target Raffle shows only the wins your own inboxes find, and the orders bought with them aren't sent to buyers.",
+  "notes": "Costco slots you submit now reach your seller as a Stellar profile file and a Hayha file, ready for their bots. Target and Pokémon Center slots go as before.",
   "installerUrl": "",
-  "publishedAt": "2026-12-12T00:27:38.246Z"
+  "publishedAt": "2026-12-12T07:33:53.893Z"
 }
