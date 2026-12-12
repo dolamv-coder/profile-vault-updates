@@ -175,7 +175,7 @@ try {
     assert.match(await sec(), new RegExp(`Now open your Discord channel and confirm key ID ${id}\\. The master list starts once it's confirmed\\..*Send it again`));
     assert.match(await lastToast(), new RegExp(`Sent\\. Confirm key ID ${id} in your Discord channel\\.`));
     // Another key confirmed on the license server (another FAFO's).
-    W.st = statusOf({ pub: "BB" + pub.slice(2), keyId: "ABCD-1234" });
+    W.st = statusOf({ pub: "B" + (pub[1] === "C" ? "D" : "C") + pub.slice(2), keyId: "ABCD-1234" });
     await ev(() => { window.__t.MASTER.offered = ""; });
     await refresh();
     assert.match(await sec(), /The license server keeps batches for another collecting key \(ID ABCD-1234\)\. Send this FAFO's key to your Discord channel and confirm it there to use it here\..*Send my key to Discord/);
@@ -277,7 +277,7 @@ try {
     await page.click('#s-master [data-act="master-post"]');
     await page.waitForFunction(() => /Couldn't post the master list\. FAFO tries again in a minute\./.test(document.getElementById("s-master").textContent));
     // A feed for another key: says what to do.
-    W.feed = Object.assign({}, feed, { pub: "BB" + pub.slice(2) });
+    W.feed = Object.assign({}, feed, { pub: "B" + (pub[1] === "C" ? "D" : "C") + pub.slice(2) });
     await page.click('#s-master [data-act="master-post"]');
     await page.waitForFunction(() => /keeps the batches for another collecting key/.test(document.getElementById("s-master").textContent));
     W.feed = feed;
