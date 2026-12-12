@@ -6016,9 +6016,11 @@ try {
     }
   });
   await test("master list: buyers with approved Costco batches from before it began are named as waiting until their FAFO sends them", async () => {
-    // Yuri's Costco batches above were sent before this key: as if before the list began.
-    approvalSql(`UPDATE submission_reviews SET status = 'approved' WHERE id IN (SELECT id FROM submissions WHERE username = 'yuri') AND stores LIKE '%Costco%'`);
-    approvalSql(`UPDATE master_state SET v = '${Date.now()}' WHERE k = 'since'`);
+    // Yuri's Costco batches above were sent before the list began (its key was confirmed after them): approved now, by
+    // their own links.
+    const yLinks = webhookPosts.filter((m) => m.content.startsWith("📦") && m.content.includes("**@yuri**") && /Costco \d/.test(m.content)).map((m) => approveLink(m.content)).filter(Boolean);
+    assert.ok(yLinks.length >= 2, "Yuri's Costco batches");
+    for (const l of yLinks) await approvePost(l, "approve");
     const st = await mkStatus();
     assert.ok(st.waiting.includes("@yuri"), JSON.stringify(st.waiting));
     assert.ok(!st.waiting.includes("@mia"), "mia's FAFO sent hers");
