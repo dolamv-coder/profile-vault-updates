@@ -57,6 +57,7 @@ const USERS = {
   zoe:   { id: snowflake(Date.parse("2022-07-01")), username: "zoe", guilds: [] },    // Interests sent on their own (page 1.9.155)
   cora:  { id: snowflake(Date.parse("2022-07-15")), username: "cora", guilds: [] },
   ned:   { id: snowflake(Date.parse("2022-07-20")), username: "ned.sample_x", guilds: [] },   // a Discord name with a dot and an underscore (2026-12-12)   // Costco's logins with their inbox access (2026-11-19)
+  mia:   { id: snowflake(Date.parse("2022-07-25")), username: "mia", guilds: [] },    // the owner's master list (2026-12-12)
   // New users reading the Terms of Service first (2026-11-17), with approval on.
   kim:   { id: snowflake(Date.parse("2022-08-01")), username: "kim", guilds: [] },    // accepts
   lou:   { id: snowflake(Date.parse("2022-08-02")), username: "lou&<b>\"x\"</b>", guilds: [] },   // declines (a name to escape)
