@@ -2062,13 +2062,13 @@ try {
     assert.equal((await slots("/submissions", frankKey, { files: [{ store: "Target", kind: "profiles", text: tgtCsv }], slots: 1, batch: "sk" + rid() })).status, 200);
     assert.deepEqual(webhookPosts.at(-1).files.map((f) => f.name), ["frank-target-aycd.json", "frank-target-shikari.csv"]);
     // A key made by hand has no Discord name: the name typed, accents taken off, and the message names it.
-    assert.equal((await slots("/submissions", GH_KEY, { files: [{ store: "Target", storeKey: "target", kind: "profiles", text: tgtCsv }], name: "Lâm Nguyễn", slots: 1, batch: "sk" + rid() })).status, 200);
+    assert.equal((await slots("/submissions", VAULT_KEYS[1], { files: [{ store: "Target", storeKey: "target", kind: "profiles", text: tgtCsv }], name: "Lâm Nguyễn", slots: 1, batch: "sk" + rid() })).status, 200);
     assert.deepEqual(webhookPosts.at(-1).files.map((f) => f.name), ["Lam-Nguyen-target-aycd.json", "Lam-Nguyen-target-shikari.csv"]);
-    assert.ok(webhookPosts.at(-1).content.startsWith("📦 **1 slot** from **Lâm Nguyễn** · license …KEY2\n"), webhookPosts.at(-1).content);
+    assert.ok(webhookPosts.at(-1).content.startsWith("📦 **1 slot** from **Lâm Nguyễn** · license …0002\n"), webhookPosts.at(-1).content);
     // One with none: license-XXXX.
-    assert.equal((await slots("/submissions", GH_KEY, { files: [{ store: "Target", storeKey: "target", kind: "profiles", text: tgtCsv }], slots: 1, batch: "sk" + rid() })).status, 200);
-    assert.deepEqual(webhookPosts.at(-1).files.map((f) => f.name), ["license-KEY2-target-aycd.json", "license-KEY2-target-shikari.csv"]);
-    assert.ok(webhookPosts.at(-1).content.startsWith("📦 **1 slot** from license …KEY2\n"), webhookPosts.at(-1).content);
+    assert.equal((await slots("/submissions", VAULT_KEYS[1], { files: [{ store: "Target", storeKey: "target", kind: "profiles", text: tgtCsv }], slots: 1, batch: "sk" + rid() })).status, 200);
+    assert.deepEqual(webhookPosts.at(-1).files.map((f) => f.name), ["license-0002-target-aycd.json", "license-0002-target-shikari.csv"]);
+    assert.ok(webhookPosts.at(-1).content.startsWith("📦 **1 slot** from license …0002\n"), webhookPosts.at(-1).content);
   });
   await test("number cells in a posted CSV (app 1.9.52's) go out as Excel text, so the full card number and leading zeros show", async () => {
     const sent = slotHead + "\r\nAnn One,Ann,One,ann@example.com,+15550100,5555555555554444,09,2031,053,1 Main St,,Boston,MA,02139,US,Ann,One,1 Main St,,Boston,MA,02139,US";
