@@ -47,6 +47,10 @@ const workerShikari = new Function([fnSrc("parseCsv"), constSrc("csvCell"), cons
 // page's AYCD list for those rows or null, id maker).
 const workerHayha = new Function([fnSrc("parseCsv"), constSrc("COUNTRIES"), constSrc("US_STATES"), constSrc("CA_PROVINCES"), constSrc("placeName"),
   constSrc("aycdState"), constSrc("HAYHA_NORM"), fnSrc("hayhaStateCode"), fnSrc("hayhaPhone"), fnSrc("hayhaFromCsv"), "return hayhaFromCsv;"].join("\n"))();
+// And its Stellar AIO profile list, which Costco's slots go to the seller's channel as in their AYCD list's place
+// (2026-12-12): stellarFromCsv(slots CSV, the page's AYCD list for those rows or null).
+const workerStellar = new Function([fnSrc("parseCsv"), constSrc("US_STATES"), constSrc("CA_PROVINCES"), constSrc("AYCD_CARD"), constSrc("HAYHA_NORM"),
+  fnSrc("hayhaStateCode"), fnSrc("hayhaPhone"), constSrc("STELLAR_TYPES"), fnSrc("stellarFromCsv"), "return stellarFromCsv;"].join("\n"))();
 
 let passed = 0;
 const test = async (name, fn) => { try { await fn(); passed++; console.log("  ok  " + name); } catch (e) { console.log("  FAIL " + name); throw e; } };
@@ -585,6 +589,34 @@ try {
     // As the export's fixture, but for the one group.
     const one = fixIds(HAYHA.replace(/"groupId": "[^"]+"/g, '"groupId": "' + "f".repeat(8) + "-ffff-4fff-8fff-" + "f".repeat(12) + '"')).text;
     assert.equal(fixed(workerHayha(slots, aycd, id)), one);
+  });
+
+  await test("Costco's Stellar file in the seller's channel is this StellarAIO export (the worker's stellarFromCsv on a slots CSV of the same profiles)", async () => {
+    // The page's StellarAIO export of the profiles, and its slots CSV and AYCD list for them, as Submit sends them: with the
+    // AYCD list the worker's file is the same, byte for byte (a RedCard as Visa, the JCB with no type). Without one (a page
+    // before 1.9.87) the name on card is the billing name, Only one checkout is off and the type goes by the card's number.
+    const { slots, aycd, mine, older } = await s.ev(() => {
+      const T = window.__t, cell = (v) => { const x = String(v == null ? "" : v); return /[",\n\r]/.test(x) ? `"${x.replace(/"/g, '""')}"` : x; };
+      const ps = T.S.profiles.filter((p) => p.cardId).sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true, sensitivity: "base" }));
+      const rows = ps.map((p) => ({ p, e: p.stores[0], l: null })), stellar = T.EXPORT_FORMATS.find((f) => f.id === "stellar");
+      const flat = ps.map(T.flatProfile);
+      return { slots: [T.SLOT_COLS.join(",")].concat(rows.map((r) => T.slotRow(r).map(cell).join(","))).join("\r\n"), aycd: rows.map(T.slotAycd), mine: stellar.make(flat),
+        older: stellar.make(flat.map((f) => Object.assign({}, f, { onlyCheckoutOnce: false, card: Object.assign({}, f.card, { holder: "" }) }))) };
+    });
+    assert.equal(workerStellar(slots, aycd), mine);
+    assert.equal(mine, STELLAR);
+    assert.equal(workerStellar(slots, null), older);
+    assert.notEqual(mine, older, "the AYCD list's names on card and Only one checkout count");
+    // A card type a request makes up, Object's own names too, is no type; the key stays, so the layout is Stellar's.
+    for (const t of ["constructor", "toString", "__proto__", "hasOwnProperty", "JCB", "Diners Club"]) {
+      const list = JSON.parse(workerStellar(slots, aycd.map((x) => Object.assign({}, x, { paymentDetails: Object.assign({}, x.paymentDetails, { cardType: t }) }))));
+      assert.deepEqual(list.map((x) => x.payment.cardType), ["", "", "", "", ""], t);
+      assert.deepEqual(Object.keys(list[0].payment), ["cardName", "cardType", "cardNumber", "cardMonth", "cardYear", "cardCvv"], t);
+    }
+    // Rows with nothing in them (a line break at the end, a row of commas) are left out, as Hayha's are.
+    assert.equal(workerStellar(slots + "\r\n,,,,\r\n\r\n", aycd.concat([{}, {}])), mine);
+    // A byte order mark before the header (the worker takes a slots CSV with one) changes nothing.
+    assert.equal(workerStellar("\uFEFF" + slots, aycd), mine, "a byte order mark");
   });
 
   await test("the picks are remembered across a reload, unknown ids are dropped, and storage that throws keeps them in memory", async () => {
