@@ -209,7 +209,7 @@ try {
       { id: "bf:x", kind: "backfill", bid: BID_ALEX, label: "@alex.sample", at: 2000, max: 20, sealed: await seal({ v: 1, kind: "backfill", groups: [g(["a1"], false)] }) },
       { id: "b3", kind: "batch", bid: BID_SAM, label: "@sam_sample", at: 3000, sealed: await seal({ v: 1, kind: "batch", groups: [{ store: "Costco", storeKey: "costco", csv: csvOf([R.c1b]), aycd: null, logins: L.c1b }] }) },
       { id: "b4", kind: "batch", bid: BID_SAM, label: "@sam_sample", at: 3500, sealed: await seal({ v: 1, kind: "batch", groups: [g(["c3"], true)] }, other) },
-    ], pulls: [{ bid: BID_SAM, h: await hashOf(BID_SAM, "  sam   C2 "), at: 2500 }, { bid: BID_ALEX, h: await hashOf(BID_ALEX, "Alex A1"), at: 1500 }] };
+    ], pulls: [{ bid: BID_SAM, h: await hashOf(BID_SAM, "  sam   C2 "), b: "b1", at: 2500 }, { bid: BID_ALEX, h: await hashOf(BID_ALEX, "Alex A1"), b: "", at: 1500 }] };
     built = await ev((f) => window.__t.masterBuild(f), feed);
     assert.deepEqual([built.slots, built.buyers, built.unread, built.noHost], [3, 2, 1, 1]);
     assert.deepEqual(built.files.map((f) => f.name), ["master-costco-profile-stellar.json", "master-costco-profile-hayha.Hayha", "master-costco-logins.txt",
@@ -270,12 +270,18 @@ try {
     assert.deepEqual([out.over, out.unread], [1, 1]);
   });
 
-  await test("a slot from before is as old as when it was sent: a pull after that drops it, whenever its backfill came", async () => {
+  await test("a pull drops the copy it names (by the batch it went out in), whenever it arrives; one with no batch (an older FAFO) by time", async () => {
+    const co = (rows, bats) => ({ store: "Costco", storeKey: "costco", csv: csvOf(rows.map((k) => R[k])), aycd: null, logins: rows.map((k) => L[k]).join("\r\n"), ...(bats ? { bats } : {}) });
     const out = await ev((f) => window.__t.masterBuild(f), { on: true, pub, changedAt: 1, items: [
-      { id: "bf:z", kind: "backfill", bid: BID_SAM, label: "@sam_sample", at: 9000, max: 20, sealed: await seal({ v: 1, kind: "backfill",
-        groups: [{ store: "Costco", storeKey: "costco", csv: csvOf([R.c1, R.c3]), aycd: null, logins: [L.c1, L.c3].join("\r\n"), ats: [1000, 8000] }] }) }],
-      pulls: [{ bid: BID_SAM, h: await hashOf(BID_SAM, "Sam C1"), at: 5000 }, { bid: BID_SAM, h: await hashOf(BID_SAM, "Sam C3"), at: 5000 }] });
-    assert.deepEqual(JSON.parse(out.files[0].text).map((x) => x.profileName), ["sam_sample - Sam C3"], "C1 sent before its pull; C3 sent again after it");
+      // A backfill whose C1 went out in bOld (pulled) and C3 in bNew (sent again after a pull of its bX copy).
+      { id: "bf:z", kind: "backfill", bid: BID_SAM, label: "@sam_sample", at: 9000, max: 20, sealed: await seal({ v: 1, kind: "backfill", groups: [co(["c1", "c3"], ["bOld", "bNew"])] }) },
+      // Alex's batch b9; a pull of his earlier copy (b8) that arrives later doesn't drop it.
+      { id: "b9", kind: "batch", bid: BID_ALEX, label: "@alex.sample", at: 1000, sealed: await seal({ v: 1, kind: "batch", groups: [co(["a1"])] }) },
+      // Another of Sam's, and a pull with no batch after it (an older FAFO): dropped by time.
+      { id: "b7", kind: "batch", bid: BID_SAM, label: "@sam_sample", at: 1000, sealed: await seal({ v: 1, kind: "batch", groups: [co(["c2"])] }) },
+    ], pulls: [{ bid: BID_SAM, h: await hashOf(BID_SAM, "Sam C1"), b: "bOld", at: 5000 }, { bid: BID_SAM, h: await hashOf(BID_SAM, "Sam C3"), b: "bX", at: 99999 },
+      { bid: BID_ALEX, h: await hashOf(BID_ALEX, "Alex A1"), b: "b8", at: 99999 }, { bid: BID_SAM, h: await hashOf(BID_SAM, "Sam C2"), b: "", at: 2000 }] });
+    assert.deepEqual(JSON.parse(out.files[0].text).map((x) => x.profileName), ["alex.sample - Alex A1", "sam_sample - Sam C3"]);
   });
 
   await test("once nothing has changed for 5 minutes (by the worker's clock), FAFO posts the files by itself", async () => {
@@ -377,8 +383,7 @@ try {
     assert.deepEqual([g.store, g.storeKey], ["Costco", "costco"]);
     assert.deepEqual(g.csv.split("\r\n").slice(1).map((l) => l.split(",")[0]), ["Sam B2"], "only the approved slot from a batch the list doesn't have");
     assert.equal(g.aycd.length, 1); assert.equal(g.aycd[0].name, "Sam B2");
-    const sentAt = await ev(() => window.__t.S.subs["pB2@costco"].at);
-    assert.deepEqual(g.ats, [sentAt], "when it was sent");
+    assert.deepEqual(g.bats, ["batch2"], "the batch it went out in");
     assert.equal(g.logins, "sam.b2@example.com:::Pw-B2:::sam.inbox@gmail.com:::abcdefghijklmnop", "its logins line with the inbox access, as Costco's batches carry it");
     assert.ok(!b.sealed.includes("Pw-B2") && !JSON.stringify(b).includes("abcdefghijklmnop"), "sealed");
     // The same again: nothing sent.
@@ -407,7 +412,7 @@ try {
       return S.pulls[0] || null;
     });
     assert.ok(p, "queued");
-    assert.deepEqual([p.profile, p.sent], ["Sam B1 renamed", "Sam B1"]);
+    assert.deepEqual([p.profile, p.sent, p.batch], ["Sam B1 renamed", "Sam B1", "batch1"]);
   });
 
   await test("the buyer's Submit page says their seller keeps a master list while it's on", async () => {

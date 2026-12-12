@@ -23502,14 +23502,21 @@ function masterHost(email){
 }
 const masterCostco = (g) => !!g && [String(g.storeKey || "").replace(/^other:/, ""), g.store].some((x) => String(x || "").trim().toLowerCase() === "costco");
 async function masterBuild(feed){
-  const pulled = new Map();
-  (feed.pulls || []).forEach((p) => { const k = p.bid + "|" + p.h; pulled.set(k, Math.max(pulled.get(k) || 0, +p.at || 0)); });
-  const slots = new Map(), labels = new Map(), bfCount = new Map();
+  // A pull names the batch its copy went out in (page 1.9.171+): it drops that copy only, so a slot sent again (a new batch),
+  // or a newer profile with that name, stays whenever the pull arrives. One from a FAFO before 1.9.171 has none: it drops
+  // what the list had of that name before it arrived.
+  const byBatch = new Set(), byTime = new Map();
+  (feed.pulls || []).forEach((p) => {
+    if (p.b) byBatch.add(p.bid + "|" + p.b + "|" + p.h);
+    else { const k = p.bid + "|" + p.h; byTime.set(k, Math.max(byTime.get(k) || 0, +p.at || 0)); }
+  });
+  const slots = new Map(), labels = new Map(), max = new Map();
   let unread = 0, seq = 0, over = 0;
   // Each buyer under one name: their newest batch's (a backfill's only when they have none).
   for (const it of feed.items || []){
     const l = String(it.label || "").replace(/^@/, "").trim(), had = labels.get(it.bid);
     if (l && (!had || (it.kind === "batch" && (had.kind !== "batch" || it.at >= had.at)) || (had.kind !== "batch" && it.at >= had.at))) labels.set(it.bid, {l, kind:it.kind, at:it.at});
+    if (it.kind === "backfill") max.set(it.bid, +it.max || 0);
   }
   for (const it of feed.items || []){
     let pl = null;
@@ -23520,26 +23527,28 @@ async function masterBuild(feed){
       if (!masterCostco(g)) continue;
       const rows = parseCSV(String(g.csv || "")), head = (rows.shift() || []).map((h) => String(h).trim());
       const lines = String(g.logins || "").split(/\r?\n/).filter((l) => l.trim());
-      const aycd = Array.isArray(g.aycd) ? g.aycd : null, ats = Array.isArray(g.ats) ? g.ats : [];
+      const aycd = Array.isArray(g.aycd) ? g.aycd : null, bats = Array.isArray(g.bats) ? g.bats : [];
       for (let i = 0; i < rows.length; i++){
         const row = rows[i];
         if (!row.some((c) => String(c).trim())) continue;
-        // A buyer's FAFO sends at most their Costco slot limit from before (max, from the license server).
-        if (it.kind === "backfill"){
-          const n = (bfCount.get(it.bid) || 0) + 1;
-          if (n > (+it.max || 0)) { over++; continue; }
-          bfCount.set(it.bid, n);
-        }
         const o = Object.fromEntries(head.map((h, j) => [h, String(row[j] == null ? "" : row[j])]));
-        // A slot from before is as old as when it was sent (ats), so a pull after that drops it whenever its backfill came.
-        const name = o.profile_name || "", h = await masterHash(it.bid, name), at = it.kind === "backfill" && +ats[i] > 0 ? Math.min(+ats[i], it.at) : it.at;
-        if ((pulled.get(it.bid + "|" + h) || 0) > at) continue;
+        // The batch this copy went out in: the item's own, or (a slot from before) the one the buyer's FAFO kept for it.
+        const name = o.profile_name || "", h = await masterHash(it.bid, name), bat = it.kind === "batch" ? it.id : String(bats[i] || "");
+        if (bat && byBatch.has(it.bid + "|" + bat + "|" + h)) continue;
+        if ((byTime.get(it.bid + "|" + h) || 0) > it.at) continue;
         const key = it.bid + "|" + masterNorm(name), prev = slots.get(key);
-        if (prev && prev.at > at) continue;
-        slots.set(key, {bid:it.bid, label, at, i:seq++, name, o, a:aycd ? aycd[i] : null, login:lines[i] || ""});
+        if (prev && prev.at > it.at) continue;
+        slots.set(key, {bid:it.bid, label, at:it.at, i:seq++, name, o, a:aycd ? aycd[i] : null, login:lines[i] || "", bf:it.kind === "backfill"});
       }
     }
   }
+  // A buyer's FAFO sends at most their Costco slot limit from before (max, from the license server): past it, the ones that
+  // came last are left out (counted after pulls and repeats, so neither uses it up).
+  const bfBy = new Map();
+  [...slots.entries()].filter(([, s]) => s.bf).sort((x, y) => x[1].i - y[1].i).forEach(([k, s]) => {
+    const n = (bfBy.get(s.bid) || 0) + 1; bfBy.set(s.bid, n);
+    if (n > (max.get(s.bid) || 0)) { slots.delete(k); over++; }
+  });
   const list = [...slots.values()].sort((x, y) => natural(x.label, y.label) || x.at - y.at || x.i - y.i);
   const flat = list.map((s) => Object.assign(masterFlat(s), {name:`${s.label} - ${s.name}`, group:"master"}));
   // A line per profile, in the profiles' order: a slot with no store login gets its email with the rest empty, so the
@@ -23648,8 +23657,9 @@ async function masterBackfill(){
   MASTERB.busy = true;
   const vault = S;
   try {
-    if (!S.settings.masterVid){ S.settings.masterVid = Array.from(crypto.getRandomValues(new Uint8Array(9)), (b) => (b % 36).toString(36)).join(""); persist(); }
-    const vid = S.settings.masterVid;
+    const synced = syncOn() && S._local && typeof S._local.vid === "string" && S._local.vid ? "s" + syncHash("master|" + S._local.vid).slice(0, 12) : "";
+    if (!synced && !S.settings.masterVid){ S.settings.masterVid = Array.from(crypto.getRandomValues(new Uint8Array(9)), (b) => (b % 36).toString(36)).join(""); persist(); }
+    const vid = synced || S.settings.masterVid;
     const r = await alertApi("/master/backfill?v=" + encodeURIComponent(vid));
     if (!r.ok) return;
     const d = await r.json();
@@ -23663,15 +23673,15 @@ async function masterBackfill(){
       if (subState(x) === "ok" && !(x.batch && have.has(x.batch))) fresh.push({g, r:row});
     }));
     const files = fresh.length ? slotsFiles(fresh) : [];
-    // When each slot was sent, by its profile's name, so a pull after it drops it whenever this copy reaches the list.
-    const sentAt = new Map(fresh.map(({g, r}) => [r.p.name, +((S.subs || {})[slotKey(r.p.id, g.key)] || {}).at || 0]));
+    // The batch each slot went out in, by its profile's name: a pull of that copy drops it, whenever this copy reaches the list.
+    const sentIn = new Map(fresh.map(({g, r}) => [r.p.name, String(((S.subs || {})[slotKey(r.p.id, g.key)] || {}).batch || "")]));
     const groups = files.filter((f) => f.kind === "profiles").map((f) => {
       const a = files.find((x) => x.kind === "aycd" && x.store === f.store && x.storeKey === f.storeKey);
       // Its logins: the logins file after it with its store's name, before that store's next profiles file.
       let l = null;
       for (let i = files.indexOf(f) + 1; i < files.length && !l; i++){ const x = files[i]; if (x.store !== f.store) continue; if (x.kind === "profiles") break; if (x.kind === "logins") l = x; }
-      const ats = parseCSV(f.text).slice(1).filter((row) => row.some((c) => String(c).trim())).map((row) => sentAt.get(row[0]) || 0);
-      return {store:f.store, storeKey:f.storeKey, csv:f.text, aycd:a ? JSON.parse(a.text) : null, logins:l ? l.text : "", ats};
+      const bats = parseCSV(f.text).slice(1).filter((row) => row.some((c) => String(c).trim())).map((row) => sentIn.get(row[0]) || "");
+      return {store:f.store, storeKey:f.storeKey, csv:f.text, aycd:a ? JSON.parse(a.text) : null, logins:l ? l.text : "", bats};
     });
     const sig = syncHash(d.pub + "|" + JSON.stringify(groups)).slice(0, 24);
     if (sig === d.sig) return;
@@ -24124,7 +24134,7 @@ function queuePulls(g, rows){
     if (sentToSeller(sub.to) && canTellSeller() && subState(sub) !== "no"){
       // The account it was sent with (1.9.130, sub.acct), and the store's key: the license worker closes that account's
       // time out for the seller's billing.
-      S.pulls.push({id:uid(), key, at, to:sub.to, from:sub.from || S.submitName || "", store:g.name, storeKey:g.key, profile:r.p.name, sent:sub.pn && sub.pn !== r.p.name ? sub.pn : "",
+      S.pulls.push({id:uid(), key, at, to:sub.to, from:sub.from || S.submitName || "", store:g.name, storeKey:g.key, profile:r.p.name, sent:sub.pn && sub.pn !== r.p.name ? sub.pn : "", batch:sub.batch || "",
         email:sub.acct || (asksSeller(r.e) ? "Assigned account" : r.l ? r.l.email : (r.e.email || "")), card:c ? `${cardBrand(c)} ${last4(c.number)}` : "", sentAt:sub.at || 0});
       queued++;
     }
@@ -24168,7 +24178,7 @@ async function flushPulls(loud, n){
     let r = null, d = {};
     try {
       r = await relayFetch("/pull", {method:"POST", headers:{authorization:"Bearer " + lic, "content-type":"application/json"},
-        body:JSON.stringify({keyId:list[0].to, name:list[0].from, batch, slots:list.map(x => Object.assign({store:x.store, storeKey:x.storeKey, profile:x.profile, email:x.email, card:x.card, sentAt:x.sentAt}, x.sent ? {sent:x.sent} : {}))})});
+        body:JSON.stringify({keyId:list[0].to, name:list[0].from, batch, slots:list.map(x => Object.assign({store:x.store, storeKey:x.storeKey, profile:x.profile, email:x.email, card:x.card, sentAt:x.sentAt}, x.sent ? {sent:x.sent} : {}, x.batch ? {batch:x.batch} : {}))})});
       d = await r.json().catch(() => ({}));
     } catch(e){ r = null; }
     if (!S) break;

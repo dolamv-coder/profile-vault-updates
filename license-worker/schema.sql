@@ -776,7 +776,8 @@ CREATE INDEX IF NOT EXISTS terms_asks_created ON terms_asks (created_at);
 
 -- The owner's master list (2026-12-12): each Costco batch posted to the channel, sealed for the owner's collecting key
 -- (only the owner's FAFO can open it), counted once approved (`ok`); and a buyer's FAFO's approved Costco slots from before
--- (kind 'backfill', id 'bf:' + key_hash, one per license). `key_pub` is the key it was sealed for.
+-- (kind 'backfill', id 'bf:' + key_hash + ':' + the vault's id, one per vault). `key_pub` is the key it was sealed for;
+-- `seen_at` when a backfill's vault last asked (one not seen for 14 days goes).
 CREATE TABLE IF NOT EXISTS master_items (
   id         TEXT PRIMARY KEY,
   kind       TEXT NOT NULL,
@@ -787,15 +788,18 @@ CREATE TABLE IF NOT EXISTS master_items (
   slots      INTEGER NOT NULL,
   sig        TEXT NOT NULL DEFAULT '',
   ok         INTEGER NOT NULL DEFAULT 0,
-  created_at INTEGER NOT NULL
+  created_at INTEGER NOT NULL,
+  seen_at    INTEGER NOT NULL DEFAULT 0
 );
 CREATE INDEX IF NOT EXISTS master_items_key ON master_items (key_hash);
--- Costco slots pulled: a hash of the buyer and the profile's name, never the name.
+-- Costco slots pulled: a hash of the buyer and the profile's name, never the name, and the batch the pulled copy went out
+-- in (page 1.9.171+; '' from an older FAFO, which is matched by time).
 CREATE TABLE IF NOT EXISTS master_pulls (
   key_hash TEXT NOT NULL,
   h        TEXT NOT NULL,
+  batch    TEXT NOT NULL DEFAULT '',
   at       INTEGER NOT NULL,
-  PRIMARY KEY (key_hash, h, at)
+  PRIMARY KEY (key_hash, h, batch, at)
 );
 -- What changed (approve, pull, backfill), for "Since the last list" and to post once things go quiet.
 CREATE TABLE IF NOT EXISTS master_events (
@@ -807,7 +811,8 @@ CREATE TABLE IF NOT EXISTS master_events (
   n        INTEGER NOT NULL
 );
 CREATE INDEX IF NOT EXISTS master_events_at ON master_events (at);
--- off ('1' when the owner turned it off), since, posted_upto, posted_at, posted_slots, posted_buyers.
+-- off ('1' when the owner turned it off), since, since_pub, posted_upto (claimed), posted_ok (posted), posted_at, posted_slots,
+-- posted_buyers.
 CREATE TABLE IF NOT EXISTS master_state (
   k TEXT PRIMARY KEY,
   v TEXT NOT NULL

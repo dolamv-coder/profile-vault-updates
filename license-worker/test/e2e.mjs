@@ -5919,13 +5919,18 @@ try {
     assert.ok(!JSON.stringify(dbRows("SELECT * FROM master_pulls")).includes("Sam C2"));
     // Sent again after Discord refused it: one event. A slot renamed since it was sent: both names.
     const batch = "mpull" + rid();
-    const body = { keyId: "CSV", name: "Sam Sample", batch, slots: [{ store: "Costco", storeKey: "costco", profile: "Sam C9 renamed", sent: "Sam C9" }] };
+    const body = { keyId: "CSV", name: "Sam Sample", batch, slots: [{ store: "Costco", storeKey: "costco", profile: "Sam C9 renamed", sent: "Sam C9", batch: "sentbatch99" }] };
     webhookFail.push(500);
     assert.equal((await slots("/pull", miaKey, body)).status, 502);
     assert.equal((await slots("/pull", miaKey, body)).status, 200);
     assert.deepEqual(dbRows(`SELECT n FROM master_events WHERE id LIKE 'pull:%:${batch}'`).map((x) => x.n), [1], "counted once");
-    const hs = dbRows(`SELECT h FROM master_pulls WHERE key_hash = '${miaHash}'`).map((x) => x.h);
-    for (const n of ["sam c9 renamed", "sam c9"]) assert.ok(hs.includes(await mkHex(miaHash.slice(0, 16) + "|" + n)), n);
+    // Named by the batch its copy went out in: each name once, whatever attempt wrote it.
+    const rows = dbRows(`SELECT h FROM master_pulls WHERE key_hash = '${miaHash}' AND batch = 'sentbatch99'`).map((x) => x.h);
+    assert.equal(rows.length, 2, "two names, once each");
+    for (const n of ["sam c9 renamed", "sam c9"]) assert.ok(rows.includes(await mkHex(miaHash.slice(0, 16) + "|" + n)), n);
+    const f2 = await mkFeed();
+    assert.ok(f2.pulls.some((p) => p.b === "sentbatch99"), "the feed names the batch");
+    assert.ok(f2.pulls.some((p) => p.b === "" && p.h === pulls[0].h), "one with no batch (a FAFO before 1.9.171) has none");
   });
   await test("master list: a buyer's FAFO sends its approved slots from before once (a backfill), replaced as it changes", async () => {
     const g = await (await getAuth("/master/backfill?v=vaultone1", miaKey)).json();
@@ -5977,6 +5982,19 @@ try {
     await new Promise((ok) => setTimeout(ok, 5));
     assert.deepEqual(await (await bf(await body({ v: "vaultsix66", sig: "e3", slots: 0, sealed: await mkSeal({ v: 1, kind: "backfill", groups: [] }) }))).json(), { ok: true });
     assert.ok((await mkStatus()).changedAt > c2, "its slots came off: a change");
+    // A vault that hasn't asked for 14 days goes (erased, or a browser no longer used); one with slots going is a change.
+    assert.deepEqual(await (await bf(await body({ v: "vaultold77", sig: "o1", slots: 2 }))).json(), { ok: true });
+    await new Promise((ok) => setTimeout(ok, 5));
+    const c3 = (await mkStatus()).changedAt;
+    approvalSql(`UPDATE master_items SET seen_at = ${Date.now() - 15 * 86400000} WHERE id = 'bf:${miaHash}:vaultold77'`);
+    await new Promise((ok) => setTimeout(ok, 5));
+    const st = await mkStatus();
+    assert.ok(!mkRows().some((x) => x.id === `bf:${miaHash}:vaultold77`), "gone");
+    assert.ok(st.changedAt > c3, "a change");
+    // Asking keeps a vault's row (its seen_at moves on at most hourly).
+    approvalSql(`UPDATE master_items SET seen_at = ${Date.now() - 2 * 3600000} WHERE id = 'bf:${miaHash}:vaultsix66'`);
+    await getAuth("/master/backfill?v=vaultsix66", miaKey);
+    assert.ok(dbRows(`SELECT seen_at FROM master_items WHERE id = 'bf:${miaHash}:vaultsix66'`)[0].seen_at > Date.now() - 60000);
   });
   await test("master list: an approval that lands before its batch is kept (its message posts first) still counts, once; a decline there keeps nothing", async () => {
     for (const action of ["approve", "decline"]) {
