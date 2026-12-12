@@ -27,7 +27,7 @@ if (!/async function masterBuild\(/.test(HTML)) {
 const END = "\ntry { if (window.pvDesktop && window.pvDesktop.appReady) window.pvDesktop.appReady(); } catch(e){}\n})();";
 assert.equal(HTML.split(END).length, 2, "couldn't find the end of the app's code");
 const PAGE = HTML.replace(END, "\nwindow.__t = {get S(){ return S; }, persist, render, renderMain, keepTypedLic, refreshPremium, isPremiumOwner, masterRefresh, masterBuild, masterPostNow,"
-  + " masterBackfill, masterHash, sealSubmission, keyIdOf, SLOT_COLS, MASTER, MASTERB, queuePulls, flushPulls, storeGroups, get UI(){ return UI; }};" + END);
+  + " masterBackfill, masterHash, sealSubmission, keyIdOf, SLOT_COLS, MASTER, MASTERB, queuePulls, flushPulls, storeGroups, masterDeviceVid, get UI(){ return UI; }};" + END);
 let chromium;
 try { ({ chromium } = createRequire(import.meta.url)("playwright")); }
 catch (e) { console.error("This test needs Playwright: npm install --no-save playwright, then npx playwright install chromium"); process.exit(1); }
@@ -374,9 +374,12 @@ try {
     assert.equal(W.bfPosts.length, 1);
     const b = W.bfPosts[0];
     assert.equal(b.pub, ownerPub); assert.equal(b.slots, 1);
-    const vid = await ev(() => window.__t.S._local.mvid);
-    assert.match(vid, /^[a-z0-9]{6,24}$/); assert.equal(b.v, vid, "this vault's own id, kept on this device only");
-    assert.equal(await ev(() => window.__t.S.settings.masterVid), undefined, "never in what syncs or a backup");
+    const vid = await ev(() => JSON.parse(localStorage.getItem("orbit-master-vid")).v);
+    assert.match(vid, /^[a-z0-9]{6,24}$/); assert.equal(b.v, vid, "this device's own id, kept in this browser only");
+    assert.equal(await ev((v) => JSON.stringify(window.__t.S).includes(v), vid), false, "never in the vault (what syncs, a backup)");
+    // The same while storage is blocked (memory), a new one for another license.
+    assert.equal(await ev(() => { localStorage.removeItem("orbit-master-vid"); return window.__t.masterDeviceVid(); }), vid, "kept in memory when storage is gone");
+    assert.notEqual(await ev(() => { const T = window.__t, was = T.S._local.lic; T.S._local.lic = "PVLT-OTHR-TEST-TEST-TEST"; const v = T.masterDeviceVid(); T.S._local.lic = was; T.masterDeviceVid(); return v; }), vid);
     assert.match(b.sig, /^[a-z0-9]{1,24}$/);
     const open = await openSealed(b.sealed);
     assert.equal(open.kind, "backfill");

@@ -254,8 +254,10 @@ The release feed for installed copies of Orbit. It is not the full source tree.
   - **The owner's FAFO** (`ownerHash`; 401, 403 otherwise): `GET /master/status` (`{on, off, pub, keyId, since, now, changedAt,
     postedUpTo, postedAt, postedSlots, postedBuyers, items, buyers, waiting}`; `waiting` names buyers with approved Costco
     batches from before `since` whose FAFO hasn't sent a backfill for the current key, `masterWaiting`; `since` starts again
-    when the owner confirms another key, `since_pub`, and when it's turned on again after off; each status also catches up
-    decisions `masterDecided` couldn't write, `masterCatchUp`), `GET /master/feed` (the items for the
+    when the owner confirms another key, `since_pub`, and when it's turned on again after off; `waiting` reads every batch's
+    review, so it's there only with `?w=1`, which the owner's FAFO sends while Settings shows or every 10 minutes; each status
+    also catches up decisions `masterDecided` couldn't write, `masterCatchUp`, from the rows still waiting, the partial index
+    `master_items_pending`, each review by its id), `GET /master/feed` (the items for the
     current key, approved or backfills, and the pulls), `POST /master/post {files, upTo, slots, buyers, force}` (only the five
     `MASTER_FILES` names, 3 MB each; claims `posted_upto` in one statement first, so two devices post once, and gives the claim
     back to the last post that went, `posted_ok`, when Discord refuses: 502; "📋 **Master list** · **N approved slots** from **B buyers**", then Costco N, "Since the
@@ -4106,7 +4108,8 @@ the channel (the owner, 2026-12-12; the worker section above has its side). Buil
   its Costco slots at Success (`subState` "ok") whose batch the list doesn't have (`have`), as Submit's files make them
   (`slotsFiles`; each group's logins by position), with the batch each went out in (`bats`), sealed for the owner's key
   (`sealSubmission`), under the vault's id (with sync on, from the online copy's `vid`, which its devices share; else this
-  device's own, `S._local.mvid`, never synced or in a backup), sent only
+  device's own for its license, `masterDeviceVid`: `orbit-master-vid` in localStorage, in memory when blocked, cleared by
+  Erase vault; never synced or in a backup, and a desktop vault with sync off has no `_local`), sent only
   when they change (`sig`, a `syncHash`), an empty list once none are left; its Submit page then says the seller keeps a master
   list (`masterNoteHTML`).
 - **Pulls** send the batch each slot went out in (each slot's `batch`, from `subs[].batch`, kept on the queued pull as `sb`:
@@ -4117,8 +4120,7 @@ the channel (the owner, 2026-12-12; the worker section above has its side). Buil
   with no login keeping its line, Costco only, `kind`, `max`, one name per buyer, pulls by batch (late, a backfill's) and by time, the
   lists' quoting, the post once quiet, Post now and its answers, off and on, a buyer's backfill (its `v` and `bats`) and note,
   a renamed slot's pull, two pulls from one batch (two requests, each slot's batch), and an older FAFO's slot's name noted.
-- `subs` entries gain `pn`, which 1.9.112 syncs as it is; `_local` gains `mvid` (per device); `MASTER` and `MASTERB` are in
-  memory.
+- `subs` entries gain `pn`, which 1.9.112 syncs as it is; `MASTER` and `MASTERB` are in memory.
 
 From 1.9.65, Settings → Web version & sync keeps a vault in step across the
 desktop app, the web version and other computers. The license worker stores

@@ -4210,7 +4210,7 @@ function writeStore(rec){
   catch(e){ STORAGE_OK = false; return false; }
 }
 // Erase vault: the vault, and what this device noted about its items (the picture finder's list, hashes of item names).
-function clearStore(){ premiumMem = null; billMem = null; interestMem = null; guideMem = null; guideMemOnly = false; try { localStorage.removeItem(STORE_KEY); localStorage.removeItem(AUTO_PIC_STORE); localStorage.removeItem(PREMIUM_STORE); localStorage.removeItem(BILL_STORE); localStorage.removeItem(CLEAN_CODE_STORE); localStorage.removeItem(INTEREST_STORE); localStorage.removeItem(GUIDE_STORE); localStorage.removeItem(INBOX_TEST_OK); localStorage.removeItem(EXPORT_FMTS_STORE); } catch(e){} cleanCodeMem = {}; cleanCodeGen++; inboxTestMem = false; exportFmtsMem = null; }
+function clearStore(){ premiumMem = null; billMem = null; interestMem = null; guideMem = null; guideMemOnly = false; try { localStorage.removeItem(STORE_KEY); localStorage.removeItem(AUTO_PIC_STORE); localStorage.removeItem(PREMIUM_STORE); localStorage.removeItem(BILL_STORE); localStorage.removeItem(CLEAN_CODE_STORE); localStorage.removeItem(INTEREST_STORE); localStorage.removeItem(GUIDE_STORE); localStorage.removeItem(INBOX_TEST_OK); localStorage.removeItem(EXPORT_FMTS_STORE); localStorage.removeItem("orbit-master-vid"); } catch(e){} MASTER_VID_MEM = null; cleanCodeMem = {}; cleanCodeGen++; inboxTestMem = false; exportFmtsMem = null; }
 
 // The vault key and the sync token (1.9.65+) come from one PBKDF2 run: the key is its 256 bits, the
 // same key deriveKey made before, and the token an HMAC of them, which the sync service can check
@@ -23438,7 +23438,7 @@ async function askBillingList(btn){
    (openSubmissionAny), drops the slots pulled since (a hash of the buyer and the profile's name, masterHash), and posts
    five files with /master/post: Stellar's profiles, accounts and IMAP lists, and Hayha's profiles and logins, each
    profile named "<buyer> - <profile>". The worker claims the changes first, so two of the owner's devices post once. */
-const MASTER = {st:null, at:0, busy:false, err:"", timer:0, n:0, offered:"", last:null};
+const MASTER = {st:null, at:0, busy:false, err:"", timer:0, n:0, offered:"", last:null, wAt:0};
 const MASTERB = {on:false, at:0, busy:false};
 const MASTER_QUIET_MS = 5 * 60 * 1000;
 const masterNorm = (s) => String(s || "").normalize("NFC").replace(/\s+/g, " ").trim().toLowerCase();
@@ -23449,7 +23449,7 @@ async function masterHash(bid, name){
 const masterOwnerHere = () => !!(S && MODE === "vault" && sellerLic() && isPremiumOwner());
 const masterKeyOk = (st) => !!(st && st.pub && S && S.share && S.share.pub === st.pub);
 function scheduleMaster(){
-  clearInterval(MASTER.timer); MASTER.n = 0; MASTER.st = null; MASTER.err = ""; MASTER.last = null; MASTER.offered = ""; MASTERB.on = false;
+  clearInterval(MASTER.timer); MASTER.n = 0; MASTER.wAt = 0; MASTER.st = null; MASTER.err = ""; MASTER.last = null; MASTER.offered = ""; MASTERB.on = false;
   const vault = S;
   setTimeout(() => { if (S === vault){ masterRefresh(); masterBackfill(); } }, 15000);
   // Every minute for the owner's FAFO; a buyer's FAFO sends its slots from before every 10 minutes (nothing when unchanged).
@@ -23459,8 +23459,12 @@ async function masterRefresh(){
   if (!masterOwnerHere()) return;
   const vault = S;
   let st = null;
-  try { const r = await alertApi("/master/status"); if (r.ok) st = await r.json(); } catch(e){}
+  // Who it's still waiting on costs the license server a read of every batch's review: asked while Settings shows, or
+  // every 10 minutes, and kept from the last answer between.
+  const wantW = UI.view === "settings-view" || !MASTER.st || !MASTER.wAt || Date.now() - MASTER.wAt >= 10 * 60000;
+  try { const r = await alertApi("/master/status" + (wantW ? "?w=1" : "")); if (r.ok) st = await r.json(); } catch(e){}
   if (!st || S !== vault) return;
+  if (Array.isArray(st.waiting)) MASTER.wAt = Date.now(); else st.waiting = (MASTER.st && MASTER.st.waiting) || [];
   MASTER.st = st; MASTER.at = Date.now();
   if (masterKeyOk(st)) MASTER.offered = "";
   masterPaint();
@@ -23651,6 +23655,21 @@ function masterSectionHTML(){
 // A buyer's FAFO (every FAFO with a license): its approved Costco slots still out from batches the list doesn't have, sealed
 // for the owner's key, sent again only when they change (sig), and empty when there are none, so the owner's FAFO knows
 // this buyer has been heard from. Only from a copy that has caught up, so it never sends a slot pulled on another device.
+// This device's own vault id for its license, kept in this browser only (never synced or in a backup, so two copies of a
+// vault that don't sync never share one; a desktop vault with sync off has no S._local to keep it in), in memory when
+// storage is blocked; Erase vault clears it.
+var MASTER_VID_MEM = null;
+function masterDeviceVid(){
+  const h = syncHash("master-vid|" + licNorm(sellerLic()));
+  let rec = MASTER_VID_MEM;
+  try { const x = JSON.parse(localStorage.getItem("orbit-master-vid") || "null"); if (x && x.h === h && /^[a-z0-9]{6,24}$/.test(x.v)) rec = x; } catch(e){}
+  if (!rec || rec.h !== h){
+    rec = {h, v:Array.from(crypto.getRandomValues(new Uint8Array(12)), (b) => (b % 36).toString(36)).join("")};
+    try { localStorage.setItem("orbit-master-vid", JSON.stringify(rec)); } catch(e){}
+  }
+  MASTER_VID_MEM = rec;
+  return rec.v;
+}
 // A slot sent by a FAFO before 1.9.171 has no `pn` (the name it went out under): its profile's name now stands in, noted as
 // soon as this FAFO sees it, so a rename after this still gives its pull the name the seller's list has.
 function masterNoteNames(){
@@ -23671,10 +23690,7 @@ async function masterBackfill(){
   const vault = S;
   try {
     const synced = syncOn() && S._local && typeof S._local.vid === "string" && S._local.vid ? "s" + syncHash("master|" + S._local.vid).slice(0, 12) : "";
-    // Not synced and not in a backup (S._local), so two copies of a vault that don't sync never share one.
-    if (!synced && S._local && !S._local.mvid){ S._local.mvid = Array.from(crypto.getRandomValues(new Uint8Array(9)), (b) => (b % 36).toString(36)).join(""); persist(); }
-    const vid = synced || (S._local && S._local.mvid);
-    if (!vid) return;
+    const vid = synced || masterDeviceVid();
     const r = await alertApi("/master/backfill?v=" + encodeURIComponent(vid));
     if (!r.ok) return;
     const d = await r.json();

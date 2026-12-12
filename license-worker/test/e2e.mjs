@@ -5837,7 +5837,7 @@ try {
     return "PVSUB1." + [b64u(epk), b64u(iv), b64u(ct)].join(".");
   };
   const mkHex = (s) => crypto.subtle.digest("SHA-256", new TextEncoder().encode(s)).then((h) => Buffer.from(h).toString("hex"));
-  const mkStatus = async (key = bobKey) => { const r = await getAuth("/master/status", key); return r.ok ? r.json() : r.status; };
+  const mkStatus = async (key = bobKey, w = true) => { const r = await getAuth("/master/status" + (w ? "?w=1" : ""), key); return r.ok ? r.json() : r.status; };
   const mkFeed = async (key = bobKey) => { const r = await getAuth("/master/feed", key); return r.ok ? r.json() : r.status; };
   const mkRows = () => dbRows("SELECT id, kind, ok, slots, label, key_pub FROM master_items ORDER BY created_at");
   const mkFiles = (n = "") => [
@@ -5868,6 +5868,7 @@ try {
     assert.equal(st.on, true); assert.equal(st.off, false); assert.equal(st.pub, mkPub); assert.equal(st.keyId, r.keyId);
     assert.ok(st.since > 0 && st.now >= st.since, "it notes when it began");
     assert.equal(typeof st.changedAt, "number"); assert.ok(Array.isArray(st.waiting));
+    assert.equal((await mkStatus(bobKey, false)).waiting, undefined, "who it's waiting on only when asked (?w=1)");
   });
   await test("master list: a Costco batch is kept sealed for the owner's key (never readable here), and counts once approved", async () => {
     const s = await coSend(miaKey);

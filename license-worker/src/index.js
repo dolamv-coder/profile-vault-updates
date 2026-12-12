@@ -7353,10 +7353,12 @@ async function masterDecided(env, r, status, now) {
 // The owner's decisions that masterDecided didn't write (it runs once, and a D1 error there is only logged): an approved
 // batch still at ok 0 is approved now, with its event; a declined one goes.
 async function masterCatchUp(env, now) {
+  // From the few rows still waiting (master_items_pending), each review read by its id: never a scan of the reviews.
   const [ok] = await env.DB.batch([
-    env.DB.prepare(`UPDATE master_items SET ok = 1 WHERE kind = 'batch' AND ok = 0 AND id IN (SELECT id FROM submission_reviews WHERE status = 'approved')
-      RETURNING id, key_hash, label, slots`),
-    env.DB.prepare("DELETE FROM master_items WHERE kind = 'batch' AND id IN (SELECT id FROM submission_reviews WHERE status = 'declined')"),
+    env.DB.prepare(`UPDATE master_items SET ok = 1 WHERE kind = 'batch' AND ok = 0
+      AND EXISTS (SELECT 1 FROM submission_reviews r WHERE r.id = master_items.id AND r.status = 'approved') RETURNING id, key_hash, label, slots`),
+    env.DB.prepare(`DELETE FROM master_items WHERE kind = 'batch' AND ok = 0
+      AND EXISTS (SELECT 1 FROM submission_reviews r WHERE r.id = master_items.id AND r.status = 'declined')`),
   ]);
   const evs = ok.results.filter((r) => r.slots > 0);
   if (evs.length) await env.DB.batch(evs.map((r) => env.DB.prepare("INSERT OR IGNORE INTO master_events (id, at, kind, key_hash, label, n) VALUES (?, ?, 'approve', ?, ?, ?)")
@@ -7420,7 +7422,9 @@ async function masterStatusGet(request, env) {
   return json({ on: m.on, off: m.st.off === "1", pub: m.key ? m.key.pub : null, keyId: m.key ? m.key.key_id : null, since: num("since"), now: Date.now(),
     changedAt: Number(ch.results[0].at || 0), postedUpTo: num("posted_upto"), postedAt: num("posted_at"), postedSlots: num("posted_slots"),
     postedBuyers: num("posted_buyers"), items: cnt.results[0].items, buyers: cnt.results[0].buyers,
-    waiting: m.on ? await masterWaiting(env, m.st.since, o.lic.hash, m.key.pub) : [] });
+    // Who it's waiting on reads every batch's review: only when asked (?w=1: the owner's FAFO asks while Settings shows, or
+    // every 10 minutes), else left out.
+    ...(new URL(request.url).searchParams.get("w") === "1" ? { waiting: m.on ? await masterWaiting(env, m.st.since, o.lic.hash, m.key.pub) : [] } : {}) });
 }
 async function masterFeedGet(request, env) {
   const o = await masterOwner(request, env);

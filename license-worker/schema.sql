@@ -792,6 +792,8 @@ CREATE TABLE IF NOT EXISTS master_items (
   seen_at    INTEGER NOT NULL DEFAULT 0
 );
 CREATE INDEX IF NOT EXISTS master_items_key ON master_items (key_hash);
+-- Batches waiting for the owner's decision (the status's catch-up reads only these).
+CREATE INDEX IF NOT EXISTS master_items_pending ON master_items (id) WHERE kind = 'batch' AND ok = 0;
 -- Costco slots pulled: a hash of the buyer and the profile's name, never the name, and the batch the pulled copy went out
 -- in (page 1.9.171+; '' from an older FAFO, which is matched by time).
 CREATE TABLE IF NOT EXISTS master_pulls (
