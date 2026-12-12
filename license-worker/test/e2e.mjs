@@ -1385,7 +1385,7 @@ try {
     assert.equal((await slots("/slots/limit", "not a key")).status, 401);
   });
   await test("everyone starts at 20 slots at each store; limit, for FAFO before 1.9.158, is the smallest store's", async () => {
-    assert.deepEqual(await limitOf(frankKey), { limit: 20, stores: STORES20, base: 20, request: null, canRequest: true });
+    assert.deepEqual(await limitOf(frankKey), { limit: 20, stores: STORES20, base: 20, request: null, canRequest: true, discord: "frank" }, "and the Discord name its batches go by (2026-12-12)");
   });
   await test("keys made by hand (the GitHub list) work too", async () => {
     const lim = await limitOf(GH_KEY.toLowerCase());
@@ -6450,7 +6450,7 @@ try {
     assert.equal(st.sub.periodEnd, sub1.items.data[0].current_period_end * 1000);
     assert.equal(st.payments.find((x) => x.id === m.body.pay).status, "paid");
     assert.deepEqual(posts(before), ["🗓️ **Tess** started the monthly plan (10 slots)"]);
-    assert.deepEqual(await (await api("/slots/limit", tessKey)).json(), { limit: 10, request: null, canRequest: false, plan: "monthly" });
+    assert.deepEqual(await (await api("/slots/limit", tessKey)).json(), { limit: 10, request: null, canRequest: false, plan: "monthly", discord: "tess" });
     const req = await api("/slots/request", tessKey, { requested: 30 });
     assert.equal(req.status, 409); assert.deepEqual(await req.json(), { error: "Add 15 slots in Invoice" });
     assert.equal(await hook("customer.subscription.created", sub1), 200);
@@ -7251,7 +7251,7 @@ try {
     assert.equal(await hook("customer.subscription.created", sub), 200);
     const st = await billOf(xiaKey);
     assert.deepEqual([st.plan, st.sub.status, st.sub.slots, st.block, st.plans], ["monthly", "active", 10, null, ["checkout"]]);
-    assert.deepEqual(await (await api("/slots/limit", xiaKey)).json(), { limit: 10, request: null, canRequest: false, plan: "monthly" });
+    assert.deepEqual(await (await api("/slots/limit", xiaKey)).json(), { limit: 10, request: null, canRequest: false, plan: "monthly", discord: "xia" });
     const req = await api("/slots/request", xiaKey, { requested: 30 });
     assert.deepEqual([req.status, await req.json()], [409, { error: "Your monthly plan has 10 slots" }]);
     const perStore = await api("/slots/request", xiaKey, { stores: { target: 30 } });
