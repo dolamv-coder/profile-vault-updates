@@ -343,9 +343,12 @@ store) once it has them. Never a review token or, for requests and `storeLimits`
 
 Every batch people submit from a licensed FAFO is posted to the same Discord channel as files you
 can load directly into AYCD or Shikari (Costco's into Stellar or Hayha). There's nothing to set up; it uses the same `DISCORD_WEBHOOK_URL`.
-Each store gets its own files, named after the person who sent them (the name they typed when sending, or
-their Discord name) and the store, for example `Kim-target-aycd.json` (since 2026-10-09, at your
-request; before, `orbit-slots-<date>-<time>-Kim-target-aycd.json`):
+Each store gets its own files, named after the person who sent them and the store, for example `kim_sample-target-aycd.json`
+(since 2026-10-09, at your request; before, `orbit-slots-<date>-<time>-Kim-target-aycd.json`). Since 2026-12-12, at your
+request ("with any submission, the name should be the same as the discord name"), that's their Discord name as written,
+whatever they typed in FAFO, and the message says "from **@kim_sample**"; Interests sent on their own and pulled slots go by
+it too. Only a key you made by hand, which has no Discord name, goes by the name typed (else `license-XXXX`). (The
+examples below say Kim.)
 
 - `Kim-target-aycd.json`: that store's slots as an AYCD profile list,
   one profile each, in the order the app sent them and laid out as AYCD exports it: `name`,

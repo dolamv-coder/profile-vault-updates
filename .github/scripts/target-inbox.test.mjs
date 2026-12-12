@@ -55,7 +55,7 @@ async function worker(route, req, u) {
   if (p === "/billing") return json(route, 200, { on: false });
   if (p === "/premium") return json(route, 200, { premium: false, owner: false });
   if (p === "/interests") return json(route, 200, { rev: 1, owner: false, items: [] });
-  if (p === "/slots/limit") return json(route, 200, { limit: 60, stores: { target: 20, pokemoncenter: 20, costco: 20 }, base: 20, request: null, canRequest: true });
+  if (p === "/slots/limit") return json(route, 200, { limit: 60, stores: { target: 20, pokemoncenter: 20, costco: 20 }, base: 20, request: null, canRequest: true, ...(W.discord ? { discord: W.discord } : {}) });
   return json(route, 404, {});
 }
 
@@ -470,6 +470,33 @@ try {
   });
 
   // ======================== A phone ========================
+  // 1.9.170 (the owner, 2026-12-12: "with any submission, the name should be the same as the discord name"): the license worker
+  // names batches after the license's Discord name, which /slots/limit sends as `discord`; Submit's window then shows it where
+  // the Your name box was. A key made by hand (no `discord`) keeps the box.
+  if (/id="ss-as"/.test(HTML)) await test("Submit's window: Sent as @the Discord name in place of the Your name box; without one, the box", async () => {
+    W.discord = "sam_sample";
+    await ev(() => window.__t.refreshSlotAllow(true));
+    await page.waitForFunction(() => (window.__t.S.settings.slotAllow || {}).discord === "sam_sample");
+    await openSubmit([["t1", "target"]]);
+    assert.equal(await page.$("#ss-from"), null, "no name box");
+    assert.equal(await text("#ss-as"), "Sent as @sam_sampleYour Discord name, so your seller knows whose slots these are. Your files are named after it too.");
+    const n = W.subs.length;
+    await page.click("#ss-go");
+    await page.waitForFunction(() => document.querySelector("#ss-sent") && !document.querySelector("#ss-sent").hidden);
+    await page.click("#layers [data-close]");
+    await closed();
+    assert.equal(W.subs.length, n + 1);
+    assert.equal(W.subs.at(-1).name, "Sam Sample", "the name kept from before still goes (older FAFOs match their sends by it)");
+    // A worker that sends none (a key made by hand, or before this worker): the box, as before.
+    W.discord = null;
+    await ev(() => window.__t.refreshSlotAllow(true));
+    await page.waitForFunction(() => !(window.__t.S.settings.slotAllow || {}).discord);
+    await openSubmit([["t3", "target"]]);
+    assert.ok(await page.$("#ss-from"), "the name box");
+    assert.equal(await page.$("#ss-as"), null);
+    await page.click(`${P} [data-close]`);
+    await closed();
+  });
   await test("a phone (375 × 667): the No inbox line, its words and Add inbox fit the card", async () => {
     const { page: ph, ctx } = await context({ viewport: { width: 375, height: 667 }, isMobile: true, hasTouch: true });
     const keep = page; page = ph;
