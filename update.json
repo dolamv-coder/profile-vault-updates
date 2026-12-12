@@ -1,10 +1,10 @@
 {
-  "version": "1.9.169",
-  "url": "index-1.9.169.html",
-  "sha256": "f1ac34ba4bebb87b611d6d8f5d35c6a9601e635e39d58d440cf07c5799da36e1",
-  "signature": "Buc9Kcs92m3RelFXuwrbWbz9/xmE+BClvaPqBGq1SX2CdOHsfpGM28LkRdb9/BGGSTXggEJrUnz+I7AdGu5pBg==",
+  "version": "1.9.170",
+  "url": "index-1.9.170.html",
+  "sha256": "50264ff386f3ded86ac4630dbb30b9d5a87c193a9c49577ce8b82e5767cd361a",
+  "signature": "Wz7kt3yV7iwhEW+SSOnWLON40ObG++hbCdtIGgoFvkFoOqAgd7hMGws+sDt79D9wwBi/cFrimzsrmcytMgVUBQ==",
   "minAppVersion": "0",
-  "notes": "Costco slots you submit now reach your seller as a Stellar profile file and a Hayha file, ready for their bots. Target and Pokémon Center slots go as before.",
+  "notes": "Your slots now reach your seller under your Discord name, and Submit shows it, so they always know whose slots they are. Import profiles also reads Stellar and Hayha profile files, and Import accounts reads Costco's logins lines (email:::password:::imap email:::app password).",
   "installerUrl": "",
-  "publishedAt": "2026-12-12T07:33:53.893Z"
+  "publishedAt": "2026-12-12T14:39:28.819Z"
 }
