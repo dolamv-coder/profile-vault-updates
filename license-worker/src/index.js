@@ -893,6 +893,16 @@ const md = (s) => String(s).replace(/([\\*_~`|>\[\]()])/g, "\\$1");
 const asciiOf = (t) => String(t || "").normalize("NFD").replace(/[\u0300-\u036f]/g, "");
 const slugOf = (t) => asciiOf(t).replace(/[^A-Za-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 30);
 const buyerSlug = (name, username, last4) => slugOf(name) || slugOf(username) || `license-${last4}`;
+// Who sent it, by their Discord name (the owner, 2026-12-12: "with any submission, the name should be the same as the discord
+// name"; shown mockups, "yes build the discord name change"): batches, Interests sent on their own and pulls go by the
+// license's Discord username, whatever was typed in FAFO, and only a key made by hand (no Discord name) by the name typed.
+// `bold` is the message's name (@username, or the typed name), `slug` the files' (a Discord name as written, its underscores
+// and dots kept: sam_sample-costco-…; a typed one as buyerSlug writes it). The typed name is still kept in D1 as before
+// (older FAFOs match their sends to batches by it).
+const discordSlug = (u) => asciiOf(u).replace(/[^A-Za-z0-9._]+/g, "-").replace(/^[-.]+|[-.]+$/g, "").slice(0, 32);
+const sentBy = (username, name, last4) => username && discordSlug(username)
+  ? { bold: "@" + username, slug: discordSlug(username), typed: false }
+  : { bold: name || "", slug: buyerSlug(name, "", last4), typed: true };
 const storeSlug = (store) => asciiOf(store).toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 30) || "store";
 // A store's ticked SKUs (Interests) go as two files, one after the other, the same SKUs in the same order (the owner,
 // 2026-11-20, with a screenshot of Sirrendrr-target-skus.txt: "add another sku list labeled Valor. Must have a comma after
@@ -1046,9 +1056,12 @@ async function slotLimit(request, env) {
   // A monthly plan's slots (payments): 10, or 25 with the extra 15, which the buyer adds in Invoice rather than asking (while
   // the plan is offered; without it, only a subscription still going has them: planSlots). One number, as before 1.9.158.
   const plan = await planSlots(env, lic.hash).catch((e) => { console.error("billing", e); return null; });
-  if (plan) return json({ limit: plan, request: out, canRequest: false, plan: "monthly" }, 200, { "cache-control": "no-store" });
+  // `discord`: the name batches go by (sentBy), which page 1.9.170's Submit window shows in place of its Your name box; null
+  // for a key made by hand.
+  const discord = sentBy(lic.username, "", lic.last4).typed ? null : lic.username;
+  if (plan) return json({ limit: plan, request: out, canRequest: false, plan: "monthly", discord }, 200, { "cache-control": "no-store" });
   const { limit, stores, base } = await storeLimits(env, lic.hash);
-  return json({ limit, stores, base, request: out, canRequest: !!env.DISCORD_WEBHOOK_URL }, 200, { "cache-control": "no-store" });
+  return json({ limit, stores, base, request: out, canRequest: !!env.DISCORD_WEBHOOK_URL, discord }, 200, { "cache-control": "no-store" });
 }
 
 async function slotRequest(request, env, ctx, url) {
@@ -1651,7 +1664,8 @@ async function submission(request, env, url, ctx) {
     : `, with its logins (${otherLogins ? `email:password, .txt${coLogins ? `; Costco's as ${CO_FMT}` : ""}` : `${CO_FMT}, .txt`}) in the same order${pokemonCenter ? " (none for Pokémon Center)" : ""}`;
   const stamp = new Date(now).toISOString().slice(0, 16).replace("T", "-").replace(":", "");
   const slug = s.name.replace(/[^A-Za-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 30);
-  const who = [s.name ? `**${md(s.name)}**` : "", s.username ? `@${md(s.username)}` : "", `license …${s.key_last4}`].filter(Boolean).join(" · ");
+  const by = sentBy(s.username, s.name, s.key_last4);
+  const who = [by.bold ? `**${md(by.bold)}**` : "", `license …${s.key_last4}`].filter(Boolean).join(" · ");
   // `seller` slots that got an account from the list, and ones still waiting for the owner to assign one.
   const short = (x) => Math.max(0, x.seller - ((picks.get(x.name) || {}).got || 0));
   const limit = await accountLimit(env, lic.hash);
@@ -1687,7 +1701,7 @@ async function submission(request, env, url, ctx) {
     // (Kim-costco-profile-stellar.json in its place, 2026-12-12). Then Kim-target-imap.txt, the inbox access for the
     // store's slots on the buyer's own accounts (page 1.9.147), Pokémon Center's too, but not Costco's: Kim-costco-logins.txt
     // has it, email:::password:::imap email:::app password a line (2026-11-19, costcoLogins).
-    const buyer = buyerSlug(s.name, s.username, s.key_last4);
+    const buyer = by.slug;
     const used = new Map();
     const label = (store) => {
       const x = storeSlug(store);
@@ -4837,7 +4851,8 @@ async function pull(request, env, ctx) {
   }
 
   const p = { id: batch, key_hash: lic.hash, key_last4: lic.last4, username: lic.username, name: clip(b.name, 60), slots: slots.length, key_id: keyId };
-  const who = [p.name ? `**${md(p.name)}**` : "", p.username ? `@${md(p.username)}` : "", `license …${p.key_last4}`].filter(Boolean).join(" · ");
+  const by = sentBy(p.username, p.name, p.key_last4);
+  const who = [by.bold ? `**${md(by.bold)}**` : "", `license …${p.key_last4}`].filter(Boolean).join(" · ");
   const head = `🔻 **${p.slots} slot${p.slots === 1 ? "" : "s"} pulled** by ${who}`;
   // One line per slot, leaving out what the app didn't send.
   const line = (x, f, sep) => [f(x.store), f(x.profile), f(x.email), f(x.card), x.sentAt ? `sent ${day(x.sentAt)}` : ""].filter(Boolean).join(sep);
@@ -4851,7 +4866,7 @@ async function pull(request, env, ctx) {
     const storeLine = [...counts].map(([name, n]) => `${md(name)} ${n}`).join(" · ").slice(0, 1200);
     content = `${head}${storeLine ? `\n${storeLine}` : ""}\n-# The full list is attached. Take them off their list. ${sentAs}`;
     const stamp = new Date(now).toISOString().slice(0, 16).replace("T", "-").replace(":", "");
-    const slug = p.name.replace(/[^A-Za-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 30);
+    const slug = by.typed ? p.name.replace(/[^A-Za-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 30) : by.slug;
     file = { name: `orbit-pulled-${stamp}${slug ? "-" + slug : ""}.txt`, text: slots.map((x) => line(x, String, " | ")).join("\n") + "\n" };
   }
   // Recorded before posting, so a retry that arrives while this one is still posting isn't posted too.
@@ -7798,15 +7813,16 @@ async function interestsSend(request, env) {
     ON CONFLICT (key_hash) DO UPDATE SET n = CASE WHEN interest_sends.day = excluded.day THEN interest_sends.n + 1 ELSE 1 END, day = excluded.day
     WHERE interest_sends.day <> excluded.day OR interest_sends.n < ?3 RETURNING n`).bind(hash, today, INTEREST_SENDS_PER_DAY).first();
   if (!got) return json({ error: "limit", limit: INTEREST_SENDS_PER_DAY }, 429, NO_STORE);
-  // Who sent it: the name they typed in Submit's window, else their Discord name, as batches go by, then what else tells
-  // them apart, as a batch's message has it (@name, the license's last 4).
+  // Who sent it: their Discord name (sentBy, as batches since 2026-12-12), else the name typed in Submit's window (a key made
+  // by hand), then the license's last 4, as a batch's message has it.
   const name = typeof b.name === "string" ? b.name.replace(/\s+/g, " ").trim().slice(0, 60) : "", username = w.lic.username || "";
-  const shown = name || username || `license …${w.lic.last4}`;
-  const who = [name && username ? `@${md(username)}` : "", name || username ? `license …${w.lic.last4}` : ""].filter(Boolean).join(" · ");
+  const by = sentBy(username, name, w.lic.last4);
+  const shown = by.bold || `license …${w.lic.last4}`;
+  const who = by.bold ? `license …${w.lic.last4}` : "";
   const content = (kept.size ? `🎯 **${md(shown)}** sent their Interests: ${[...kept].map(([k, v]) => `${md(accountStoreName(k))} ${v.length}`).join(" · ")}`
     : `🎯 **${md(shown)}** cleared their Interests: no products picked`) + (who ? `\n-# ${who}` : "");
   // Named and written as a batch's SKU files: Shikari's, then Valor's, per store (skuFiles).
-  const buyer = buyerSlug(name, username, w.lic.last4);
+  const buyer = by.slug;
   const files = [...kept].flatMap(([k, v]) => skuFiles(`${buyer}-${storeSlug(accountStoreName(k))}`, v));
   let id = null;
   try { id = await webhookPost(env, { content }, files); } catch (e) { console.error("webhook", e); }

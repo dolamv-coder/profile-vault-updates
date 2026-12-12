@@ -55,7 +55,8 @@ const USERS = {
   vic:   { id: snowflake(Date.parse("2022-04-01")), username: "vic", guilds: [] },   // approved before payments began
   yuri:  { id: snowflake(Date.parse("2022-06-01")), username: "yuri", guilds: [] },   // inbox access with Submit (page 1.9.147)
   zoe:   { id: snowflake(Date.parse("2022-07-01")), username: "zoe", guilds: [] },    // Interests sent on their own (page 1.9.155)
-  cora:  { id: snowflake(Date.parse("2022-07-15")), username: "cora", guilds: [] },   // Costco's logins with their inbox access (2026-11-19)
+  cora:  { id: snowflake(Date.parse("2022-07-15")), username: "cora", guilds: [] },
+  ned:   { id: snowflake(Date.parse("2022-07-20")), username: "ned.sample_x", guilds: [] },   // a Discord name with a dot and an underscore (2026-12-12)   // Costco's logins with their inbox access (2026-11-19)
   // New users reading the Terms of Service first (2026-11-17), with approval on.
   kim:   { id: snowflake(Date.parse("2022-08-01")), username: "kim", guilds: [] },    // accepts
   lou:   { id: snowflake(Date.parse("2022-08-02")), username: "lou&<b>\"x\"</b>", guilds: [] },   // declines (a name to escape)
@@ -1713,7 +1714,7 @@ try {
     assert.equal(r.status, 200); assert.equal((await r.json()).ok, true);
     assert.equal(webhookPosts.length, before + 1);
     const m = webhookPosts.at(-1);
-    assert.match(m.content, /\*\*3 slots\*\* from \*\*Frank \\\*F\\\*\*\* · @frank · license …/);
+    assert.match(m.content, /\*\*3 slots\*\* from \*\*@frank\*\* · license …/);
     assert.match(m.content, /Target 2 · Best\\_Buy 1/); assert.match(m.content, new RegExp("key " + ownerKey.keyId));
     assert.equal(m.files.length, 1); assert.equal(m.files[0].text, code);
     assert.match(m.files[0].name, /^orbit-slots-\d{4}-\d\d-\d\d-\d{4}-Frank-F\.txt$/);
@@ -1806,7 +1807,7 @@ try {
     assert.deepEqual(await r.json(), { ok: true, forwarded: true, id: pullBatch });
     assert.equal(webhookPosts.length, before + 1);
     const m = webhookPosts.at(-1);
-    assert.ok(m.content.startsWith(`🔻 **2 slots pulled** by **Frank \\*F\\*** · @frank · license …${frankKey.slice(-4)}\n`), m.content);
+    assert.ok(m.content.startsWith(`🔻 **2 slots pulled** by **@frank** · license …${frankKey.slice(-4)}\n`), m.content);
     assert.ok(m.content.includes("\nTarget · Kim Lee · kim\\_lee@example.com · Visa 4242 · sent 2026-09-26\n"), "email is markdown-escaped");
     assert.ok(m.content.includes("\nBest Buy · Sam Park · Amex 1005 · sent 2026-09-25\n"), "empty parts are left out");
     assert.ok(m.content.endsWith(`\n-# Take them off their list. Sent for key ${ownerKey.keyId}.`));
@@ -1827,7 +1828,7 @@ try {
     const r = await (await pull(frankKey, { keyId: ownerKey.keyId, slots: [{ store: "Walmart", profile: "Solo", sentAt: "yesterday" }] })).json();
     assert.equal(r.forwarded, true);
     const m = webhookPosts.at(-1).content;
-    assert.ok(m.startsWith(`🔻 **1 slot pulled** by @frank · license …${frankKey.slice(-4)}\n`), m);
+    assert.ok(m.startsWith(`🔻 **1 slot pulled** by **@frank** · license …${frankKey.slice(-4)}\n`), m);
     assert.ok(m.includes("\nWalmart · Solo\n"), "a sentAt that isn't a time is left off");
     assert.match(m, /Take it off their list\./);
   });
@@ -1859,7 +1860,7 @@ try {
     assert.ok(m.content.endsWith(`\n-# The full list is attached. Take them off their list. Sent for key ${ownerKey.keyId}.`));
     assert.doesNotMatch(m.content, /Profile 0/, "the list itself is only in the file");
     assert.equal(m.files.length, 1);
-    assert.match(m.files[0].name, /^orbit-pulled-\d{4}-\d\d-\d\d-\d{4}-Frank-F\.txt$/);
+    assert.match(m.files[0].name, /^orbit-pulled-\d{4}-\d\d-\d\d-\d{4}-frank\.txt$/);
     const clip = (s, n) => s.replace(/\s+/g, " ").trim().slice(0, n);
     assert.deepEqual(m.files[0].text.trim().split("\n"),
       many.map((x) => `${x.store} | ${clip(x.profile, 80)} | ${x.email} | Mastercard 5454 | sent 2026-09-26`), "every slot, not markdown-escaped");
@@ -1931,7 +1932,7 @@ try {
     assert.equal(r.status, 200); assert.deepEqual(await r.json(), { ok: true, id: csvBatch, review: "pending" });
     assert.equal(webhookPosts.length, before + 1);
     const m = webhookPosts.at(-1);
-    assert.ok(m.content.startsWith(`📦 **2 slots** from **Beta** · @frank · license …${frankKey.slice(-4)}\nTarget 2\n`), m.content);
+    assert.ok(m.content.startsWith(`📦 **2 slots** from **@frank** · license …${frankKey.slice(-4)}\nTarget 2\n`), m.content);
     assert.match(m.content, new RegExp(`\\n-# CSV attached\\.\\n⏳ \\*\\*Pending your approval\\*\\* · \\[Approve or decline\\]\\(${BASE}/submissions/review/${csvBatch}\\?t=[A-Za-z0-9_-]{32}\\)$`), m.content);
     assert.equal(m.files.length, 1); assert.deepEqual(asShown(m.files[0].text), csvRows(csv), "the CSV as sent, as Excel shows it");
     assert.equal(m.files[0].text.split("\r\n")[1], 'Kim Lee,Beta,kim@example.com,"=""4242424242424242""","=""123""",kim.target@example.com,"pa,ss""word"', "card number and CVV as Excel text");
@@ -2005,10 +2006,10 @@ try {
     assert.equal(r.status, 200);
     assert.equal(webhookPosts.length, before + 1, "one message");
     const m = webhookPosts.at(-1);
-    assert.ok(m.content.startsWith(`📦 **3 slots** from **Beta** · @frank · license …${frankKey.slice(-4)}\nTarget 1 · Walmart 1 (1 needs an account) · Pokémon Center 1\n`), m.content);
+    assert.ok(m.content.startsWith(`📦 **3 slots** from **@frank** · license …${frankKey.slice(-4)}\nTarget 1 · Walmart 1 (1 needs an account) · Pokémon Center 1\n`), m.content);
     assert.ok(m.content.includes("\n-# Per store: its profiles for AYCD (.json) and Shikari (.csv), with its logins (email:password, .txt) in the same order (none for Pokémon Center). Profiles that need an account come last.\n⏳ **Pending your approval** · [Approve or decline]("), m.content);
-    assert.deepEqual(m.files.map((f) => f.name), ["Beta-target-aycd.json", "Beta-target-shikari.csv", "Beta-target-logins.txt",
-      "Beta-walmart-aycd.json", "Beta-walmart-shikari.csv", "Beta-pokemon-center-aycd.json", "Beta-pokemon-center-shikari.csv"]);
+    assert.deepEqual(m.files.map((f) => f.name), ["frank-target-aycd.json", "frank-target-shikari.csv", "frank-target-logins.txt",
+      "frank-walmart-aycd.json", "frank-walmart-shikari.csv", "frank-pokemon-center-aycd.json", "frank-pokemon-center-shikari.csv"]);
     assert.deepEqual(shikariOf(m).map((f) => f.text), [kimShikari, kimShikari.replace("Kim Lee,Kim,Lee", "Sam Park,Sam,Park"), kimShikari], "each store's rows as Shikari writes them");
     assert.ok(shikariOf(m).every((f) => /^text\/csv/.test(f.type)), "as CSV files");
     assert.deepEqual(aycdOf(m).map((l) => l.map((x) => x.name)), [["Kim Lee"], ["Sam Park"], ["Kim Lee"]], "each store's rows as AYCD profiles");
@@ -2025,7 +2026,7 @@ try {
       assert.equal((await slots("/submissions", frankKey, { files, name: "Beta", slots: 2, batch: "pcl" + rid(), stores: [{ name: "Target", n: 1 }, { name: pc.store, n: 1 }] })).status, 200);
       const m = webhookPosts.slice(before).find((x) => x.content.startsWith("📦"));
       assert.deepEqual(m.files.map((f) => f.name),
-        ["Beta-target-aycd.json", "Beta-target-shikari.csv", "Beta-target-logins.txt", "Beta-pokemon-center-aycd.json", "Beta-pokemon-center-shikari.csv"], pc.store);
+        ["frank-target-aycd.json", "frank-target-shikari.csv", "frank-target-logins.txt", "frank-pokemon-center-aycd.json", "frank-pokemon-center-shikari.csv"], pc.store);
       assert.ok(!m.files.some((f) => /Inbox-Pw-9/.test(f.text)), "its password goes nowhere");
       assert.ok(m.content.includes("with its logins (email:password, .txt) in the same order (none for Pokémon Center)."), m.content);
     }
@@ -2034,7 +2035,7 @@ try {
     assert.equal((await slots("/submissions", frankKey, { files: [{ store: "Pokémon Center", storeKey: "pokemoncenter", kind: "profiles", text: wmCsv },
       { store: "Pokémon Center", kind: "logins", text: "sam.pc@example.com:Inbox-Pw-9!" }], name: "Beta", slots: 1, batch: "pcl" + rid(), stores: [{ name: "Pokémon Center", n: 1 }] })).status, 200);
     const m = webhookPosts.slice(before).find((x) => x.content.startsWith("📦"));
-    assert.deepEqual(m.files.map((f) => f.name), ["Beta-pokemon-center-aycd.json", "Beta-pokemon-center-shikari.csv"]);
+    assert.deepEqual(m.files.map((f) => f.name), ["frank-pokemon-center-aycd.json", "frank-pokemon-center-shikari.csv"]);
     assert.ok(m.content.includes("\n-# Per store: its profiles for AYCD (.json) and Shikari (.csv).\n"), m.content);
   });
   const slotHead = tgtCsv.split("\r\n")[0];
@@ -2050,16 +2051,24 @@ try {
     const text = slotHead + "\r\n" + rows.map((r) => r.map(cellT).join(",")).join("\r\n");
     assert.equal((await slots("/submissions", frankKey, { files: [{ store: "Target", storeKey: "target", kind: "profiles", text }], name: "Lâm Nguyễn", slots: 3, batch: "sk" + rid() })).status, 200);
     const m = webhookPosts.at(-1);
-    assert.deepEqual(m.files.map((f) => f.name), ["Lam-Nguyen-target-aycd.json", "Lam-Nguyen-target-shikari.csv"], "named after the buyer, with the accents taken off");
+    assert.deepEqual(m.files.map((f) => f.name), ["frank-target-aycd.json", "frank-target-shikari.csv"], "named after the Discord name, whatever is typed (2026-12-12)");
     assert.equal(shikariOf(m)[0].text, [slotHead,
       'Lâm #1,Lâm,Nguyễn,lam@example.com,5550100199,4242424242424242,9,2031,053,"12 Oak St, Apt 4",,St. Louis,MO,63101,US,Lâm,Nguyễn,"12 Oak St, Apt 4",,St. Louis,MO,63101,US',
       "Lou Ng,Lou,Ng,lou@example.com,5550100101,5555555555554444,1,2030,321,9 Elm St,Apt 2,Toronto,ON,M5V 2T6,CA,Lou,Ng,1 Bay St,,Toronto,ON,M5J 2N8,CA",
       '"HYPERLINK(""http://evil.example/"")",Ann,One,ann@example.com,5550100,4111111111111111,12,2029,007,1 Main St,,Austin,TX,78701,US,Ann,One,1 Main St,,Austin,TX,78701,US',
     ].join("\r\n") + "\r\n");
     for (const v of csvRows(shikariOf(m)[0].text).flat()) assert.ok(!/^[=+\-@]/.test(v), "nothing a spreadsheet would run: " + v);
-    // No name sent: the buyer's Discord name.
+    // No name sent: the same.
     assert.equal((await slots("/submissions", frankKey, { files: [{ store: "Target", kind: "profiles", text: tgtCsv }], slots: 1, batch: "sk" + rid() })).status, 200);
     assert.deepEqual(webhookPosts.at(-1).files.map((f) => f.name), ["frank-target-aycd.json", "frank-target-shikari.csv"]);
+    // A key made by hand has no Discord name: the name typed, accents taken off, and the message names it.
+    assert.equal((await slots("/submissions", GH_KEY, { files: [{ store: "Target", storeKey: "target", kind: "profiles", text: tgtCsv }], name: "Lâm Nguyễn", slots: 1, batch: "sk" + rid() })).status, 200);
+    assert.deepEqual(webhookPosts.at(-1).files.map((f) => f.name), ["Lam-Nguyen-target-aycd.json", "Lam-Nguyen-target-shikari.csv"]);
+    assert.ok(webhookPosts.at(-1).content.startsWith("📦 **1 slot** from **Lâm Nguyễn** · license …KEY2\n"), webhookPosts.at(-1).content);
+    // One with none: license-XXXX.
+    assert.equal((await slots("/submissions", GH_KEY, { files: [{ store: "Target", storeKey: "target", kind: "profiles", text: tgtCsv }], slots: 1, batch: "sk" + rid() })).status, 200);
+    assert.deepEqual(webhookPosts.at(-1).files.map((f) => f.name), ["license-KEY2-target-aycd.json", "license-KEY2-target-shikari.csv"]);
+    assert.ok(webhookPosts.at(-1).content.startsWith("📦 **1 slot** from license …KEY2\n"), webhookPosts.at(-1).content);
   });
   await test("number cells in a posted CSV (app 1.9.52's) go out as Excel text, so the full card number and leading zeros show", async () => {
     const sent = slotHead + "\r\nAnn One,Ann,One,ann@example.com,+15550100,5555555555554444,09,2031,053,1 Main St,,Boston,MA,02139,US,Ann,One,1 Main St,,Boston,MA,02139,US";
@@ -2110,7 +2119,7 @@ try {
       { store: "Target", storeKey: "target", kind: "logins", text: "kim.target@example.com:pw" }];
     assert.equal((await slots("/submissions", frankKey, { files, name: "Beta", slots: 1, batch: "ay" + rid() })).status, 200);
     const m = webhookPosts.at(-1);
-    assert.deepEqual(m.files.map((f) => f.name), ["Beta-target-aycd.json", "Beta-target-shikari.csv", "Beta-target-logins.txt"]);
+    assert.deepEqual(m.files.map((f) => f.name), ["frank-target-aycd.json", "frank-target-shikari.csv", "frank-target-logins.txt"]);
     assert.equal(m.files[0].text, JSON.stringify(mine, null, 2));
   });
   await test("an AYCD list has to go with its store's CSV, one profile for each row", async () => {
@@ -2138,8 +2147,8 @@ try {
     assert.equal(r.status, 200);
     const posts = webhookPosts.slice(before);
     assert.deepEqual(posts.map((m) => m.files.length), [10, 10, 10, 6], "three files a store: its AYCD list, its Shikari CSV and its logins");
-    assert.ok(posts[0].content.startsWith("📦 **12 slots** from **Beta**"), posts[0].content);
-    assert.equal(posts[1].content, `-# More files for the batch from **Beta** · @frank · license …${frankKey.slice(-4)} (11–20 of 36).`);
+    assert.ok(posts[0].content.startsWith("📦 **12 slots** from **@frank**"), posts[0].content);
+    assert.equal(posts[1].content, `-# More files for the batch from **@frank** · license …${frankKey.slice(-4)} (11–20 of 36).`);
     assert.deepEqual(posts.flatMap((m) => plain(m).map((f) => f.text)), files.filter((f) => f.kind === "logins").map((f) => f.text), "every logins file, in order");
     assert.equal(posts.flatMap((m) => aycdOf(m)).length, 12, "and every store's AYCD list");
   });
@@ -2289,6 +2298,15 @@ try {
   // of their own at their stores, shown as reused).
   const listGiven = (d) => d.given.filter((a) => a.store === "*");
   await test("two licenses for these tests", async () => { ginaKey = await newKey("gina"); bobKey = await newKey("bob"); });
+  await test("a batch is named after the Discord name as written, its underscore and dot kept (Discord's markdown escapes the underscore in the message)", async () => {
+    const nedKey = await newKey("ned");
+    assert.equal((await slots("/submissions", nedKey, { files: [{ store: "Target", storeKey: "target", kind: "profiles", text: tgtCsv }], name: "Ned", slots: 1, batch: "nd" + rid() })).status, 200);
+    assert.deepEqual(webhookPosts.at(-1).files.map((f) => f.name), ["ned.sample_x-target-aycd.json", "ned.sample_x-target-shikari.csv"]);
+    assert.ok(webhookPosts.at(-1).content.startsWith(`📦 **1 slot** from **@ned.sample\\_x** · license …${nedKey.slice(-4)}\n`), webhookPosts.at(-1).content);
+    // And the slot limit names it, for Submit's window (page 1.9.170); a key made by hand has none.
+    assert.equal((await (await slots("/slots/limit", nedKey)).json()).discord, "ned.sample_x");
+    assert.equal((await (await slots("/slots/limit", GH_KEY)).json()).discord, null);
+  });
   await test("sending accounts needs a license, a store and email:password pairs", async () => {
     assert.equal((await slots("/accounts/offer", null, { store: "target", accounts: pool })).status, 401);
     for (const body of [{ store: "", accounts: pool }, { store: "Target!", accounts: pool }, { store: "target", accounts: [] }, { store: "target" },
@@ -2343,7 +2361,7 @@ try {
     const m = webhookPosts.at(-1);
     assert.match(m.content, /\nTarget 4 \(2 assigned accounts\) · Walmart 1 \(1 needs an account: your list has none\)\n/);
     const [logF] = plain(m), [tA, wA] = aycdOf(m), em = emailsOf(tA);
-    assert.deepEqual(plain(m).map((f) => f.name), ["Gina-target-logins.txt"], "Walmart has no logins file");
+    assert.deepEqual(plain(m).map((f) => f.name), ["gina-target-logins.txt"], "Walmart has no logins file");
     assert.equal(em[0], "kim@example.com"); assert.equal(em[3], "cy@example.com", "other rows as sent");
     assert.ok(/^pool\d+@outlook\.com$/.test(em[1]) && /^pool\d+@outlook\.com$/.test(em[2]) && em[1] !== em[2], em);
     assert.equal(logF.text, `kim.target@example.com:pa:ss\r\n${em[1]}:Test-Pw-1!\r\n${em[2]}:Test-Pw-1!`);
@@ -2363,7 +2381,7 @@ try {
     const r = await (await slots("/submissions", ginaKey, { files, name: "Gina", slots: 1, batch: "asg2" + rid(), stores: [{ name: "Target", n: 1, seller: 1 }] })).json();
     assert.deepEqual(r.accounts, { Target: { asked: 1, got: 1 } });
     const m = webhookPosts.at(-1), e = emailsOf(aycdOf(m)[0])[0];
-    assert.deepEqual(m.files.map((f) => f.name), ["Gina-target-aycd.json", "Gina-target-shikari.csv", "Gina-target-logins.txt"]);
+    assert.deepEqual(m.files.map((f) => f.name), ["gina-target-aycd.json", "gina-target-shikari.csv", "gina-target-logins.txt"]);
     assert.equal(csvRows(shikariOf(m)[0].text)[1][3], e, "the Shikari CSV has it in the row's email column");
     assert.equal(plain(m)[0].text, `${e}:Test-Pw-1!`); assert.ok(!first.includes(e), "never one given out before");
     assert.ok(/^pool\d+@outlook\.com$/.test(e) && aycdOf(m)[0][0].billingAddress.email === e, "the AYCD profile made from the CSV has it, on both addresses");
@@ -2461,7 +2479,7 @@ try {
     assert.deepEqual((await res.json()).accounts, { Target: { asked: 1, got: 1 } });
     const m = webhookPosts.slice(before).find((x) => x.content.startsWith("📦")), em = emailsOf(aycdOf(m)[0]);
     assert.ok(/^pool\d+@outlook\.com$/.test(em[1]), em);
-    assert.equal(plain(m).find((f) => f.name === "Bob-target-logins.txt").text, `${junk}\r\n${em[1]}:Test-Pw-1!`, "its line after the text as sent");
+    assert.equal(plain(m).find((f) => f.name === "bob-target-logins.txt").text, `${junk}\r\n${em[1]}:Test-Pw-1!`, "its line after the text as sent");
     assert.equal((await admin("/admin/accounts/free", { email: em[1] })).status, 200);
     assert.equal((await accounts()).stores[0].free, 3);
     assert.ok(!listGiven(await accounts()).some((a) => a.key_last4 === bobKey.slice(-4)));
@@ -5064,8 +5082,8 @@ try {
     const interests = { target: ["1011407490", "88897899", "88897899", "99999999", "100-10001"], pokemoncenter: ["100-10002"], walmart: ["12345678"] };
     const stores = [{ name: "Target", n: 2 }, { name: "Pokémon Center", n: 1 }];
     const s = await iSubmit(files, { interests, stores });
-    assert.deepEqual(s.files.map((f) => f.name), ["Gina-target-aycd.json", "Gina-target-shikari.csv", "Gina-target-logins.txt", "Gina-target-shikari-skus.txt", "Gina-target-valor-skus.txt",
-      "Gina-pokemon-center-aycd.json", "Gina-pokemon-center-shikari.csv", "Gina-pokemon-center-shikari-skus.txt", "Gina-pokemon-center-valor-skus.txt"]);
+    assert.deepEqual(s.files.map((f) => f.name), ["gina-target-aycd.json", "gina-target-shikari.csv", "gina-target-logins.txt", "gina-target-shikari-skus.txt", "gina-target-valor-skus.txt",
+      "gina-pokemon-center-aycd.json", "gina-pokemon-center-shikari.csv", "gina-pokemon-center-shikari-skus.txt", "gina-pokemon-center-valor-skus.txt"]);
     const sk = s.files.filter((f) => f.name.endsWith("-skus.txt"));
     assert.deepEqual(sk.map((f) => f.text), ["88897899\r\n1011407490", "88897899,1011407490", "100-10002", "100-10002"],
       "the list's order, once each, only that store's, only what's on the list: one a line, then on one line with a comma between (none at the end)");
@@ -5074,7 +5092,7 @@ try {
     assert.deepEqual(s.d.skus, { target: 2, pokemoncenter: 1 });
     // The message is as it was without them (the owner chose a file only).
     const plainBatch = await iSubmit(files, { stores });
-    assert.deepEqual(plainBatch.files.map((f) => f.name), ["Gina-target-aycd.json", "Gina-target-shikari.csv", "Gina-target-logins.txt", "Gina-pokemon-center-aycd.json", "Gina-pokemon-center-shikari.csv"]);
+    assert.deepEqual(plainBatch.files.map((f) => f.name), ["gina-target-aycd.json", "gina-target-shikari.csv", "gina-target-logins.txt", "gina-pokemon-center-aycd.json", "gina-pokemon-center-shikari.csv"]);
     assert.equal(plainBatch.d.skus, undefined);
     assert.equal(s.posts.length, 1); assert.equal(plainBatch.posts.length, 1);
     assert.equal(s.posts[0].content.split("\n⏳")[0], plainBatch.posts[0].content.split("\n⏳")[0]);
@@ -5082,11 +5100,11 @@ try {
   await test("interests: no file for a store the batch doesn't have, none ticked, or interests that aren't right; the batch goes on", async () => {
     const files = [iFile("Target", "target", ["Gina Int4"])];
     const pcOnly = await iSubmit(files, { interests: { pokemoncenter: ["100-10001"] } });
-    assert.deepEqual(pcOnly.files.map((f) => f.name), ["Gina-target-aycd.json", "Gina-target-shikari.csv"], "Pokémon Center isn't in this batch");
+    assert.deepEqual(pcOnly.files.map((f) => f.name), ["gina-target-aycd.json", "gina-target-shikari.csv"], "Pokémon Center isn't in this batch");
     assert.equal(pcOnly.d.skus, undefined);
     for (const interests of [{ target: [] }, { target: ["99999999"] }, "nope", [["target", ["88897899"]]], { target: "88897899" }, { target: [null, {}, ["88897899"], "8 8"] }, null]) {
       const s = await iSubmit(files, { interests });
-      assert.deepEqual(s.files.map((f) => f.name), ["Gina-target-aycd.json", "Gina-target-shikari.csv"], JSON.stringify(interests));
+      assert.deepEqual(s.files.map((f) => f.name), ["gina-target-aycd.json", "gina-target-shikari.csv"], JSON.stringify(interests));
       assert.equal(s.d.skus, undefined);
     }
   });
@@ -5100,10 +5118,10 @@ try {
     const s = await iSubmit(files, { interests: { target: ["88897898"], pokemoncenter: ["100-10001", "100-10002"] } });
     assert.equal(s.posts.length, 2, "two messages");
     assert.deepEqual(s.posts.map((m) => m.files.map((f) => f.name)), [
-      ["Gina-walmart-aycd.json", "Gina-walmart-shikari.csv", "Gina-walmart-logins.txt", "Gina-best-buy-aycd.json", "Gina-best-buy-shikari.csv", "Gina-kohl-s-aycd.json",
-        "Gina-kohl-s-shikari.csv", "Gina-pokemon-center-aycd.json", "Gina-pokemon-center-shikari.csv", "Gina-pokemon-center-shikari-skus.txt"],
-      ["Gina-pokemon-center-valor-skus.txt", "Gina-target-aycd.json", "Gina-target-shikari.csv", "Gina-target-logins.txt", "Gina-target-shikari-skus.txt", "Gina-target-valor-skus.txt"]]);
-    assert.match(s.posts[1].content, /^-# More files for the batch from \*\*Gina\*\* · @gina · license …\w{4} \(11–16 of 16\)\.$/);
+      ["gina-walmart-aycd.json", "gina-walmart-shikari.csv", "gina-walmart-logins.txt", "gina-best-buy-aycd.json", "gina-best-buy-shikari.csv", "gina-kohl-s-aycd.json",
+        "gina-kohl-s-shikari.csv", "gina-pokemon-center-aycd.json", "gina-pokemon-center-shikari.csv", "gina-pokemon-center-shikari-skus.txt"],
+      ["gina-pokemon-center-valor-skus.txt", "gina-target-aycd.json", "gina-target-shikari.csv", "gina-target-logins.txt", "gina-target-shikari-skus.txt", "gina-target-valor-skus.txt"]]);
+    assert.match(s.posts[1].content, /^-# More files for the batch from \*\*@gina\*\* · license …\w{4} \(11–16 of 16\)\.$/);
     assert.deepEqual(s.files.filter((f) => f.name.endsWith("-skus.txt")).map((f) => f.text), ["100-10001\r\n100-10002", "100-10001,100-10002", "88897898", "88897898"]);
     assert.deepEqual(s.d.skus, { pokemoncenter: 2, target: 1 });
   });
@@ -5112,13 +5130,13 @@ try {
     const typed = (names) => ({ ...iFile("Target", "target", names), storeKey: "other:target" });
     const logins = (names) => ({ ...iFile("Target", "target", names, "logins"), storeKey: undefined });
     const typedFirst = await iSubmit([typed(["Gina O1"]), iFile("Target", "target", ["Gina T2"]), logins(["Gina T2"])], { interests: { target: ["88897899"] } });
-    assert.deepEqual(typedFirst.files.map((f) => f.name), ["Gina-target-aycd.json", "Gina-target-shikari.csv",
-      "Gina-target-aycd.json", "Gina-target-shikari.csv", "Gina-target-logins.txt", "Gina-target-shikari-skus.txt", "Gina-target-valor-skus.txt"], "the typed store's group first: still sent");
+    assert.deepEqual(typedFirst.files.map((f) => f.name), ["gina-target-aycd.json", "gina-target-shikari.csv",
+      "gina-target-aycd.json", "gina-target-shikari.csv", "gina-target-logins.txt", "gina-target-shikari-skus.txt", "gina-target-valor-skus.txt"], "the typed store's group first: still sent");
     assert.deepEqual(typedFirst.files.slice(-2).map((f) => f.text), ["88897899", "88897899"]);
     assert.deepEqual(typedFirst.d.skus, { target: 1 });
     const targetFirst = await iSubmit([iFile("Target", "target", ["Gina T3"]), logins(["Gina T3"]), typed(["Gina O2"])], { interests: { target: ["88897899"] } });
-    assert.deepEqual(targetFirst.files.map((f) => f.name), ["Gina-target-aycd.json", "Gina-target-shikari.csv", "Gina-target-logins.txt", "Gina-target-shikari-skus.txt", "Gina-target-valor-skus.txt",
-      "Gina-target-aycd.json", "Gina-target-shikari.csv"], "right after Target's logins, not after the typed store's files");
+    assert.deepEqual(targetFirst.files.map((f) => f.name), ["gina-target-aycd.json", "gina-target-shikari.csv", "gina-target-logins.txt", "gina-target-shikari-skus.txt", "gina-target-valor-skus.txt",
+      "gina-target-aycd.json", "gina-target-shikari.csv"], "right after Target's logins, not after the typed store's files");
   });
 
   console.log("\nInterests sent from the Interests page (page 1.9.155, 2026-11-17)");
@@ -5139,7 +5157,7 @@ try {
   const sigOf = (o) => createHash("sha256").update(JSON.stringify(Object.fromEntries(Object.keys(o).sort().map((k) => [k, o[k]])))).digest("hex").slice(0, 16);
   const sendRow = (key) => dbRows(`SELECT day, n, last_at, last_sig FROM interest_sends WHERE key_hash = '${hashOf(key)}'`)[0] || null;
   const utcDay = (ms) => new Date(ms).toISOString().slice(0, 10);
-  const zoeTail = () => `\n-# @zoe · license …${zoeKey.slice(-4)}`;
+  const zoeTail = () => `\n-# license …${zoeKey.slice(-4)}`;
   await test("interests send: a license is needed, and the owner's FAFO doesn't send picks; nothing is posted or kept", async () => {
     sqlRun(`UPDATE requests SET created_at = created_at - 3600000 WHERE created_at > ${Date.now() - 3600000}`);   // room for a sign-in this hour
     zoeKey = await newKey("zoe");
@@ -5171,10 +5189,10 @@ try {
     const posts = sendPosts(before);
     assert.equal(webhookPosts.length, before + 1); assert.equal(posts.length, 1, "one message");
     const m = posts[0];
-    assert.equal(m.content, `🎯 **Zoë Sample** sent their Interests: Target 4 · Pokémon Center 2${zoeTail()}`);
-    assert.deepEqual(m.files.map((f) => [f.name, f.text]), [["Zoe-Sample-target-shikari-skus.txt", "88897899\r\n88897898\r\n1011407490\r\n88897904"],
-      ["Zoe-Sample-target-valor-skus.txt", "88897899,88897898,1011407490,88897904"],
-      ["Zoe-Sample-pokemon-center-shikari-skus.txt", "100-10001\r\n100-10002"], ["Zoe-Sample-pokemon-center-valor-skus.txt", "100-10001,100-10002"]]);
+    assert.equal(m.content, `🎯 **@zoe** sent their Interests: Target 4 · Pokémon Center 2${zoeTail()}`);
+    assert.deepEqual(m.files.map((f) => [f.name, f.text]), [["zoe-target-shikari-skus.txt", "88897899\r\n88897898\r\n1011407490\r\n88897904"],
+      ["zoe-target-valor-skus.txt", "88897899,88897898,1011407490,88897904"],
+      ["zoe-pokemon-center-shikari-skus.txt", "100-10001\r\n100-10002"], ["zoe-pokemon-center-valor-skus.txt", "100-10001,100-10002"]]);
     assert.ok(m.files.every((f) => /^text\/plain/.test(f.type)));
     assert.deepEqual(m.allowed_mentions, { parse: [] });
     const row = sendRow(zoeKey);
@@ -5207,35 +5225,38 @@ try {
     assert.deepEqual([r.body.counts, r.body.sig], [{ target: 2 }, sigOf({ target: ["88897899", "1011407490"] })]);
     const m = sendPosts(before);
     assert.equal(m.length, 1);
-    assert.equal(m[0].content, `🎯 **Zoë Sample** sent their Interests: Target 2${zoeTail()}`, "only the stores with picks");
-    assert.deepEqual(m[0].files.map((f) => [f.name, f.text]), [["Zoe-Sample-target-shikari-skus.txt", "88897899\r\n1011407490"], ["Zoe-Sample-target-valor-skus.txt", "88897899,1011407490"]]);
+    assert.equal(m[0].content, `🎯 **@zoe** sent their Interests: Target 2${zoeTail()}`, "only the stores with picks");
+    assert.deepEqual(m[0].files.map((f) => [f.name, f.text]), [["zoe-target-shikari-skus.txt", "88897899\r\n1011407490"], ["zoe-target-valor-skus.txt", "88897899,1011407490"]]);
     assert.equal(sendRow(zoeKey).n, 2);
     zoeLast = { at: r.body.at, sig: r.body.sig };
     assert.deepEqual((await iGet(zoeKey)).body.sent, zoeLast);
   });
-  await test("interests send: files named as a batch names them: the name typed, else the Discord name, else the license", async () => {
-    // With the same name and picks, this file and a batch's SKU file are the same; a batch's SKUs don't count as a send.
+  await test("interests send: named after the Discord name whatever is typed (2026-12-12), as a batch is; a key made by hand by the name typed, else the license", async () => {
+    // With the same picks, this file and a batch's SKU file are the same but for whose they are; a batch's SKUs don't count
+    // as a send.
     const before = webhookPosts.length;
     const r = await sendI(zoeKey, { name: "Gina", interests: { target: ["1011407490", "88897898"] } });
     assert.equal(r.status, 200, JSON.stringify(r.body));
     const mine = sendPosts(before)[0];
-    assert.equal(mine.content, `🎯 **Gina** sent their Interests: Target 2${zoeTail()}`);
+    assert.equal(mine.content, `🎯 **@zoe** sent their Interests: Target 2${zoeTail()}`);
     const batch = await iSubmit([iFile("Target", "target", ["Gina Send1"])], { interests: { target: ["1011407490", "88897898"] } });
-    assert.deepEqual(mine.files.map((f) => [f.name, f.text, f.type]), batch.files.filter((f) => f.name.endsWith("-skus.txt")).map((f) => [f.name, f.text, f.type]));
-    assert.deepEqual(mine.files.map((f) => f.name), ["Gina-target-shikari-skus.txt", "Gina-target-valor-skus.txt"]);
+    const skuOf = (fs) => fs.filter((f) => f.name.endsWith("-skus.txt")).map((f) => [f.name.replace(/^[^-]+-/, ""), f.text, f.type]);
+    assert.deepEqual(skuOf(mine.files), skuOf(batch.files));
+    assert.deepEqual(mine.files.map((f) => f.name), ["zoe-target-shikari-skus.txt", "zoe-target-valor-skus.txt"]);
+    assert.deepEqual(batch.files.filter((f) => f.name.endsWith("-skus.txt")).map((f) => f.name), ["gina-target-shikari-skus.txt", "gina-target-valor-skus.txt"], "the batch's by its own Discord name");
     assert.equal(sendRow(ginaKey), null, "slot batches send their SKUs as before, and don't count here");
-    // No name: their Discord name, with the license on the line under it.
+    // No name: the same.
     const b2 = webhookPosts.length;
     assert.equal((await sendI(zoeKey, { interests: { pokemoncenter: ["100-10002"] } })).status, 200);
     const m2 = sendPosts(b2)[0];
-    assert.equal(m2.content, `🎯 **zoe** sent their Interests: Pokémon Center 1\n-# license …${zoeKey.slice(-4)}`);
+    assert.equal(m2.content, `🎯 **@zoe** sent their Interests: Pokémon Center 1\n-# license …${zoeKey.slice(-4)}`);
     assert.deepEqual(m2.files.map((f) => [f.name, f.text]), [["zoe-pokemon-center-shikari-skus.txt", "100-10002"], ["zoe-pokemon-center-valor-skus.txt", "100-10002"]], "one SKU: no comma");
-    // Markdown in a name shows as typed, and a name is 60 characters at most, as a batch's.
+    // A name with markdown in it changes nothing for a Discord key.
     const b3 = webhookPosts.length, long = "Sam_*Sample*_" + "x".repeat(80);
     assert.equal((await sendI(zoeKey, { name: long, interests: { target: ["88897904"] } })).status, 200);
     const m3 = sendPosts(b3)[0];
-    assert.equal(m3.content, "🎯 **Sam\\_\\*Sample\\*\\_" + "x".repeat(47) + "** sent their Interests: Target 1" + zoeTail());
-    assert.deepEqual(m3.files.map((f) => f.name), ["Sam-Sample-" + "x".repeat(19) + "-target-shikari-skus.txt", "Sam-Sample-" + "x".repeat(19) + "-target-valor-skus.txt"]);
+    assert.equal(m3.content, "🎯 **@zoe** sent their Interests: Target 1" + zoeTail());
+    assert.deepEqual(m3.files.map((f) => f.name), ["zoe-target-shikari-skus.txt", "zoe-target-valor-skus.txt"]);
     // A key made by hand has no Discord name: the license, and nothing more to tell it by.
     const b4 = webhookPosts.length;
     const h = await sendI(GH_KEY, { interests: { target: ["88897899"] } });
@@ -5244,6 +5265,12 @@ try {
     assert.equal(m4.content, "🎯 **license …KEY2** sent their Interests: Target 1");
     assert.deepEqual(m4.files.map((f) => [f.name, f.text]), [["license-KEY2-target-shikari-skus.txt", "88897899"], ["license-KEY2-target-valor-skus.txt", "88897899"]]);
     assert.deepEqual((await iGet(GH_KEY)).body.sent, { at: h.body.at, sig: sigOf({ target: ["88897899"] }) }, "each license its own");
+    // With a name typed: that name, markdown shown as typed and 60 characters at most, as a batch's, the license under it.
+    const b5 = webhookPosts.length;
+    assert.equal((await sendI(GH_KEY, { name: long, interests: { target: ["88897904"] } })).status, 200);
+    const m5 = sendPosts(b5)[0];
+    assert.equal(m5.content, "🎯 **Sam\\_\\*Sample\\*\\_" + "x".repeat(47) + "** sent their Interests: Target 1\n-# license …KEY2");
+    assert.deepEqual(m5.files.map((f) => f.name), ["Sam-Sample-" + "x".repeat(19) + "-target-shikari-skus.txt", "Sam-Sample-" + "x".repeat(19) + "-target-valor-skus.txt"]);
     assert.equal(sendRow(zoeKey).n, 5);
     zoeLast = (await iGet(zoeKey)).body.sent;
     assert.equal(zoeLast.sig, sigOf({ target: ["88897904"] }));
@@ -5256,7 +5283,7 @@ try {
     assert.equal(r.body.sig, createHash("sha256").update("{}").digest("hex").slice(0, 16));
     const posts = sendPosts(before);
     assert.equal(posts.length, 1);
-    assert.equal(posts[0].content, `🎯 **Zoë Sample** cleared their Interests: no products picked${zoeTail()}`);
+    assert.equal(posts[0].content, `🎯 **@zoe** cleared their Interests: no products picked${zoeTail()}`);
     assert.deepEqual(posts[0].files, [], "no file");
     zoeLast = { at: r.body.at, sig: r.body.sig };
     // `interests` that isn't right, or names only SKUs and stores the list doesn't have, is none ticked: the same again.
@@ -5378,9 +5405,9 @@ try {
     const s = await ySubmit(files, { interests: { target: ["88897898"], pokemoncenter: ["100-10001"] }, stores: [{ name: "Target", n: 3 }, { name: "Pokémon Center", n: 1 }] });
     yBatches.push(s.d.id);
     assert.equal(s.posts.length, 2, "11 files: two messages");
-    assert.deepEqual(s.files.map((f) => f.name), ["Yuri-target-aycd.json", "Yuri-target-shikari.csv", "Yuri-target-logins.txt", "Yuri-target-imap.txt", "Yuri-target-shikari-skus.txt",
-      "Yuri-target-valor-skus.txt", "Yuri-pokemon-center-aycd.json", "Yuri-pokemon-center-shikari.csv", "Yuri-pokemon-center-imap.txt", "Yuri-pokemon-center-shikari-skus.txt",
-      "Yuri-pokemon-center-valor-skus.txt"]);
+    assert.deepEqual(s.files.map((f) => f.name), ["yuri-target-aycd.json", "yuri-target-shikari.csv", "yuri-target-logins.txt", "yuri-target-imap.txt", "yuri-target-shikari-skus.txt",
+      "yuri-target-valor-skus.txt", "yuri-pokemon-center-aycd.json", "yuri-pokemon-center-shikari.csv", "yuri-pokemon-center-imap.txt", "yuri-pokemon-center-shikari-skus.txt",
+      "yuri-pokemon-center-valor-skus.txt"]);
     const im = s.files.filter((f) => f.name.endsWith("-imap.txt"));
     assert.deepEqual(im.map((f) => f.text), [tgtImap, pcImap], "exactly as sent");
     assert.ok(im.every((f) => /^text\/plain/.test(f.type)));
@@ -5397,10 +5424,10 @@ try {
   await test("inbox access: Pokémon Center alone gets one with no logins file; a batch without any says nothing of it", async () => {
     const pc = await ySubmit([yFile("Pokémon Center", "pokemoncenter", ["Yuri Five"]), yFile("Pokémon Center", "pokemoncenter", null, "imap", pcImap)], { stores: [{ name: "Pokémon Center", n: 1 }] });
     yBatches.push(pc.d.id);
-    assert.deepEqual(pc.files.map((f) => f.name), ["Yuri-pokemon-center-aycd.json", "Yuri-pokemon-center-shikari.csv", "Yuri-pokemon-center-imap.txt"]);
+    assert.deepEqual(pc.files.map((f) => f.name), ["yuri-pokemon-center-aycd.json", "yuri-pokemon-center-shikari.csv", "yuri-pokemon-center-imap.txt"]);
     assert.ok(pc.posts[0].content.includes("\n-# Per store: its profiles for AYCD (.json) and Shikari (.csv), and the inbox access for its slots on the buyer's own accounts (email:app password, .txt).\n"), pc.posts[0].content);
     const none = await ySubmit([yFile("Target", "target", ["Yuri Six"]), yFile("Target", "target", null, "logins", "six.target@example.com:Store-Pw-6")], { stores: [{ name: "Target", n: 1 }] });
-    assert.deepEqual(none.files.map((f) => f.name), ["Yuri-target-aycd.json", "Yuri-target-shikari.csv", "Yuri-target-logins.txt"]);
+    assert.deepEqual(none.files.map((f) => f.name), ["yuri-target-aycd.json", "yuri-target-shikari.csv", "yuri-target-logins.txt"]);
     assert.ok(none.posts[0].content.includes("\n-# Per store: its profiles for AYCD (.json) and Shikari (.csv), with its logins (email:password, .txt) in the same order.\n"), none.posts[0].content);
   });
   await test("inbox access: a password with colons and spaces, and a line break at the end, are fine", async () => {
@@ -5456,10 +5483,10 @@ try {
     const s = await ySubmit(files, { interests: { target: ["88897898"] } });
     yBatches.push(s.d.id);
     assert.deepEqual(s.posts.map((m) => m.files.map((f) => f.name)), [
-      ["Yuri-walmart-aycd.json", "Yuri-walmart-shikari.csv", "Yuri-walmart-logins.txt", "Yuri-walmart-imap.txt", "Yuri-best-buy-aycd.json", "Yuri-best-buy-shikari.csv",
-        "Yuri-best-buy-logins.txt", "Yuri-best-buy-imap.txt", "Yuri-target-aycd.json", "Yuri-target-shikari.csv"],
-      ["Yuri-target-logins.txt", "Yuri-target-imap.txt", "Yuri-target-shikari-skus.txt", "Yuri-target-valor-skus.txt"]]);
-    assert.match(s.posts[1].content, /^-# More files for the batch from \*\*Yuri\*\* · @yuri · license …\w{4} \(11–14 of 14\)\.$/);
+      ["yuri-walmart-aycd.json", "yuri-walmart-shikari.csv", "yuri-walmart-logins.txt", "yuri-walmart-imap.txt", "yuri-best-buy-aycd.json", "yuri-best-buy-shikari.csv",
+        "yuri-best-buy-logins.txt", "yuri-best-buy-imap.txt", "yuri-target-aycd.json", "yuri-target-shikari.csv"],
+      ["yuri-target-logins.txt", "yuri-target-imap.txt", "yuri-target-shikari-skus.txt", "yuri-target-valor-skus.txt"]]);
+    assert.match(s.posts[1].content, /^-# More files for the batch from \*\*@yuri\*\* · license …\w{4} \(11–14 of 14\)\.$/);
     assert.deepEqual(s.files.filter((f) => f.name.endsWith("-imap.txt")).map((f) => f.text), ["w.inbox@example.com:" + Y_PW[0], "b.inbox@example.com:" + Y_PW[0], "t.inbox@example.com:" + Y_PW[0]]);
   });
   await test("inbox access: counted in the batch's bytes, and kept nowhere in the database", async () => {
@@ -5552,8 +5579,8 @@ try {
     const s = await ySubmit(files, { name: "Sam Sample", interests: { target: ["88897898"] }, stores: [{ name: "Target", n: 2 }, { name: "Costco", n: 2 }] });
     yBatches.push(s.d.id);
     assert.equal(s.posts.length, 1);
-    assert.deepEqual(s.files.map((f) => f.name), ["Sam-Sample-target-aycd.json", "Sam-Sample-target-shikari.csv", "Sam-Sample-target-logins.txt", "Sam-Sample-target-imap.txt",
-      "Sam-Sample-target-shikari-skus.txt", "Sam-Sample-target-valor-skus.txt", "Sam-Sample-costco-profile-stellar.json", "Sam-Sample-costco-profile-hayha.Hayha", "Sam-Sample-costco-logins.txt"],
+    assert.deepEqual(s.files.map((f) => f.name), ["yuri-target-aycd.json", "yuri-target-shikari.csv", "yuri-target-logins.txt", "yuri-target-imap.txt",
+      "yuri-target-shikari-skus.txt", "yuri-target-valor-skus.txt", "yuri-costco-profile-stellar.json", "yuri-costco-profile-hayha.Hayha", "yuri-costco-logins.txt"],
       "no Costco Shikari CSV or imap file; Target's still there");
     const hay = s.files.find((f) => f.name.endsWith("-hayha.Hayha"));
     assert.equal(hayhaFixed(hay.text), coHayha("Sam Q Sample", true), "exactly as the page's HayhaAIO 2.0 export, with the app's name on card and Only one checkout");
@@ -5561,18 +5588,18 @@ try {
     assert.match(hay.type, /^application\/octet-stream/);
     // Costco's Stellar file in its AYCD list's place: exactly as the page's StellarAIO export, with the app's name on card and
     // Only one checkout, a JSON list with 2-space indents and no line break at the end; no Costco AYCD file goes.
-    const st = s.files.find((f) => f.name === "Sam-Sample-costco-profile-stellar.json");
+    const st = s.files.find((f) => f.name === "yuri-costco-profile-stellar.json");
     assert.equal(st.text, coStellar("Sam Q Sample", true), "as the page's StellarAIO export");
     assert.ok(!st.text.endsWith("\n") && st.text.startsWith("[\n  {\n    \"profileName\": "), "Stellar's layout");
     assert.match(st.type, /^application\/json/);
     assert.ok(!s.files.some((f) => /costco.*aycd/.test(f.name)), "no Costco AYCD list");
-    assert.equal(s.files.find((f) => f.name === "Sam-Sample-target-aycd.json").text.includes('"onlyCheckoutOnce"'), true, "Target's AYCD list as before");
+    assert.equal(s.files.find((f) => f.name === "yuri-target-aycd.json").text.includes('"onlyCheckoutOnce"'), true, "Target's AYCD list as before");
     assert.deepEqual(s.files.filter((f) => /-(logins|imap)\.txt$/.test(f.name)).map((f) => [f.name, f.text]),
-      [["Sam-Sample-target-logins.txt", tgtLogins], ["Sam-Sample-target-imap.txt", tgtImap], ["Sam-Sample-costco-logins.txt", coLogins4]],
+      [["yuri-target-logins.txt", tgtLogins], ["yuri-target-imap.txt", tgtImap], ["yuri-costco-logins.txt", coLogins4]],
       "Target's as sent; Costco's logins with each line's inbox");
     assert.equal(shikariOf(s).length, 1, "only Target's Shikari CSV");
     const m = s.posts[0].content;
-    assert.ok(m.startsWith(`📦 **4 slots** from **Sam Sample** · @yuri · license …${yuriKey.slice(-4)}\nTarget 2 · Costco 2\n`), m);
+    assert.ok(m.startsWith(`📦 **4 slots** from **@yuri** · license …${yuriKey.slice(-4)}\nTarget 2 · Costco 2\n`), m);
     assert.ok(m.includes(`\n-# Per store: its profiles for AYCD (.json) and Shikari (.csv), Costco's for Stellar (.json) and Hayha (.Hayha), with its logins (email:password, .txt; Costco's as ${CO_LINE}) in the same order, and the inbox access for its slots on the buyer's own accounts (email:app password, .txt).\n⏳ **Pending your approval** · [Approve or decline](`), m);
     for (const x of [...Y_PW, "Costco-Pw-1"]) assert.ok(!m.includes(x), "never in the message: " + x);
   });
@@ -5580,14 +5607,14 @@ try {
     // From a page before 1.9.147: no imap file, so every line's inbox fields are empty.
     const s = await ySubmit([coFile("profiles", coCsv), coFile("aycd", JSON.stringify(coAycd)), { store: "Costco", kind: "logins", text: coLogins }], { name: "Sam Sample", stores: [{ name: "Costco", n: 2 }] });
     yBatches.push(s.d.id);
-    assert.deepEqual(s.files.map((f) => f.name), ["Sam-Sample-costco-profile-stellar.json", "Sam-Sample-costco-profile-hayha.Hayha", "Sam-Sample-costco-logins.txt"]);
+    assert.deepEqual(s.files.map((f) => f.name), ["yuri-costco-profile-stellar.json", "yuri-costco-profile-hayha.Hayha", "yuri-costco-logins.txt"]);
     assert.equal(s.files[2].text, "sam.c1@example.com:::Costco-Pw-1::::::\r\nsam.c2@example.com:::Costco-Pw-2::::::");
     assert.ok(s.posts[0].content.includes(`\n-# Per store: its profiles for Stellar (.json) and Hayha (.Hayha), with its logins (${CO_LINE}, .txt) in the same order.\n`), s.posts[0].content);
     // With its imap file (1.9.147–1.9.158): the same message (no inbox access file goes), and the imap file not counted.
     const t = await ySubmit([coFile("profiles", coCsv), coFile("aycd", JSON.stringify(coAycd)), { store: "Costco", kind: "logins", text: coLogins }, coFile("imap", coImap)],
       { name: "Sam Sample", stores: [{ name: "Costco", n: 2 }] });
     yBatches.push(t.d.id);
-    assert.deepEqual(t.files.map((f) => f.name), ["Sam-Sample-costco-profile-stellar.json", "Sam-Sample-costco-profile-hayha.Hayha", "Sam-Sample-costco-logins.txt"]);
+    assert.deepEqual(t.files.map((f) => f.name), ["yuri-costco-profile-stellar.json", "yuri-costco-profile-hayha.Hayha", "yuri-costco-logins.txt"]);
     assert.equal(t.files[2].text, coLogins4);
     assert.ok(t.posts[0].content.includes(`\n-# Per store: its profiles for Stellar (.json) and Hayha (.Hayha), with its logins (${CO_LINE}, .txt) in the same order.\n`), t.posts[0].content);
     const subs = (await (await admin("/admin/submissions")).json()).submissions;
@@ -5598,7 +5625,7 @@ try {
     for (const co of [{ store: "Costco" }, { store: "Costco", storeKey: "costco" }, { store: "costco", storeKey: "other:costco" }]) {
       const s = await ySubmit([{ ...co, kind: "profiles", text: coCsv }], { name: "Sam Sample", stores: [{ name: co.store, n: 2 }] });
       yBatches.push(s.d.id);
-      assert.deepEqual(s.files.map((f) => f.name), ["Sam-Sample-costco-profile-stellar.json", "Sam-Sample-costco-profile-hayha.Hayha"], JSON.stringify(co));
+      assert.deepEqual(s.files.map((f) => f.name), ["yuri-costco-profile-stellar.json", "yuri-costco-profile-hayha.Hayha"], JSON.stringify(co));
       assert.equal(hayhaFixed(s.files[1].text), coHayha("Sam Sample", false), JSON.stringify(co));
       assert.equal(s.files[0].text, coStellar("Sam Sample", false), JSON.stringify(co) + ": the type by the card's number");
       assert.ok(s.posts[0].content.includes("\n-# Per store: its profiles for Stellar (.json) and Hayha (.Hayha).\n"), s.posts[0].content);
@@ -5606,7 +5633,7 @@ try {
     // Pokémon Center, Walmart and a store typed as something else keep their Shikari CSV.
     const s = await ySubmit([yFile("Walmart", "walmart", ["Yuri W2"]), yFile("Costco Wholesale", "other:costco wholesale", ["Yuri X2"])], { stores: [{ name: "Walmart", n: 1 }, { name: "Costco Wholesale", n: 1 }] });
     yBatches.push(s.d.id);
-    assert.deepEqual(s.files.map((f) => f.name), ["Yuri-walmart-aycd.json", "Yuri-walmart-shikari.csv", "Yuri-costco-wholesale-aycd.json", "Yuri-costco-wholesale-shikari.csv"]);
+    assert.deepEqual(s.files.map((f) => f.name), ["yuri-walmart-aycd.json", "yuri-walmart-shikari.csv", "yuri-costco-wholesale-aycd.json", "yuri-costco-wholesale-shikari.csv"]);
   });
 
   console.log("\nCostco's logins with their inbox access (2026-11-19)");
@@ -5620,7 +5647,7 @@ try {
   const cSend = (files, extra = {}) => ySend(files, { key: coraKey, name: "Cora", ...extra });
   const coNames = (n) => Array.from({ length: n }, (_, i) => `Co N${i + 1}`);
   const coLog = (text, o = {}) => ({ store: "Costco", kind: "logins", text, ...o });
-  const coText = (s) => (s.files.find((f) => f.name === "Cora-costco-logins.txt") || {}).text;
+  const coText = (s) => (s.files.find((f) => f.name === "cora-costco-logins.txt") || {}).text;
   await test("Costco logins: a license for these tests", async () => { coraKey = await newKey("cora"); });
   await test("Costco logins: from a page before 1.9.159, each email:password line takes the first imap line of its mailbox (the same address, a +tag, Gmail's dots and googlemail.com, any case, two logins on one inbox), else none", async () => {
     const logins = ["same.addr@example.com:Pw-1", "kim+costco@example.com:Pw-2", "J.Doe.Sample+co@gmail.com:Pw-3", "UPPER@EXAMPLE.COM:Pw:4",
@@ -5629,7 +5656,7 @@ try {
       "upper@example.com:app:4", "share@example.org:app-6", "dotted@example.net:app-8"].join("\r\n");
     // Sent with the imap file before the logins file, as an order the worker puts right.
     const s = await cSubmit([yFile("Costco", "costco", coNames(8)), coFile("imap", imap), coLog(logins)], { stores: [{ name: "Costco", n: 8 }] });
-    assert.deepEqual(s.files.map((f) => f.name), ["Cora-costco-profile-stellar.json", "Cora-costco-profile-hayha.Hayha", "Cora-costco-logins.txt"], "no imap file");
+    assert.deepEqual(s.files.map((f) => f.name), ["cora-costco-profile-stellar.json", "cora-costco-profile-hayha.Hayha", "cora-costco-logins.txt"], "no imap file");
     assert.equal(coText(s), [
       "same.addr@example.com:::Pw-1:::same.addr@example.com:::app-one",      // the first line for that mailbox
       "kim+costco@example.com:::Pw-2:::kim@example.com:::app two",           // a +tag
@@ -5644,7 +5671,7 @@ try {
     for (const x of ["app-one", "Pw-1", "lonely@example.com"]) assert.ok(!s.posts[0].content.includes(x), "never in the message: " + x);
     // With no imap file at all (a page before 1.9.147), and LF line breaks with one at the end, kept as they are.
     const t = await cSubmit([yFile("Costco", "costco", coNames(2)), coLog("one.co@example.com:Pw-1\ntwo.co@example.com:Pw-2\n")], { stores: [{ name: "Costco", n: 2 }] });
-    assert.deepEqual(t.files.map((f) => f.name), ["Cora-costco-profile-stellar.json", "Cora-costco-profile-hayha.Hayha", "Cora-costco-logins.txt"]);
+    assert.deepEqual(t.files.map((f) => f.name), ["cora-costco-profile-stellar.json", "cora-costco-profile-hayha.Hayha", "cora-costco-logins.txt"]);
     assert.equal(coText(t), "one.co@example.com:::Pw-1::::::\ntwo.co@example.com:::Pw-2::::::\n");
   });
   await test("Costco logins: from page 1.9.159 (fmt imap4) they go byte for byte, empty inbox fields too; a line without ::: (as an assigned account's) gets its inbox; Target's imap file in the batch still goes, Costco's never", async () => {
@@ -5652,30 +5679,30 @@ try {
     const files = [yFile("Target", "target", ["Yuri One", "Yuri Two"]), yFile("Target", "target", null, "logins", tgtLogins), yFile("Target", "target", null, "imap", tgtImap),
       yFile("Costco", "costco", coNames(3)), coLog(four, { fmt: "imap4" })];
     const s = await cSubmit(files, { stores: [{ name: "Target", n: 2 }, { name: "Costco", n: 3 }] });
-    assert.deepEqual(s.files.map((f) => f.name), ["Cora-target-aycd.json", "Cora-target-shikari.csv", "Cora-target-logins.txt", "Cora-target-imap.txt",
-      "Cora-costco-profile-stellar.json", "Cora-costco-profile-hayha.Hayha", "Cora-costco-logins.txt"]);
+    assert.deepEqual(s.files.map((f) => f.name), ["cora-target-aycd.json", "cora-target-shikari.csv", "cora-target-logins.txt", "cora-target-imap.txt",
+      "cora-costco-profile-stellar.json", "cora-costco-profile-hayha.Hayha", "cora-costco-logins.txt"]);
     assert.equal(coText(s), four, "exactly as sent");
-    assert.deepEqual(s.files.filter((f) => f.name.startsWith("Cora-target-") && f.name.endsWith(".txt")).map((f) => f.text), [tgtLogins, tgtImap], "Target's as before");
+    assert.deepEqual(s.files.filter((f) => f.name.startsWith("cora-target-") && f.name.endsWith(".txt")).map((f) => f.text), [tgtLogins, tgtImap], "Target's as before");
     assert.ok(s.posts[0].content.includes("\n-# Per store: its profiles for AYCD (.json) and Shikari (.csv), Costco's for Stellar (.json) and Hayha (.Hayha), with its logins (email:password, .txt; Costco's as email:::password:::imap email:::app password) in the same order, and the inbox access for its slots on the buyer's own accounts (email:app password, .txt).\n"), s.posts[0].content);
     // A line without ::: (assignAccounts adds email:password ones) is written the same way, and a Costco imap file (which page
     // 1.9.159 never sends) gives it its inbox and isn't posted; the lines already written stay as they are.
     const t = await cSubmit([yFile("Costco", "costco", coNames(4)), coLog(four + "\r\nadded@example.com:Added-Pw", { fmt: "imap4" }),
       coFile("imap", `added@example.com:${Y_PW[1]}\r\none.co@example.com:another-app-pw`)], { stores: [{ name: "Costco", n: 4 }] });
-    assert.deepEqual(t.files.map((f) => f.name), ["Cora-costco-profile-stellar.json", "Cora-costco-profile-hayha.Hayha", "Cora-costco-logins.txt"]);
+    assert.deepEqual(t.files.map((f) => f.name), ["cora-costco-profile-stellar.json", "cora-costco-profile-hayha.Hayha", "cora-costco-logins.txt"]);
     assert.equal(coText(t), `${four}\r\nadded@example.com:::Added-Pw:::added@example.com:::${Y_PW[1]}`);
     assert.ok(!t.files.some((f) => f.text.includes("another-app-pw")));
   });
   await test("Costco logins: with Pokémon Center, its imap file goes and Costco's doesn't; a store typed as Costco Wholesale keeps email:password", async () => {
     const s = await cSubmit([yFile("Pokémon Center", "pokemoncenter", ["Yuri Four"]), yFile("Pokémon Center", "pokemoncenter", null, "imap", pcImap),
       yFile("Costco", "costco", coNames(2)), coLog(coLogins), coFile("imap", coImap)], { stores: [{ name: "Pokémon Center", n: 1 }, { name: "Costco", n: 2 }] });
-    assert.deepEqual(s.files.map((f) => f.name), ["Cora-pokemon-center-aycd.json", "Cora-pokemon-center-shikari.csv", "Cora-pokemon-center-imap.txt",
-      "Cora-costco-profile-stellar.json", "Cora-costco-profile-hayha.Hayha", "Cora-costco-logins.txt"]);
+    assert.deepEqual(s.files.map((f) => f.name), ["cora-pokemon-center-aycd.json", "cora-pokemon-center-shikari.csv", "cora-pokemon-center-imap.txt",
+      "cora-costco-profile-stellar.json", "cora-costco-profile-hayha.Hayha", "cora-costco-logins.txt"]);
     assert.deepEqual([s.files[2].text, coText(s)], [pcImap, coLogins4]);
     assert.ok(s.posts[0].content.includes("\n-# Per store: its profiles for AYCD (.json) and Shikari (.csv), Costco's for Stellar (.json) and Hayha (.Hayha), with its logins (email:::password:::imap email:::app password, .txt) in the same order (none for Pokémon Center), and the inbox access for its slots on the buyer's own accounts (email:app password, .txt).\n"), s.posts[0].content);
     const w = await cSubmit([yFile("Costco Wholesale", "other:costco wholesale", ["Yuri X3"]), coLog("x3.cw@example.com:Cw-Pw", { store: "Costco Wholesale" }),
       yFile("Costco Wholesale", "other:costco wholesale", null, "imap", `x3.cw@example.com:${Y_PW[0]}`)], { stores: [{ name: "Costco Wholesale", n: 1 }] });
-    assert.deepEqual(w.files.map((f) => [f.name, f.name.endsWith(".txt") ? f.text : ""]), [["Cora-costco-wholesale-aycd.json", ""], ["Cora-costco-wholesale-shikari.csv", ""],
-      ["Cora-costco-wholesale-logins.txt", "x3.cw@example.com:Cw-Pw"], ["Cora-costco-wholesale-imap.txt", `x3.cw@example.com:${Y_PW[0]}`]]);
+    assert.deepEqual(w.files.map((f) => [f.name, f.name.endsWith(".txt") ? f.text : ""]), [["cora-costco-wholesale-aycd.json", ""], ["cora-costco-wholesale-shikari.csv", ""],
+      ["cora-costco-wholesale-logins.txt", "x3.cw@example.com:Cw-Pw"], ["cora-costco-wholesale-imap.txt", `x3.cw@example.com:${Y_PW[0]}`]]);
     assert.ok(w.posts[0].content.includes("\n-# Per store: its profiles for AYCD (.json) and Shikari (.csv), with its logins (email:password, .txt) in the same order, and the inbox access for its slots on the buyer's own accounts (email:app password, .txt).\n"), w.posts[0].content);
   });
   await test("Costco logins: Costco's imap file isn't one of Discord's 10 a message, nor in the batch's bytes", async () => {
@@ -5685,8 +5712,8 @@ try {
       yFile("Costco", "costco", coNames(2)), coLog(coLogins), coFile("imap", coImap)];
     const s = await cSubmit(files);
     assert.equal(s.posts.length, 1);
-    assert.deepEqual(s.files.map((f) => f.name), ["Cora-walmart-aycd.json", "Cora-walmart-shikari.csv", "Cora-walmart-logins.txt", "Cora-walmart-imap.txt",
-      "Cora-target-aycd.json", "Cora-target-shikari.csv", "Cora-target-logins.txt", "Cora-costco-profile-stellar.json", "Cora-costco-profile-hayha.Hayha", "Cora-costco-logins.txt"]);
+    assert.deepEqual(s.files.map((f) => f.name), ["cora-walmart-aycd.json", "cora-walmart-shikari.csv", "cora-walmart-logins.txt", "cora-walmart-imap.txt",
+      "cora-target-aycd.json", "cora-target-shikari.csv", "cora-target-logins.txt", "cora-costco-profile-stellar.json", "cora-costco-profile-hayha.Hayha", "cora-costco-logins.txt"]);
     assert.equal(coText(s), coLogins4);
     // The same batch without Costco's imap file: its bytes differ only by what that file put in its logins file.
     const t = await cSubmit(files.slice(0, -1));
@@ -5706,8 +5733,8 @@ try {
       const at = Date.now(), r = await cSend([co, coLog(text), im]), ms = Date.now() - at;
       assert.equal(r.status, 200, what + ": " + (r.status === 200 ? "" : await r.text()));
       assert.ok(ms < 3000, `${what}: answered in ${ms} ms`);
-      const post = webhookPosts.findLast((m) => m.files.some((f) => f.name === "Cora-costco-logins.txt"));
-      assert.ok(check(post.files.find((f) => f.name === "Cora-costco-logins.txt").text), what);
+      const post = webhookPosts.findLast((m) => m.files.some((f) => f.name === "cora-costco-logins.txt"));
+      assert.ok(check(post.files.find((f) => f.name === "cora-costco-logins.txt").text), what);
     }
     // Its imap file is checked as any store's: a long one is refused at once.
     for (const [what, text] of [["line breaks, then a letter", "\n".repeat(400000) + "x"], ["a dotted domain with no colon", "a@" + "a.".repeat(200000)]]) {
@@ -5757,12 +5784,12 @@ try {
       one(rows[5], "TX", "5125550106", pay("Nora None", "", "", "", "", ""), false),
     ], null, 2);
     const s = await cSubmit([coFile("profiles", csv), coFile("aycd", JSON.stringify(list))], { stores: [{ name: "Costco", n: 6 }] });
-    assert.deepEqual(s.files.map((f) => f.name), ["Cora-costco-profile-stellar.json", "Cora-costco-profile-hayha.Hayha"]);
+    assert.deepEqual(s.files.map((f) => f.name), ["cora-costco-profile-stellar.json", "cora-costco-profile-hayha.Hayha"]);
     assert.equal(s.files[0].text, want(true));
     assert.ok(s.posts[0].content.includes("\n-# Per store: its profiles for Stellar (.json) and Hayha (.Hayha).\n"), s.posts[0].content);
     // A page before 1.9.87 (no list), with an empty row after the slots: the type by the card's number, the billing name.
     const t = await cSubmit([coFile("profiles", csv + "\r\n,,,\r\n")], { stores: [{ name: "Costco", n: 6 }] });
-    assert.deepEqual(t.files.map((f) => f.name), ["Cora-costco-profile-stellar.json", "Cora-costco-profile-hayha.Hayha"]);
+    assert.deepEqual(t.files.map((f) => f.name), ["cora-costco-profile-stellar.json", "cora-costco-profile-hayha.Hayha"]);
     assert.equal(t.files[0].text, want(false));
     for (const x of [s, t]) assert.equal(JSON.parse(x.files[1].text).length, 6, "the Hayha file has the same rows");
   });
