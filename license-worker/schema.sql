@@ -773,3 +773,42 @@ CREATE TABLE IF NOT EXISTS terms_asks (
   created_at INTEGER NOT NULL
 );
 CREATE INDEX IF NOT EXISTS terms_asks_created ON terms_asks (created_at);
+
+-- The owner's master list (2026-12-12): each Costco batch posted to the channel, sealed for the owner's collecting key
+-- (only the owner's FAFO can open it), counted once approved (`ok`); and a buyer's FAFO's approved Costco slots from before
+-- (kind 'backfill', id 'bf:' + key_hash, one per license). `key_pub` is the key it was sealed for.
+CREATE TABLE IF NOT EXISTS master_items (
+  id         TEXT PRIMARY KEY,
+  kind       TEXT NOT NULL,
+  key_hash   TEXT NOT NULL,
+  label      TEXT NOT NULL DEFAULT '',
+  key_pub    TEXT NOT NULL,
+  sealed     TEXT NOT NULL,
+  slots      INTEGER NOT NULL,
+  sig        TEXT NOT NULL DEFAULT '',
+  ok         INTEGER NOT NULL DEFAULT 0,
+  created_at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS master_items_key ON master_items (key_hash);
+-- Costco slots pulled: a hash of the buyer and the profile's name, never the name.
+CREATE TABLE IF NOT EXISTS master_pulls (
+  key_hash TEXT NOT NULL,
+  h        TEXT NOT NULL,
+  at       INTEGER NOT NULL,
+  PRIMARY KEY (key_hash, h, at)
+);
+-- What changed (approve, pull, backfill), for "Since the last list" and to post once things go quiet.
+CREATE TABLE IF NOT EXISTS master_events (
+  id       TEXT PRIMARY KEY,
+  at       INTEGER NOT NULL,
+  kind     TEXT NOT NULL,
+  key_hash TEXT NOT NULL,
+  label    TEXT NOT NULL DEFAULT '',
+  n        INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS master_events_at ON master_events (at);
+-- off ('1' when the owner turned it off), since, posted_upto, posted_at, posted_slots, posted_buyers.
+CREATE TABLE IF NOT EXISTS master_state (
+  k TEXT PRIMARY KEY,
+  v TEXT NOT NULL
+);

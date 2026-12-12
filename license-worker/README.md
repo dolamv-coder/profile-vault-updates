@@ -565,6 +565,27 @@ a `.txt` file, with a count per store in the message.
 - It needs no new secrets: it uses the same `DISCORD_WEBHOOK_URL`. It does need the `pulls` table,
   which `npm run db:init` adds (running it again is safe) and the deploy Action adds on its own.
 
+## Your master list (FAFO 1.9.171, Costco)
+
+Your own FAFO (the one that sends order alerts) keeps one list of every buyer's approved Costco slots that are still out, and
+posts it to your channel as five files once things go quiet (5 minutes after an approval or a pull):
+`master-costco-profile-stellar.json`, `master-costco-profile-hayha.Hayha`, `master-costco-logins.txt`
+(email:::password:::imap email:::app password), `master-costco-accounts-stellar.csv` and `master-costco-imap-stellar.csv`, each
+profile named "buyer - profile". Turn it on in FAFO under Settings → Master list: it sends your collecting key to the channel,
+and you confirm its key ID there once.
+
+- This worker can't read the list. Each Costco batch posted to your channel is kept sealed for that key (`master_items`), counted
+  once you approve it and deleted when you decline it. A pull is kept as a hash of the buyer and the profile's name
+  (`master_pulls`), never the name. Approvals, pulls and buyers' sends are noted in `master_events`, and `master_state` holds
+  when it began and what was last posted.
+- Batches from before it began come from each buyer's own FAFO, which sends its approved Costco slots that are still out
+  (`/master/backfill`, sealed the same way, replaced as they change, 40 a day per license). The message names the buyers whose
+  FAFO hasn't yet.
+- Two of your computers post once: the worker claims the changes before posting and gives the claim back if Discord refuses.
+- Turning it off deletes everything kept for it. A batch is kept a year.
+- It needs no new secrets. It needs the `master_items`, `master_pulls`, `master_events` and `master_state` tables, which
+  `npm run db:init` adds (running it again is safe) and the deploy Action adds on its own.
+
 ## Your accounts for Use Assigned Account
 
 A store on a buyer's profile can be set to **Use Assigned Account** (Orbit 1.9.57+): they add no

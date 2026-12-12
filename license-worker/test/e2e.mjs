@@ -5803,6 +5803,245 @@ try {
     assert.deepEqual(hy, st, "as its Hayha file does");
   });
 
+  console.log("\nThe owner's master list (2026-12-12, Costco)");
+  // The owner: "every time a buyer pull a profile back or submits a new profile then a new master list is automatically created
+  // and be send to my discord"; built in the owner's FAFO, approved slots only, Costco first. This worker keeps each Costco batch
+  // sealed for the owner's collecting key and can't read it: the test holds the key's private half to open what it keeps.
+  const mkPair = await crypto.subtle.generateKey({ name: "ECDH", namedCurve: "P-256" }, true, ["deriveBits"]);
+  const mkRaw = new Uint8Array(await crypto.subtle.exportKey("raw", mkPair.publicKey));
+  const mkPub = b64u(mkRaw);
+  const mkOpen = async (code) => {
+    const [tag, e, i, c] = code.split(".");
+    assert.equal(tag, "PVSUB1");
+    const epk = Buffer.from(e, "base64url");
+    const pub = await crypto.subtle.importKey("raw", epk, { name: "ECDH", namedCurve: "P-256" }, false, []);
+    const bits = await crypto.subtle.deriveBits({ name: "ECDH", public: pub }, mkPair.privateKey, 256);
+    const hk = await crypto.subtle.importKey("raw", bits, "HKDF", false, ["deriveKey"]);
+    const key = await crypto.subtle.deriveKey({ name: "HKDF", hash: "SHA-256", salt: epk, info: new TextEncoder().encode("profile-vault-submission-v1") },
+      hk, { name: "AES-GCM", length: 256 }, false, ["decrypt"]);
+    return JSON.parse(new TextDecoder().decode(await crypto.subtle.decrypt({ name: "AES-GCM", iv: Buffer.from(i, "base64url") }, key, Buffer.from(c, "base64url"))));
+  };
+  // The same seal a buyer's FAFO makes for a backfill.
+  const mkSeal = async (payload, pubB64 = mkPub) => {
+    const ECDH = { name: "ECDH", namedCurve: "P-256" };
+    const pub = await crypto.subtle.importKey("raw", Buffer.from(pubB64, "base64url"), ECDH, false, []);
+    const eph = await crypto.subtle.generateKey(ECDH, true, ["deriveBits"]);
+    const epk = new Uint8Array(await crypto.subtle.exportKey("raw", eph.publicKey));
+    const bits = await crypto.subtle.deriveBits({ name: "ECDH", public: pub }, eph.privateKey, 256);
+    const hk = await crypto.subtle.importKey("raw", bits, "HKDF", false, ["deriveKey"]);
+    const key = await crypto.subtle.deriveKey({ name: "HKDF", hash: "SHA-256", salt: epk, info: new TextEncoder().encode("profile-vault-submission-v1") },
+      hk, { name: "AES-GCM", length: 256 }, false, ["encrypt"]);
+    const iv = crypto.getRandomValues(new Uint8Array(12));
+    const ct = new Uint8Array(await crypto.subtle.encrypt({ name: "AES-GCM", iv }, key, new TextEncoder().encode(JSON.stringify(payload))));
+    return "PVSUB1." + [b64u(epk), b64u(iv), b64u(ct)].join(".");
+  };
+  const mkHex = (s) => crypto.subtle.digest("SHA-256", new TextEncoder().encode(s)).then((h) => Buffer.from(h).toString("hex"));
+  const mkStatus = async (key = bobKey) => { const r = await getAuth("/master/status", key); return r.ok ? r.json() : r.status; };
+  const mkFeed = async (key = bobKey) => { const r = await getAuth("/master/feed", key); return r.ok ? r.json() : r.status; };
+  const mkRows = () => dbRows("SELECT id, kind, ok, slots, label, key_pub FROM master_items ORDER BY created_at");
+  const mkFiles = (n = "") => [
+    { name: "master-costco-logins.txt", text: "sam.c1@example.com:::Costco-Pw-1::::::" + n },
+    { name: "master-costco-profile-stellar.json", text: "[]" + n },
+    { name: "master-costco-profile-hayha.Hayha", text: "[]" },
+    { name: "master-costco-accounts-stellar.csv", text: "email;password\r\nsam.c1@example.com;Costco-Pw-1" },
+    { name: "master-costco-imap-stellar.csv", text: "host;email;password;name;status" },
+  ];
+  let miaKey, miaHash, mkLink, mkBatchA, mkBatchB;
+  const coSend = (key, name = "Sam Sample", extra = {}) => ySubmit([coFile("profiles", coCsv), coFile("aycd", JSON.stringify(coAycd), { app: true }),
+    { store: "Costco", kind: "logins", text: coLogins }, coFile("imap", coImap)], { key, name, stores: [{ name: "Costco", n: 2 }], ...extra });
+  await test("master list: only the owner's FAFO (the one that sends order alerts) reads it; on once its collecting key is confirmed", async () => {
+    miaKey = await newKey("mia");
+    miaHash = dbRows(`SELECT key_hash FROM licenses WHERE username = 'mia' ORDER BY rowid DESC LIMIT 1`)[0].key_hash;
+    assert.equal(await mkStatus(miaKey), 403, "a buyer");
+    assert.equal(await mkStatus("PVLT-0000-0000-0000-0000"), 401);
+    assert.equal(await mkFeed(miaKey), 403);
+    assert.equal((await slots("/master/post", miaKey, { files: mkFiles(), upTo: 1, slots: 0, buyers: 0 })).status, 403);
+    assert.equal((await slots("/master/on", miaKey, { on: false })).status, 403);
+    const before = webhookPosts.length;
+    const r = await (await slots("/submit/key", bobKey, { pub: mkPub, name: "Owner" })).json();
+    assert.equal(r.status, "pending");
+    mkLink = keyLink(webhookPosts.slice(before).at(-1).content);
+    assert.match(await (await keyPost(mkLink, "confirm")).text(), /Confirmed/);
+    assert.equal((await getJson("/submit/key")).pub, mkPub);
+    const st = await mkStatus();
+    assert.equal(st.on, true); assert.equal(st.off, false); assert.equal(st.pub, mkPub); assert.equal(st.keyId, r.keyId);
+    assert.ok(st.since > 0 && st.now >= st.since, "it notes when it began");
+    assert.equal(typeof st.changedAt, "number"); assert.ok(Array.isArray(st.waiting));
+  });
+  await test("master list: a Costco batch is kept sealed for the owner's key (never readable here), and counts once approved", async () => {
+    const s = await coSend(miaKey);
+    mkBatchA = s.d.id;
+    const row = mkRows().find((x) => x.id === mkBatchA);
+    assert.ok(row, "kept");
+    assert.deepEqual([row.kind, row.ok, row.slots, row.label, row.key_pub], ["batch", 0, 2, "@mia", mkPub]);
+    const sealed = dbRows(`SELECT sealed FROM master_items WHERE id = '${mkBatchA}'`)[0].sealed;
+    for (const x of [...Y_PW, "Costco-Pw-1", "sam.c1@example.com", "4111111111111111"]) assert.ok(!sealed.includes(x), "sealed: " + x);
+    const g = (await mkOpen(sealed)).groups;
+    assert.equal(g.length, 1);
+    assert.deepEqual([g[0].store, g[0].storeKey, g[0].csv], ["Costco", "costco", coCsv]);
+    assert.deepEqual(g[0].aycd, coAycd, "the page's own AYCD list");
+    assert.equal(g[0].logins, coLogins4, "the logins as posted, with their inbox access");
+    // Not in the feed until it's approved.
+    assert.ok(!(await mkFeed()).items.some((x) => x.id === mkBatchA));
+    const before = (await mkStatus()).changedAt;
+    const link = approveLink(s.posts[0].content);
+    await approvePost(link, "approve");
+    const after = await mkStatus();
+    assert.ok(after.changedAt > before, "an approval is a change");
+    const f = await mkFeed();
+    const it = f.items.find((x) => x.id === mkBatchA);
+    assert.deepEqual([it.kind, it.bid, it.label], ["batch", miaHash.slice(0, 16), "@mia"]);
+    assert.equal(f.changedAt, after.changedAt);
+    assert.equal((await mkOpen(it.sealed)).groups[0].csv, coCsv);
+  });
+  await test("master list: a declined batch is deleted; a Target batch isn't kept; neither is anything while the key isn't confirmed", async () => {
+    const s = await coSend(miaKey);
+    mkBatchB = s.d.id;
+    assert.ok(mkRows().some((x) => x.id === mkBatchB));
+    const link = approveLink(s.posts[0].content);
+    await approvePost(link, "decline");
+    assert.ok(!mkRows().some((x) => x.id === mkBatchB), "gone with the decline");
+    const t = await ySubmit([yFile("Target", "target", ["Mia One"])], { key: miaKey, stores: [{ name: "Target", n: 1 }] });
+    assert.ok(!mkRows().some((x) => x.id === t.d.id), "Target isn't in the list yet");
+  });
+  await test("master list: a pulled Costco slot is kept as a hash of the buyer and its profile's name, never the name", async () => {
+    const before = (await mkStatus()).changedAt;
+    await new Promise((ok) => setTimeout(ok, 5));
+    const r = await slots("/pull", miaKey, { keyId: "CSV", name: "Sam Sample", batch: "mpull" + rid(),
+      slots: [{ store: "Costco", storeKey: "costco", profile: "  Sam   C2 ", email: "sam.c2@example.com", card: "Amex 0005" }, { store: "Target", storeKey: "target", profile: "Mia One" }] });
+    assert.equal(r.status, 200);
+    const pulls = dbRows(`SELECT h FROM master_pulls WHERE key_hash = '${miaHash}'`);
+    assert.deepEqual(pulls.map((x) => x.h), [await mkHex(miaHash.slice(0, 16) + "|sam c2")], "only the Costco slot, its name as the page writes it");
+    const f = await mkFeed();
+    assert.ok(f.pulls.some((p) => p.bid === miaHash.slice(0, 16) && p.h === pulls[0].h));
+    assert.ok(f.changedAt > before, "a pull is a change");
+    assert.ok(!JSON.stringify(dbRows("SELECT * FROM master_pulls")).includes("Sam C2"));
+  });
+  await test("master list: a buyer's FAFO sends its approved slots from before once (a backfill), replaced as it changes", async () => {
+    const g = await (await getAuth("/master/backfill", miaKey)).json();
+    assert.deepEqual([g.on, g.pub, g.sig], [true, mkPub, ""]);
+    assert.ok(g.have.includes(mkBatchA) && !g.have.includes(mkBatchB), "the batches the list has");
+    const body = async (o = {}) => ({ pub: mkPub, sig: "abc123", slots: 1, sealed: await mkSeal({ v: 1, kind: "backfill", groups: [{ store: "Costco", storeKey: "costco", csv: coCsv, aycd: null, logins: "" }] }), ...o });
+    const bf = (b, key = miaKey) => slots("/master/backfill", key, b);
+    assert.equal((await bf(await body({ sealed: "PVSUB1.nope" }))).status, 400);
+    assert.equal((await bf(await body({ sig: "Not A Sig!" }))).status, 400);
+    assert.equal((await bf(await body({ slots: -1 }))).status, 400);
+    const other = await newCollectKey();
+    assert.deepEqual([(await bf(await body({ pub: other.pub }))).status], [409], "made for another key");
+    assert.equal((await bf(await body(), "PVLT-0000-0000-0000-0000")).status, 401);
+    const before = (await mkStatus()).changedAt;
+    await new Promise((ok) => setTimeout(ok, 5));
+    assert.deepEqual(await (await bf(await body())).json(), { ok: true });
+    assert.deepEqual(await (await bf(await body())).json(), { ok: true, same: true }, "the same again changes nothing");
+    assert.equal((await (await getAuth("/master/backfill", miaKey)).json()).sig, "abc123");
+    const rows = mkRows().filter((x) => x.id === "bf:" + miaHash);
+    assert.deepEqual(rows.map((x) => [x.kind, x.ok, x.slots]), [["backfill", 1, 1]]);
+    const f = await mkFeed();
+    assert.ok(f.changedAt > before);
+    const it = f.items.find((x) => x.id === "bf:" + miaHash);
+    assert.equal(it.kind, "backfill");
+    assert.equal((await mkOpen(it.sealed)).groups[0].csv, coCsv);
+    assert.deepEqual(await (await bf(await body({ sig: "def456", slots: 2 }))).json(), { ok: true }, "replaced");
+    assert.deepEqual(mkRows().filter((x) => x.id === "bf:" + miaHash).map((x) => x.slots), [2]);
+    // A buyer with none from before says so (empty), so the owner's list stops waiting on them.
+    assert.deepEqual(await (await bf(await body({ sig: "e0", slots: 0, sealed: await mkSeal({ v: 1, kind: "backfill", groups: [] }) }))).json(), { ok: true });
+  });
+  await test("master list: buyers with approved Costco batches from before it began are named as waiting until their FAFO sends them", async () => {
+    // Yuri's Costco batches above were sent before this key: as if before the list began.
+    approvalSql(`UPDATE submission_reviews SET status = 'approved' WHERE id IN (SELECT id FROM submissions WHERE username = 'yuri') AND stores LIKE '%Costco%'`);
+    approvalSql(`UPDATE master_state SET v = '${Date.now()}' WHERE k = 'since'`);
+    const st = await mkStatus();
+    assert.ok(st.waiting.includes("@yuri"), JSON.stringify(st.waiting));
+    assert.ok(!st.waiting.includes("@mia"), "mia's FAFO sent hers");
+  });
+  await test("master list: the owner's FAFO posts the files once (two devices, one post), in order, with what changed and who's waiting", async () => {
+    const bad = (b) => slots("/master/post", bobKey, b).then((r) => r.status);
+    const st = await mkStatus();
+    const base = { upTo: st.changedAt, slots: 3, buyers: 1 };
+    assert.equal(await bad({ ...base, files: [] }), 400);
+    assert.equal(await bad({ ...base, files: [{ name: "other.txt", text: "" }] }), 400);
+    assert.equal(await bad({ ...base, files: [mkFiles()[0], mkFiles()[0]] }), 400, "a name twice");
+    assert.equal(await bad({ ...base, files: mkFiles(), upTo: -1 }), 400);
+    assert.equal(await bad({ ...base, files: mkFiles(), slots: 1.5 }), 400);
+    const before = webhookPosts.length;
+    const [a, b] = await Promise.all([slots("/master/post", bobKey, { ...base, files: mkFiles() }), slots("/master/post", bobKey, { ...base, files: mkFiles() })]);
+    const answers = [await a.json(), await b.json()];
+    assert.deepEqual(answers.map((x) => !!x.posted).sort(), [false, true], JSON.stringify(answers));
+    assert.ok(answers.some((x) => x.already));
+    const posts = webhookPosts.slice(before);
+    assert.equal(posts.length, 1, "posted once");
+    const m = posts[0];
+    assert.deepEqual(m.files.map((f) => f.name), ["master-costco-profile-stellar.json", "master-costco-profile-hayha.Hayha", "master-costco-logins.txt",
+      "master-costco-accounts-stellar.csv", "master-costco-imap-stellar.csv"], "in a fixed order, whatever order they came in");
+    assert.match(m.files[0].type, /^application\/json/); assert.match(m.files[1].type, /^application\/octet-stream/); assert.match(m.files[3].type, /^text\/csv/);
+    assert.equal(m.files[2].text, mkFiles()[0].text);
+    assert.ok(m.content.startsWith("📋 **Master list** · **3 approved slots** from **1 buyer**\nCostco 3\n"), m.content);
+    assert.match(m.content, /\n-# Since the last list: .*\*\*@mia\*\* approved 2/);
+    assert.match(m.content, /\*\*@mia\*\* pulled 1/);
+    assert.match(m.content, /\*\*@mia\*\* sent from before/);
+    assert.match(m.content, /\n-# Still waiting on .*\*\*@yuri\*\*.*: their slots from before join once they open FAFO\./);
+    assert.ok(m.content.includes("Stellar's account and IMAP lists (.csv)"), m.content);
+    for (const x of ["Costco-Pw-1", ...Y_PW]) assert.ok(!m.content.includes(x));
+    const after = await mkStatus();
+    assert.deepEqual([after.postedUpTo, after.postedSlots, after.postedBuyers], [st.changedAt, 3, 1]);
+    assert.ok(after.postedAt > 0);
+    assert.deepEqual(await (await slots("/master/post", bobKey, { ...base, files: mkFiles() })).json(), { ok: true, already: true }, "nothing new");
+    // Post now (force) posts again with nothing new.
+    assert.equal((await (await slots("/master/post", bobKey, { ...base, files: mkFiles(), force: true })).json()).posted, true);
+    assert.equal(webhookPosts.length, before + 2);
+    assert.ok(!webhookPosts.at(-1).content.includes("Since the last list"), "nothing since");
+  });
+  await test("master list: a post Discord refuses gives the claim back, so the next one goes", async () => {
+    const pull = await slots("/pull", miaKey, { keyId: "CSV", name: "Sam Sample", batch: "mpull" + rid(), slots: [{ store: "Costco", storeKey: "costco", profile: "Sam C1" }] });
+    assert.equal(pull.status, 200);
+    const st = await mkStatus();
+    assert.ok(st.changedAt > st.postedUpTo);
+    webhookFail.push(500);
+    const r = await slots("/master/post", bobKey, { upTo: st.changedAt, slots: 1, buyers: 1, files: mkFiles() });
+    assert.equal(r.status, 502);
+    assert.equal((await mkStatus()).postedUpTo, st.postedUpTo, "the claim given back");
+    const r2 = await (await slots("/master/post", bobKey, { upTo: st.changedAt, slots: 1, buyers: 1, files: mkFiles() })).json();
+    assert.equal(r2.posted, true);
+    assert.match(webhookPosts.at(-1).content, /\*\*@mia\*\* pulled 1/);
+    assert.equal((await mkStatus()).postedUpTo, st.changedAt);
+  });
+  await test("master list: off keeps nothing (the sealed rows go) and stops keeping batches; on again starts over", async () => {
+    assert.equal((await slots("/master/on", bobKey, { on: "no" })).status, 400);
+    assert.deepEqual(await (await slots("/master/on", bobKey, { on: false })).json(), { ok: true, on: false });
+    assert.deepEqual(mkRows(), [], "nothing kept");
+    const st = await mkStatus();
+    assert.deepEqual([st.on, st.off, st.waiting], [false, true, []]);
+    assert.deepEqual(await mkFeed(), { on: false, items: [], pulls: [], changedAt: 0 });
+    assert.deepEqual(await (await getAuth("/master/backfill", miaKey)).json(), { on: false });
+    assert.equal((await slots("/master/backfill", miaKey, { pub: mkPub, sig: "a", slots: 0, sealed: await mkSeal({}) })).status, 409);
+    assert.equal((await slots("/master/post", bobKey, { upTo: Date.now(), slots: 0, buyers: 0, files: mkFiles() })).status, 409);
+    const s = await coSend(miaKey);
+    assert.ok(!mkRows().some((x) => x.id === s.d.id), "not kept while off");
+    assert.deepEqual(await (await slots("/master/on", bobKey, { on: true })).json(), { ok: true, on: true });
+    assert.equal((await mkStatus()).on, true);
+    const t = await coSend(miaKey);
+    assert.ok(mkRows().some((x) => x.id === t.d.id), "kept again");
+    await approvePost(approveLink(t.posts[0].content), "decline");
+  });
+  await test("master list: a batch sealed for an older key isn't served once the owner confirms a new one", async () => {
+    const s = await coSend(miaKey);
+    await approvePost(approveLink(s.posts[0].content), "approve");
+    assert.ok((await mkFeed()).items.some((x) => x.id === s.d.id));
+    const nk = await newCollectKey();
+    const before = webhookPosts.length;
+    await slots("/submit/key", bobKey, { pub: nk.pub, name: "Owner" });
+    await keyPost(keyLink(webhookPosts.slice(before).at(-1).content), "confirm");
+    const f = await mkFeed();
+    assert.equal(f.pub, nk.pub);
+    assert.ok(!f.items.some((x) => x.id === s.d.id), "made for the old key");
+    assert.deepEqual((await (await getAuth("/master/backfill", miaKey)).json()).have, [], "so buyers' FAFOs send theirs again for the new one");
+    // Back to the key above, for the tests after.
+    const b2 = webhookPosts.length;
+    await slots("/submit/key", bobKey, { pub: mkPub, name: "Owner" });
+    await keyPost(keyLink(webhookPosts.slice(b2).at(-1).content), "confirm");
+    assert.equal((await getJson("/submit/key")).pub, mkPub);
+  });
+
   console.log("\nInterests: products added once (INTEREST_ADDS; the owner's request, 2026-11-12)");
   // An addition goes onto a list the owner saved before it existed, once. Each case starts a worker on the same database with
   // nothing in memory, as a deploy does, so what's applied is read from D1 (interest_adds), not only the isolate's memory.

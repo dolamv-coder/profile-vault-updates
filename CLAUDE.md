@@ -221,6 +221,32 @@ The release feed for installed copies of Orbit. It is not the full source tree.
   1.9.170's Submit window shows (below). `e2e.mjs` checks every batch, pull and Interests message and file name by the Discord
   name, a key made by hand with a typed name (accents off) and with none, and a Discord name with a dot and an underscore
   (`ned.sample_x`).
+  Since 2026-12-12 (the owner: "every time a buyer pull a profile back or submits a new profile then a new master list is
+  automatically created and be send to my discord"; their choices: "In my own FAFO, once things go quiet, approved only", slots
+  from before sent by each buyer's FAFO, and "build it for Costco only") the worker keeps what the owner's FAFO needs for a
+  **master list** of every buyer's approved Costco slots still out, and can't read it (page 1.9.171 below):
+  - **Kept sealed** for the owner's confirmed collecting key (`activeSubmitKey`, the PVSUB1 scheme FAFO's codes use;
+    `sealForOwner`): each Costco batch posted to the channel (`masterKeepBatch`, once its message is recorded: each Costco
+    profiles group's slots CSV, the page's own AYCD list when it sent one, and its logins as posted, `costcoLogins`), in D1
+    `master_items` (new tables: `master_items`, `master_pulls`, `master_events`, `master_state`), `ok` once approved
+    (`masterDecided`; deleted when declined; kept a year), only while it's on (the key confirmed and not turned off).
+  - **Pulls** of Costco slots (`masterPulled`, in `/pull` before its post) are a hash of the license's first 16 hex and the
+    profile's name as `masterNorm` writes it (`masterPullHash`), never the name. Approvals, pulls and backfills are
+    `master_events`, whose latest is `changedAt`.
+  - **Backfills:** `GET /master/backfill` (any license) answers `{on, pub, keyId, have, sig}`; `POST /master/backfill {pub, sig,
+    sealed, slots}` keeps a buyer's FAFO's approved Costco slots from before as one row (`bf:` + its key hash), replaced as
+    they change (`same` when the sig is), 40 a day (429), 409 for another key or when off, 400 for a code or sig that isn't one.
+  - **The owner's FAFO** (`ownerHash`; 401, 403 otherwise): `GET /master/status` (`{on, off, pub, keyId, since, now, changedAt,
+    postedUpTo, postedAt, postedSlots, postedBuyers, items, buyers, waiting}`; `waiting` names buyers with approved Costco
+    batches from before `since` whose FAFO hasn't sent a backfill, `masterWaiting`), `GET /master/feed` (the items for the
+    current key, approved or backfills, and the pulls), `POST /master/post {files, upTo, slots, buyers, force}` (only the five
+    `MASTER_FILES` names, 3 MB each; claims `posted_upto` in one statement first, so two devices post once, and gives the claim
+    back when Discord refuses: 502; "📋 **Master list** · **N approved slots** from **B buyers**", then Costco N, "Since the
+    last list:" from the events, "Still waiting on …", and what the files are, posted in a fixed order) and `POST /master/on
+    {on}` (off deletes every row of `master_items`).
+  - `e2e.mjs`'s master list section (with its own key, whose private half it holds to open what's kept): who can read it, a
+    batch kept sealed and opened, approved, declined, a Target batch not kept, a pull's hash, backfills, the waiting buyers,
+    two posts at once posting once, the message and files, a refused post, off and on, and a new key.
   On 2026-11-19 the owner also asked for a master list of every buyer's Costco accounts, new and old, in Hayha's account
   export (`imapUsername, imapPassword, imapProvider, username, password, groupId, id, site, status, cookies`), with each Costco
   batch; it needs this worker to keep every account's password and app password, which the owner declined ("Only the rename
@@ -4035,6 +4061,31 @@ mockup of the Import window, "Yes build the import change like mock up then ship
   files as before; the window's words, a `.Hayha` file with a byte order mark, a Stellar `.json` file and pasted text, Costco
   picked and linked to store logins; and Costco's logins lines, parsed and saved with their inboxes and linked by email.
 - Nothing gains a field.
+
+From 1.9.171 the owner's FAFO keeps a **master list** of every buyer's approved Costco slots that are still out and posts it to
+the channel (the owner, 2026-12-12; the worker section above has its side). Built only in the owner's FAFO, Costco only for now
+(Target once the owner has seen it).
+- **Settings → Master list** (`masterSectionHTML`, `#s-master`, in the owner's Settings with a license key): it needs this vault's
+  collecting key (`S.share`) confirmed on the worker. Turn on makes one (`setupCollecting`) and sends it (`masterOfferKey`, `POST
+  /submit/key`); the owner confirms its key ID in Discord. On, it says when it last posted and how much, when the next post goes,
+  the buyers it's still waiting on (From before the master list), and has Post now and Turn off.
+- **Posting** (`scheduleMaster` from `startApp`; `masterRefresh` every minute): once `changedAt` is past `postedUpTo` and 5
+  minutes old by the worker's clock (`MASTER_QUIET_MS`, `st.now`), `masterPostNow` fetches the feed, opens each item
+  (`openSubmissionAny`), and `masterBuild` makes the files: each slot by buyer and profile name, the newest kept, one pulled after
+  its item left out (`masterHash`), sorted by buyer, then when it came; profiles named "<buyer> - <profile>" (Discord name without
+  the @), as `toStellar` and `toHayha` write them from the slots CSV and the page's AYCD list (`masterFlat`, which reads them as the
+  worker's `stellarFromCsv` and `hayhaFromCsv` do), in one Hayha group; Hayha's logins as sent; Stellar's account list (`email;password`)
+  and IMAP list (`host;email;password;name;status`, each inbox once, its server by `PROVIDERS` as `host:993`, a Gmail app password
+  in fours, status Ready; an inbox on a server FAFO doesn't know is left out and counted), semicolons with a cell quoted for `; "`,
+  a line break or a space at either end (`masterCell`), CRLF and nothing at the end. Items it can't open are counted.
+- **A buyer's FAFO** (`masterBackfill`, 15 seconds after unlock, then every 10 minutes, only from a copy that has caught up):
+  its Costco slots at Success (`subState` "ok") whose batch the list doesn't have (`have`), as Submit's files make them
+  (`slotsFiles`), sealed for the owner's key (`sealSubmission`), sent only when they change (`sig`, a `syncHash`), an empty list
+  once none are left; its Submit page then says the seller keeps a master list (`masterNoteHTML`).
+- **Tests:** `master-list.test.mjs` (in CI after Import's) runs the page in Chromium against a pretend worker: the Settings states,
+  the five files (Stellar exactly as the worker's `stellarFromCsv`, Hayha as `hayhaFromCsv`), pulled and repeated slots, the
+  lists' quoting, the post once quiet, Post now and its answers, off and on, and a buyer's backfill and note.
+- Nothing gains a field (`MASTER` and `MASTERB` are in memory).
 
 From 1.9.65, Settings → Web version & sync keeps a vault in step across the
 desktop app, the web version and other computers. The license worker stores
