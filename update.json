@@ -1,10 +1,10 @@
 {
-  "version": "1.9.167",
-  "url": "index-1.9.167.html",
-  "sha256": "baa59ccd2a8984d78b93e188698805dd2a7070d97b405ab1c084513eee4b9547",
-  "signature": "zkdAjerlRyMFX/1wVkb+o8SQ0fDo83C26Ih8osgiu+YjjPqFy/oafFZXs+BjzRu+X8+dGAqkZLb4Y7tFkB40DQ==",
+  "version": "1.9.168",
+  "url": "index-1.9.168.html",
+  "sha256": "0499876aa587f710758a51cf3a7862887ea89a093fc60279a7fe27d6749afebf",
+  "signature": "yhCkzN3u7yJjMGQhRyhqq0/4qF97qfDgah5bhwHSh0fE48nDiQWBLfpVSGYo67QWR4713QHtCI8NhRGOsUs3Aw==",
   "minAppVersion": "0",
-  "notes": "New: Target Raffle, right above Settings. Every time FAFO syncs your email it looks for Target's “You were selected in the drawing!” emails and lists your wins by date or by product, with the account that won and how long you have to buy it. Checking your inboxes needs the newest FAFO download: Target Raffle has a button to get it. Wins on accounts your seller gave you show there too, with the product and the deadline. To post new wins to your own Discord channel, add its link in Settings, then Target Raffle.",
+  "notes": "Target Raffle: minimize or maximize each section, or all of them at once, and pick a date and a product to see only those wins. Each product shows its SKU (from your Interests list, or add it once), and a win leaves the list once its deadline passes. Target Raffle shows only the wins your own inboxes find, and the orders bought with them aren't sent to buyers.",
   "installerUrl": "",
-  "publishedAt": "2026-12-08T14:12:33.153Z"
+  "publishedAt": "2026-12-12T00:27:38.246Z"
 }
