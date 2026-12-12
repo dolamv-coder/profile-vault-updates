@@ -397,7 +397,7 @@ request; before, `orbit-slots-<date>-<time>-Kim-target-aycd.json`):
   the CVV; any other card none), its number, month (`07`), year (`31`) and CVV; two spaces to an indent and no
   line break at the end. FAFO 1.9.87 and later send the card's own name, its type and Only one checkout, which
   it takes from their AYCD list; for older versions it has the billing name, the type by the card's number and
-  Only one checkout off. It's made here, so it comes from every version of FAFO. Import it in Stellar's
+  Only one checkout off. It's made here, so it comes from every FAFO since 1.9.53. Import it in Stellar's
   profile import.
 - `Kim-target-logins.txt`: that store's logins, one `email:password` per line, in the same
   order as the first profiles of the AYCD list and the Shikari CSV (Costco's Stellar and Hayha files). AYCD's profile format has no place
@@ -487,7 +487,8 @@ Discord takes 10 files a message, so a batch with more stores continues in a fol
 
 To load a store into your own FAFO, **Import** its AYCD file and pick that store under Retailers, then on
 Store logins use **Import accounts** with the logins file and **Link to profiles** on: each account
-goes to the profile with the same email, and the "no login linked" alert lists any left over.
+goes to the profile with the same email, and the "no login linked" alert lists any left over. (Not for Costco: since
+2026-12-12 a Costco batch has no AYCD file, and FAFO's Import can't read its Stellar or Hayha file.)
 From Orbit 1.9.57, a profile waiting for a login is also linked to a login you already saved with the
 same email, when you import the profiles.
 Orbit 1.9.52 sent one `.csv` in **Export → CSV**'s columns instead, with each store's login in it.

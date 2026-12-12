@@ -187,7 +187,7 @@ The release feed for installed copies of Orbit. It is not the full source tree.
   `-costco-profile-hayha.Hayha`: "replace the json format with a format for stellar, like the one I uploaded above. it needs to
   be in that similar format for the bot to read the file"; shown a mockup, "ship it") **Costco's slots go out as Stellar and
   Hayha**: `<buyer>-costco-profile-stellar.json` where its `-aycd.json` was (first), then its `.Hayha` file and its logins, as
-  before; no Costco AYCD file. The worker makes it for every app version (`costcoStellar`: the aycd entry's place, built from
+  before; no Costco AYCD file. The worker makes it for every app since 1.9.53 (`costcoStellar`: the aycd entry's place, built from
   the store's slots CSV, the profiles file it was paired with by store and key; `stellarFromCsv(text, sent)`, beside
   `hayhaFromCsv`), exactly as Export profiles' StellarAIO writes (`toStellar`, 1.9.132; the owner's upload had its layout byte
   for byte, `JSON.stringify(list, null, 2)`, no newline at the end): `profileName, email, phone, shipping, billingAsShipping,
@@ -205,7 +205,8 @@ The release feed for installed copies of Orbit. It is not the full source tree.
   details, in this repo. The message's line says "Per store: its profiles for AYCD (.json) and Shikari (.csv), Costco's for
   Stellar (.json) and Hayha (.Hayha), with its logins…", or for a batch of only Costco "its profiles for Stellar (.json) and
   Hayha (.Hayha)" (`forBots`; "AYCD (.json) and Hayha" from 2026-11-18 until then). A store typed "Costco Wholesale" keeps
-  its AYCD list and Shikari CSV. Page 1.9.169 says so (below).
+  its AYCD list and Shikari CSV. With no Costco AYCD file, FAFO's Import can't load a Costco batch (it reads neither the
+  Stellar nor the Hayha file), as the README says. Page 1.9.169 says so (below).
   On 2026-11-19 the owner also asked for a master list of every buyer's Costco accounts, new and old, in Hayha's account
   export (`imapUsername, imapPassword, imapProvider, username, password, groupId, id, site, status, cookies`), with each Costco
   batch; it needs this worker to keep every account's password and app password, which the owner declined ("Only the rename
@@ -3972,9 +3973,9 @@ passed on, and approved the mockups as drawn).
 
 From 1.9.169 FAFO says Costco's slots reach the seller's channel as **Stellar and Hayha** files (the owner, 2026-12-12: the
 license worker posts a Stellar AIO profile list in Costco's AYCD list's place, the worker section above; shown mockups of the
-message and these words, "ship it"). Only words change: `sellerFilesShort` says "Stellar and Hayha files" for a batch of only
-Costco and "AYCD and Shikari files (Stellar and Hayha for Costco)" beside other stores (Submit's panel, Send somewhere else),
-`sellerFilesLong` "a Stellar profile list and a Hayha file for Costco" or "…for each store (for Costco, a Stellar profile list
+message and these words, "ship it"). Only words change: `sellerFilesShort`, by the stores the vault's profiles are on (not the batch), says "Stellar and Hayha
+files" when they're all on Costco and "AYCD and Shikari files (Stellar and Hayha for Costco)" beside other stores (Submit's
+panel, Send somewhere else), `sellerFilesLong`, by the batch's stores, "a Stellar profile list and a Hayha file for Costco" or "…for each store (for Costco, a Stellar profile list
 and a Hayha file in their place)" (Submit's window), and the owner's Settings text on what the channel gets the same. The page
 still sends Costco's AYCD list (`kind:"aycd"`), whose name on card, card type and Only one checkout the worker's Stellar and
 Hayha files take; pages before 1.9.169 say AYCD until they update, while the worker sends them Stellar too.
