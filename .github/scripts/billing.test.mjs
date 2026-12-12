@@ -72,6 +72,8 @@ async function alertEventsTest() {
     fn("const moneyCents = (v) => {"), fn("function orderSubBeforeTax(o){"), fn("async function reportOrderAlerts(){")].join("\n");
   const api = new Function(`let S = null; const DESK = true, posts = [], OALERT = {busy:false, accounts:null, accountsAt:0};
     const orderAlertsOn = () => true, licRead = () => ({key:"PVLT-TEST-TEST-TEST-TEST"}), persist = () => {}, refreshAlertSender = () => {};
+    const raffleMarkOrders = () => 0;   // 1.9.168: marks a Target drawing win's purchase (raffle.test.mjs tests it)
+    const raffleHeld = () => false, raffleOrderSent = (o) => !!(o.buyerTold && Object.keys(o.buyerTold).length) || !!(o.shareTold && o.shareTold.id);   // 1.9.168: a new Target order held for its mailbox's drawing check
     const syncOn = () => false, SYNC = {}, sellerCaughtUp = () => true, syncSoon = () => {};   // sync off: tracking goes (1.9.164)
     const alertApi = async (path, opts) => { posts.push([path, opts && opts.body ? JSON.parse(opts.body) : null]); return {ok:true, status:200, json:async () => ({ok:true})}; };
     ${code}
@@ -469,6 +471,45 @@ try {
         assert.deepEqual(await ev(() => window.__t.S.orders.find((o) => o.id === "o-bill-test").billTold), { placed: 1 });
       } finally {
         await ev(() => { window.__t.S.orders = window.__t.S.orders.filter((o) => o.id !== "o-bill-test"); });
+      }
+    });
+
+    // 1.9.168 (the owner: "For raffles, don't send invoice or wins to any buyers"): a Target drawing win's purchase on the buyer's
+    // own account isn't reported as their checkout; one reported before it was marked goes on as any order, its cancel too.
+    if (HTML.includes("function raffleOrderMarks(")) await test("a Target drawing win's purchase on their own account isn't reported as a checkout; one reported before goes on, its cancel too (1.9.168)", async () => {
+      const email = "sample.raffle@example.com", hash = createHash("sha256").update("acct:" + email).digest("hex");
+      const won = await ev(() => new Date(2026, 10, 10, 10).getTime()), K = "d0000000000000000000a001", K2 = "d0000000000000000000a002";
+      const w = (p) => ({ v: 1, src: "own", p, due: won + DAY, tz: "CT", won, acct: email, af: "to", ibx: email, pv: 1, at: won + 60000 });
+      const ord = (x) => Object.assign({ at: "2026-11-10", stage: "placed", store: "target", sentTo: email, qty: "1", total: "54.99" }, x);
+      await ev(({ wins, list }) => { const S = window.__t.S; S.settings.raffleWins = Object.assign({}, S.settings.raffleWins, wins); S.orders = (S.orders || []).concat(list); },
+        { wins: { [K]: w("Sample Elite Trainer Box"), [K2]: w("Sample Tin") }, list: [
+          ord({ id: "o-rf-buy", orderNo: "6000000001", item: "Pok\u00e9mon Trading Card Game: Sample Elite Trainer Box", mailAt: won + 3600000 }),   // the win's purchase
+          ord({ id: "o-rf-other", orderNo: "6000000002", item: "Sample Booster Bundle", mailAt: won + 7200000 }),
+          ord({ id: "o-rf-told", orderNo: "6000000003", item: "Sample Tin", mailAt: won + 3600000, stage: "canceled", dates: { canceled: "2026-11-11" }, billTold: { placed: 1 } }),   // reported by a FAFO before 1.9.168
+          ord({ id: "o-rf-wait", orderNo: "6000000004", item: "Sample Wait Box", mailAt: won + 7200000 }),   // a desktop waits on its mailbox's check (rwait)
+        ] });
+      await ev((email) => { const o = window.__t.S.orders.find((x) => x.id === "o-rf-wait"); o.inbox = email; o.createdAt = o.rwait = Date.now() - 3600000; }, email);
+      try {
+        await answer({ plans: ["checkout"], family: true, exempt: null, plan: "checkout", prices: PRICES_SUN, report: { from: "2026-11-01", accts: [hash] } });
+        const n = W.reports.length;
+        await ev(() => window.__t.reportCheckouts());
+        const sent = (await sentAfter(W.reports, n)).flatMap((b) => b.orders).filter((x) => /^60000000/.test(x.orderNo));
+        assert.deepEqual(sent.map((x) => [x.orderNo, x.stage]).sort(), [["6000000002", "placed"], ["6000000003", "canceled"]]);
+        assert.deepEqual(await ev(() => Object.fromEntries(window.__t.S.orders.filter((o) => /^o-rf-/.test(o.id)).map((o) => [o.id, [o.raffle || "", o.billTold || null]]))),
+          { "o-rf-buy": [K, null], "o-rf-other": ["", { placed: 1 }], "o-rf-told": ["", { placed: 1, canceled: 1 }], "o-rf-wait": ["", null] }, "the one a desktop waits on: held");
+        // Its check let it go (rck): reported.
+        await ev(() => { window.__t.S.orders.find((x) => x.id === "o-rf-wait").rck = Date.now(); });
+        const n1 = W.reports.length;
+        await ev(() => window.__t.reportCheckouts());
+        assert.deepEqual((await sentAfter(W.reports, n1)).flatMap((b) => b.orders).filter((x) => /^60000000/.test(x.orderNo)).map((x) => [x.orderNo, x.stage]), [["6000000004", "placed"]]);
+        // Its cancel isn't reported either: the buyer was never billed for it.
+        await ev(() => { const o = window.__t.S.orders.find((x) => x.id === "o-rf-buy"); o.stage = "canceled"; o.dates = { canceled: "2026-11-12" }; });
+        const n2 = W.reports.length;
+        await ev(() => window.__t.reportCheckouts());
+        await page.waitForTimeout(400);
+        assert.deepEqual(W.reports.slice(n2).flatMap((b) => b.orders).filter((x) => /^60000000/.test(x.orderNo)), []);
+      } finally {
+        await ev(() => { const S = window.__t.S; S.orders = S.orders.filter((o) => !/^o-rf-/.test(o.id)); delete S.settings.raffleWins; });
       }
     });
 

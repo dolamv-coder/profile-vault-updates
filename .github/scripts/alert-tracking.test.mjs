@@ -48,6 +48,8 @@ function sellerSide() {
     fn("const moneyCents = (v) => {"), fn("function orderSubBeforeTax(o){"), fn("async function reportOrderAlerts(){")].join("\n");
   const api = new Function(`let S = null; const DESK = true, posts = [], OALERT = {busy:false, accounts:null, accountsAt:0, trkWant:false}, W = {status:200, sync:false, caught:true, soon:0};
     const orderAlertsOn = () => true, licRead = () => ({key:"PVLT-TEST-TEST-TEST-TEST"}), persist = () => {}, refreshAlertSender = () => {};
+    const raffleMarkOrders = () => 0;   // 1.9.168: marks a Target drawing win's purchase (raffle.test.mjs tests it)
+    const raffleHeld = () => false, raffleOrderSent = (o) => !!(o.buyerTold && Object.keys(o.buyerTold).length) || !!(o.shareTold && o.shareTold.id);   // 1.9.168: a new Target order held for its mailbox's drawing check
     const SYNC = {busy:false, state:"ok"}, syncOn = () => W.sync, sellerCaughtUp = () => W.caught, syncSoon = () => { W.soon++; };
     const alertApi = async (path, opts) => { posts.push([path, opts && opts.body ? JSON.parse(opts.body) : null]); return {ok:W.status === 200, status:W.status, json:async () => ({ok:true})}; };
     ${code}

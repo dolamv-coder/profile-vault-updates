@@ -36,6 +36,8 @@ const code = [
   line(/^const SELLER_DET_FROM = .*$/m), ...(/^const SELLER_TRK_FROM = /m.test(html) ? [line(/^const SELLER_TRK_FROM = .*$/m)] : []), fn("async function pollSellerAlerts(){"), fn("function applySellerAlerts(list, seenBefore){"),
 ].join("\n");
 const prelude = `let S = null; const MODE = "vault"; let OWNER = true; const UI = {view:"orders"}; const calls = [];
+  const raffleMarkOrders = () => 0;   // 1.9.168: marks a Target drawing win's purchase (o.raffle), on the raffle side of the page
+  const raffleHeld = () => false, raffleOrderSent = (o) => !!(o.buyerTold && Object.keys(o.buyerTold).length) || !!(o.shareTold && o.shareTold.id);   // 1.9.168: a new Target order held for its mailbox's drawing check
   const isPremiumOwner = () => OWNER, sellerLic = () => "PVLT-TEST-TEST-TEST-TEST", persist = () => {}, renderMain = () => {}, refreshPremium = () => calls.push("premium");
   const orderById = (id) => (S.orders || []).find(o => o.id === id) || null;
   const OALERT = {busy:false}, SYNC = {busy:false, state:"", gotAt:0, oneStoreDue:false}, W = {on:false, blocked:false, caught:true, soon:[]};
@@ -240,6 +242,44 @@ await test("an order a remembered address sends gets that buyer once it's sent, 
 
 // Add to their invoice (1.9.161): the page that has it sends `bill` with an order's step as it is now, until the worker answered.
 const BILL = html.includes("needBill");
+// 1.9.168 (the owner: "For raffles, don't send invoice or wins to any buyers. That will be a separate process."): a Target drawing
+// win's purchase (o.raffle, the win's key, which the raffle side writes) goes to no buyer. One that went to a buyer before it was
+// marked (a device before 1.9.168 sent it) goes on as any order, so the buyer's copy and invoice line aren't frozen (the review).
+// Guarded by the page having the raffle side (raffleOrderMarks), never by the line it tests (the review of 1.9.168: deleting that
+// line skipped the test).
+if (html.includes("function raffleOrderMarks(")) await test("a Target drawing win's purchase goes to no buyer, by hand, by its address or billed; one that went before goes on as any order, its cancel and emails too", async () => {
+  const hand = { id: "b1", name: "@sam", by: "hand" };
+  assert.equal(api.sharePlan([order({ raffle: "w1", shareTo: hand })], {}).size, 0, "by hand");
+  assert.equal(api.sharePlan([order({ raffle: "w1" })], addrs()).size, 0, "by its address");
+  assert.equal(api.sharePlan([order({ raffle: "w1", shareTo: Object.assign({ bill: true }, hand) })], {}).size, 0, "billed");
+  assert.equal(api.sharePlan([order({ raffle: "w1", shareTo: Object.assign({ bill: true }, hand), stage: "canceled" })], {}).size, 0, "nor its cancel: it never went");
+  assert.equal(api.sharePlan([order({ raffle: "w1" }), order({ orderNo: "102000000000002" })], addrs()).get("b1").length, 1, "the other order still goes");
+  // Sent before it was marked: its next step goes, with its tracking, as for any order.
+  const went = order({ raffle: "w1", shareTo: hand, shareTold: { id: "b1", steps: { placed: 1 }, det: "" }, stage: "shipped", tracking: [{ number: "1ZWY0000000000001", carrier: "ups" }] });
+  const wit = api.sharePlan([went], {}).get("b1")[0];
+  assert.deepEqual(wit.steps, ["shipped"], "not frozen");
+  // On an invoice Send to buyer put it on: its cancel goes, once, with bill.
+  const o = order({ raffle: "w1", shareTo: Object.assign({ bill: true }, hand), shareTold: { id: "b1", steps: { placed: 1 }, det: "" }, shareBill: { id: "b1", billed: 1, onInv: 1 }, stage: "canceled" });
+  const it = api.sharePlan([o], {}).get("b1")[0];
+  assert.deepEqual(it.events.map((e) => [e.stage, e.bill]), [["canceled", true]]);
+  api.shareMark(o, it, T0, ["sent"], ["canceled"]);
+  assert.equal(api.sharePlan([o], {}).size, 0, "once");
+  // Its emails: only once it went (as any order), so one that went before is forwarded and one never sent isn't.
+  const IB = [{ id: "i1", email: "seller.box@gmail.com", password: "app-pw", host: "imap.gmail.com", port: 993 }], EM = { b1: { email: "sam.friend@example.com", name: "@sam", at: T0 } };
+  const f = (x) => order(Object.assign({ shareTo: hand, shareTold: { id: "b1", steps: { placed: 1 }, det: "" }, inbox: "sellerbox@gmail.com", at: "2026-11-05", orderNo: "902003840648514" }, x));
+  const now = Date.UTC(2026, 10, 7, 12);
+  assert.equal(api.forwardPlan([f({})], EM, IB, now).groups.length, 1, "its twin is");
+  assert.equal(api.forwardPlan([f({ raffle: "w1" })], EM, IB, now).groups.length, 1, "one that went before is too");
+  assert.equal(api.forwardPlan([f({ raffle: "w1", shareTold: undefined })], EM, IB, now).groups.length, 0, "one never sent isn't");
+  // Sent by hand, it isn't counted as on the buyer's Dashboard: Send's toast says it wasn't sent (the review of 1.9.168).
+  const mk = (x) => order(Object.assign({ shareTo: { id: "b1", name: "@sam", by: "hand", at: T0 } }, x));
+  const a = mk({ raffle: "w1" }), b = mk({ orderNo: "102000000000009", shareTold: { id: "b1", steps: { placed: 1 }, det: api.shareDetOf(mk({})), acct: "seller@example.com" } });
+  api.setS({ orders: [a, b], settings: { buyerAddrs: {} } });
+  api.setServer(async () => ({ ok: true, status: 200, json: async () => ({ ok: true, res: [] }) }));
+  const r = await api.reportSharedOrders(new Set([a.id, b.id]));
+  assert.equal(r.byBuyer.b1.raffled, 1, "the drawing purchase: not sent");
+  assert.ok(!(r.byBuyer.b1.done > 1), "never counted as there");
+});
 const sb = (o) => o.shareBill || {};
 if (BILL) await test("Add to their invoice: the order's step as it is now asks for the bill, with its amount before tax, until the worker answered", () => {
   const to = { id: "b1", name: "@sam", by: "hand", bill: true };

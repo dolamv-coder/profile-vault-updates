@@ -308,6 +308,9 @@ try {
   await page.waitForSelector("#lic-retry, #lic-key");
   await ev(() => window.__t.renderLock());
   await page.waitForSelector("#pw2");
+  // As the web half: the first focus lands on Master password a moment later, and typing before it can lose what was typed (CI
+  // timed out here on a slow runner).
+  await page.waitForFunction(() => document.activeElement && document.activeElement.id === "pw1");
   await page.fill("#pw1", "sample-pass-162"); await page.fill("#pw2", "sample-pass-162"); await page.click("#lock-go");
   await page.waitForSelector('#side [data-id="orders"]', { timeout: 30000 });
   await ev(() => window.__t.refreshPremium(true));

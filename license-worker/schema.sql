@@ -418,7 +418,8 @@ CREATE TABLE IF NOT EXISTS alert_webhooks (
 -- Target drawing wins (page 1.9.167, desktop 16; the owner, 2026-12-07): a win the owner's FAFO found in its own inboxes on an
 -- account it gave a buyer, kept for the buyer whose Target slot has that account: the product, when it was won and the deadline,
 -- never the account. mail is the win email's id and acct a hash of the account, so the owner's computers report each once; wid
--- is random (what buyers get); pv is the page's parser version. Kept 60 days after the win.
+-- is random (what buyers get); pv is the page's parser version. Kept 60 days after the win. Unused since 2026-12-08 (the owner:
+-- "Keep Target Raffle separate from buyer's link accounts"): nothing writes it, and the worker's purge empties it.
 CREATE TABLE IF NOT EXISTS raffle_wins (
   mail TEXT NOT NULL, acct TEXT NOT NULL, wid TEXT NOT NULL, key_hash TEXT NOT NULL, store TEXT NOT NULL,
   profile TEXT NOT NULL DEFAULT '', product TEXT NOT NULL DEFAULT '', cut INTEGER NOT NULL DEFAULT 0,
@@ -435,7 +436,7 @@ CREATE TABLE IF NOT EXISTS raffle_webhooks (
   posted INTEGER NOT NULL DEFAULT 0);
 -- Send test's count per license and UTC day (10 a day). Rows older than 2 days go.
 CREATE TABLE IF NOT EXISTS raffle_tests (key_hash TEXT NOT NULL, day TEXT NOT NULL, n INTEGER NOT NULL, PRIMARY KEY (key_hash, day));
--- The wins each license's webhook got, so each posts once whichever computer (or the seller's) sends it: hashes only. 60 days.
+-- The wins each license's webhook got, so each posts once whichever of its computers sends it: hashes only. 60 days.
 -- A row is a request's claim while sent is NULL (posted_at: when it claimed it), and sent is 1 once Discord took its message: a
 -- claim whose request stopped before that is taken over after 15 minutes.
 CREATE TABLE IF NOT EXISTS raffle_posts (
