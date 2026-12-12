@@ -88,8 +88,10 @@
 //                              own (2026-11-19: the owner's "change costco-logins to
 //                              email:::password:::imapemail:::apppassword format"; costcoLogins). Page 1.9.159+ writes
 //                              them so (`fmt: "imap4"`) and sends Costco no imap file; an older page's email:password
-//                              lines take their inbox from the imap file it sent, which isn't posted.
-//                              Each store in `stores`
+//                              lines take their inbox from the imap file it sent, which isn't posted. Costco's AYCD
+//                              list goes as a Stellar AIO profile list, <buyer>-costco-profile-stellar.json, in its
+//                              place (2026-12-12: the owner's "replace the json format with a format for stellar";
+//                              stellarFromCsv). Each store in `stores`
 //                              may carry `seller`: how many of its slots ask the owner to assign an
 //                              account. App 1.9.52 sends {csv, ...}, one .csv; older apps {code, keyId, ...},
 //                              a code encrypted to the collecting key, posted as a .txt. None is kept here.
@@ -1411,8 +1413,9 @@ const isPokemonCenterFile = (f, files) => {
   return [key.replace(/^other:/, ""), f.store].some((x) => /^pokemon ?cent(er|re)$/.test(plain(x)));
 };
 // Costco's slots go out as a HayhaAIO 2.0 file in place of the Shikari CSV (2026-11-18, the owner's request: hayhaFromCsv),
-// beside its AYCD list and its logins, which carry its inbox access since 2026-11-19 (costcoLogins). A file is Costco's by
-// its profiles file's key (page 1.9.148+ sends "costco"), or by the store's name.
+// and as a Stellar AIO profile list in place of their AYCD list (2026-12-12: stellarFromCsv), beside its logins, which carry
+// its inbox access since 2026-11-19 (costcoLogins). A file is Costco's by its profiles file's key (page 1.9.148+ sends
+// "costco"), or by the store's name.
 const isCostcoFile = (f, files) => {
   const key = f.storeKey || (files.find((x) => x.kind === "profiles" && x.store === f.store) || {}).storeKey || "";
   return [key.replace(/^other:/, ""), f.store].some((x) => String(x).trim().toLowerCase() === "costco");
@@ -1421,6 +1424,12 @@ const isCostcoFile = (f, files) => {
 const costcoHayha = (f, files) => {
   const a = files.find((x) => x.kind === "aycd" && x.store === f.store && x.storeKey === f.storeKey);
   return hayhaFromCsv(f.text, a && a.app ? a.list : null);
+};
+// What goes to the channel in a Costco AYCD list's place: the Stellar text of its store's slots CSV (the profiles file the
+// list was paired with, by store and key), with that list's own values when the app sent it.
+const costcoStellar = (a, files) => {
+  const p = files.find((x) => x.kind === "profiles" && x.store === a.store && x.storeKey === a.storeKey);
+  return stellarFromCsv(p ? p.text : "", a.app ? a.list : null);
 };
 // A mailbox, as the page's mailboxKey reads one: lower case, its +tag off, and at Gmail its dots off, googlemail.com being
 // gmail.com, so a login made with a dot or +tag version of an inbox's address finds that inbox. indexOf and split only.
@@ -1536,7 +1545,8 @@ async function submission(request, env, url, ctx) {
         if (rows > SLOT_MAX) return json({ error: "files" }, 400);
         const list = sent ? aycdList(sent.text, rows) : aycdFromCsv(f.text);
         if (!list) return json({ error: "that isn't an AYCD list for those slots" }, 400);
-        // `app`: the list is the app's own (1.9.87+), whose name on card and Only one checkout Costco's Hayha file takes.
+        // `app`: the list is the app's own (1.9.87+), whose name on card and Only one checkout Costco's Hayha and Stellar files
+        // take (Stellar's its card type too).
         out.push({ store: f.store, kind: "aycd", list, storeKey: f.storeKey, assigned: 0, app: !!sent });
       }
       out.push(f);
@@ -1593,9 +1603,9 @@ async function submission(request, env, url, ctx) {
   };
   // Recorded before any account is picked or anything is posted, so a retry that arrives meanwhile
   // isn't handled twice.
-  // (A store's slots CSV stands for its Shikari CSV, made from it; Costco's .Hayha file and logins file are counted as they're
-  // posted, and files that aren't posted, Pokémon Center's logins and Costco's imap, not at all.)
-  const bytes = files !== null ? files.reduce((n, f) => n + (!postedFile(f, files) ? "" : f.kind === "aycd" ? aycdText(f.list)
+  // (A store's slots CSV stands for its Shikari CSV, made from it; Costco's Stellar, .Hayha and logins files are counted as
+  // they're posted, and files that aren't posted, Pokémon Center's logins and Costco's imap, not at all.)
+  const bytes = files !== null ? files.reduce((n, f) => n + (!postedFile(f, files) ? "" : f.kind === "aycd" ? (isCostcoFile(f, files) ? costcoStellar(f, files) : aycdText(f.list))
     : f.kind === "profiles" && isCostcoFile(f, files) ? costcoHayha(f, files) : f.kind === "logins" && isCostcoFile(f, files) ? costcoLogins(f, files)
     : f.text).length, 0) : (csv !== null ? csv : code).length;
   const ins = await env.DB.prepare(
@@ -1622,9 +1632,10 @@ async function submission(request, env, url, ctx) {
     await env.DB.prepare("DELETE FROM submissions WHERE id = ?").bind(batch).run().catch((x) => console.error("record", x));
     throw e;
   }
-  // What goes to the channel: each store's AYCD list, its Shikari CSV (made from its slots CSV; Costco's a .Hayha file
-  // instead, 2026-11-18) and its logins file, with no logins file for Pokémon Center, then its inbox access (page 1.9.147),
-  // Pokémon Center's too; Costco's is in its logins file (2026-11-19), so its imap file isn't posted.
+  // What goes to the channel: each store's AYCD list (Costco's a Stellar AIO profile list instead, 2026-12-12), its Shikari
+  // CSV (made from its slots CSV; Costco's a .Hayha file instead, 2026-11-18) and its logins file, with no logins file for
+  // Pokémon Center, then its inbox access (page 1.9.147), Pokémon Center's too; Costco's is in its logins file (2026-11-19),
+  // so its imap file isn't posted.
   const posted = files !== null ? files.filter((f) => postedFile(f, files)) : [];
   const pokemonCenter = files !== null && files.some((f) => f.kind === "profiles" && isPokemonCenterFile(f, files));
   const costco = files !== null && files.some((f) => f.kind === "profiles" && isCostcoFile(f, files));
@@ -1652,8 +1663,10 @@ async function submission(request, env, url, ctx) {
   };
   const storeLine = stores.map((x) => `${md(x.name)} ${x.n}${accts(x)}`).join(" · ").slice(0, 1200);
   const plainStores = stores.map((x) => `${x.name} ${x.n}${accts(x)}`).join(" · ").slice(0, 1200);
+  // Costco's profiles go as Stellar (.json) and Hayha (.Hayha) files, every other store's as AYCD (.json) and Shikari (.csv).
+  const forBots = shikari ? `AYCD (.json) and Shikari (.csv)${costco ? ", Costco's for Stellar (.json) and Hayha (.Hayha)" : ""}` : "Stellar (.json) and Hayha (.Hayha)";
   const tail = files !== null
-    ? `-# Per store: its profiles for AYCD (.json) and ${shikari ? `Shikari (.csv)${costco ? ", Costco's for AYCD (.json) and Hayha (.Hayha)" : ""}` : "Hayha (.Hayha)"}${loginsLine}${posted.some((f) => f.kind === "imap") ? ", and the inbox access for its slots on the buyer's own accounts (email:app password, .txt)" : ""}.${stores.some((x) => short(x)) ? " Profiles that need an account come last." : ""}`
+    ? `-# Per store: its profiles for ${forBots}${loginsLine}${posted.some((f) => f.kind === "imap") ? ", and the inbox access for its slots on the buyer's own accounts (email:app password, .txt)" : ""}.${stores.some((x) => short(x)) ? " Profiles that need an account come last." : ""}`
     : csv !== null ? "-# CSV attached." : `-# Encrypted for key ${keyId}. To open: download the file, then in FAFO choose **Import** and drop it in.`;
   const content = `📦 **${slots} slot${slots === 1 ? "" : "s"}** from ${who}${storeLine ? `\n${storeLine}` : ""}\n${tail}`;
   const base = `orbit-slots-${stamp}${slug ? "-" + slug : ""}`;
@@ -1667,7 +1680,8 @@ async function submission(request, env, url, ctx) {
     // Kim-target-shikari.csv and Kim-target-logins.txt; the name they sent with, or their Discord name. No logins
     // for Pokémon Center (2026-10-07). The slots CSV itself goes out only as Shikari's, or for Costco as Hayha's
     // (Kim-costco-profile-hayha.Hayha in the Shikari CSV's place, 2026-11-18; named -costco-hayha until the owner's
-    // "label these submission as costco-profile-hayha", 2026-11-19). Then Kim-target-imap.txt, the inbox access for the
+    // "label these submission as costco-profile-hayha", 2026-11-19), and Costco's AYCD list as Stellar's
+    // (Kim-costco-profile-stellar.json in its place, 2026-12-12). Then Kim-target-imap.txt, the inbox access for the
     // store's slots on the buyer's own accounts (page 1.9.147), Pokémon Center's too, but not Costco's: Kim-costco-logins.txt
     // has it, email:::password:::imap email:::app password a line (2026-11-19, costcoLogins).
     const buyer = buyerSlug(s.name, s.username, s.key_last4);
@@ -1685,8 +1699,8 @@ async function submission(request, env, url, ctx) {
     let cur = "";
     const keys = posted.map((f) => (f.kind === "logins" || f.kind === "imap" ? cur : (cur = f.storeKey)));
     attach = posted.flatMap((f, i) => {
-      const one = f.kind === "aycd"
-        ? { name: `${buyer}-${label(f.store)}-aycd.json`, text: aycdText(f.list), type: "application/json" }
+      const one = f.kind === "aycd" && isCostcoFile(f, files) ? { name: `${buyer}-${label(f.store)}-profile-stellar.json`, text: costcoStellar(f, files), type: "application/json" }
+        : f.kind === "aycd" ? { name: `${buyer}-${label(f.store)}-aycd.json`, text: aycdText(f.list), type: "application/json" }
         : f.kind === "profiles" && isCostcoFile(f, files) ? { name: `${buyer}-${label(f.store)}-profile-hayha.Hayha`, text: costcoHayha(f, files), type: "application/octet-stream" }
         : f.kind === "profiles" ? { name: `${buyer}-${label(f.store)}-shikari.csv`, text: shikariCsv(f.text), type: "text/csv" }
         : f.kind === "imap" ? { name: `${buyer}-${label(f.store)}-imap.txt`, text: f.text, type: "text/plain" }
@@ -2232,6 +2246,48 @@ function hayhaFromCsv(text, sent, id = () => crypto.randomUUID()) {
       oneCheckout: app ? app.onlyCheckoutOnce === true : false,
       sameAsBilling: app && typeof app.sameBillingAndShippingAddress === "boolean" ? app.sameBillingAndShippingAddress : same,
       billing: bill, groupId, id: id() };
+  }), null, 2);
+}
+
+// Stellar AIO's profile list (2026-12-12, the owner, with a Stellar export and a screenshot of a Costco batch: "replace the
+// json format with a format for stellar, like the one I uploaded above. it needs to be in that similar format for the bot to
+// read the file"): Costco's slots go to the channel this way in place of their AYCD list (costcoStellar), as
+// <buyer>-costco-profile-stellar.json, exactly as the page's Export profiles → StellarAIO writes a profile (toStellar, page
+// 1.9.132, which matched the owner's own Stellar exports; export-formats.test.mjs runs this on a slots CSV of the same
+// profiles and compares). Made here from the store's slots CSV, after the accounts are filled in (the same rows, order and
+// email column as its Hayha file): JSON, 2-space indent, no line break at the end, a list of {profileName, email, phone,
+// shipping, billingAsShipping, oneCheckoutPerProfile, billing, payment}; each address {firstName, lastName, country,
+// address, address2, state, city, zipcode}, the country as the row has it (FAFO keeps its code) and the state as its code
+// (a US state's or Canadian province's, from its name too); billing written out even when it's the shipping address; the
+// phone's digits (a US or Canadian one's 10); payment {cardName, cardType, cardNumber, cardMonth "07", cardYear "31",
+// cardCvv}, the card type one of the four Stellar's guide names (a Target RedCard as Visa, its PIN as the CVV), else "".
+// The values are the CSV's as they are, as the page's are its own (no trimming). `sent` is the page's own AYCD list for
+// those rows (kind "aycd", app 1.9.87+), whose name on card, card type, Only one checkout and billing-is-shipping it takes;
+// without one (an older app), the billing name, the type by the card's number, false, and whether billing is the shipping
+// address. A Map, so a card type such as "constructor" from a request never reads Object's own.
+const STELLAR_TYPES = new Map([["Visa", "Visa"], ["MasterCard", "MasterCard"], ["Amex", "Amex"], ["Discover", "Discover"], ["RedCard", "Visa"]]);
+function stellarFromCsv(text, sent) {
+  const rows = parseCsv(text), head = (rows[0] || []).map((h) => h.replace(/^﻿/, "").trim().toLowerCase());
+  return JSON.stringify(rows.slice(1).map((r, i) => [r, Array.isArray(sent) ? sent[i] : null]).filter(([r]) => r.some((x) => String(x).trim())).map(([r, a]) => {
+    const v = (k) => { const i = head.indexOf(k); return i < 0 || r[i] == null ? "" : String(r[i]); };
+    const shipOf = ["first_name", "last_name", "shipping_street", "shipping_street_2", "shipping_city", "shipping_state", "shipping_zip_code", "shipping_country"];
+    // The phone goes by the shipping address's country, or the billing address's when there's no shipping address.
+    const phone = hayhaPhone(v("phone_num"), shipOf.some((k) => v(k)) ? v("shipping_country") : v("billing_country"));
+    const place = (pre, first, last) => {
+      const country = v(pre + "country");
+      return { firstName: v(first), lastName: v(last), country, address: v(pre + "street"), address2: v(pre + "street_2"),
+        state: hayhaStateCode(v(pre + "state"), country), city: v(pre + "city"), zipcode: v(pre + "zip_code") };
+    };
+    const ship = place("shipping_", "first_name", "last_name"), bill = place("billing_", "billing_first_name", "billing_last_name");
+    const app = a && typeof a === "object" && !Array.isArray(a) ? a : null, pay = app && app.paymentDetails && typeof app.paymentDetails === "object" ? app.paymentDetails : {};
+    const same = Object.keys(ship).every((k) => ship[k] === bill[k]);
+    const num = v("cc_number").replace(/\D/g, ""), mm = v("cc_exp_month").replace(/\D/g, ""), yy = v("cc_exp_year").replace(/\D/g, "");
+    const type = !num ? "" : STELLAR_TYPES.get(app && typeof pay.cardType === "string" ? pay.cardType : AYCD_CARD(num)) || "";
+    return { profileName: v("profile_name"), email: v("email"), phone, shipping: ship,
+      billingAsShipping: app && typeof app.sameBillingAndShippingAddress === "boolean" ? app.sameBillingAndShippingAddress : same,
+      oneCheckoutPerProfile: app ? app.onlyCheckoutOnce === true : false, billing: bill,
+      payment: { cardName: app && typeof pay.nameOnCard === "string" ? pay.nameOnCard : [bill.firstName, bill.lastName].filter(Boolean).join(" "),
+        cardType: type, cardNumber: num, cardMonth: +mm ? mm.padStart(2, "0").slice(-2) : "", cardYear: yy ? yy.slice(-2).padStart(2, "0") : "", cardCvv: v("cc_cvv") } };
   }), null, 2);
 }
 

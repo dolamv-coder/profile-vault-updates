@@ -11,7 +11,7 @@
 // "No inbox, Target", the warning, the Need an inbox filter and the sidebar's and phone tab's light leaving Target out),
 // Submit's window (no warning for a Target slot with no inbox or no app password, while a Costco one is still warned, a
 // Target slot waiting for its login still counted, and an inbox a Target login has still sent; what the seller's channel
-// gets, with Costco's AYCD and Hayha files, and from 1.9.159 Costco's inbox on its logins' lines), and the profile editor's
+// gets, with Costco's Stellar (AYCD before 1.9.169) and Hayha files, and from 1.9.159 Costco's inbox on its logins' lines), and the profile editor's
 // note on a Target store login. Sample names, addresses, app passwords and keys only.
 //   node .github/scripts/target-inbox.test.mjs [path/to/index-X.Y.Z.html]
 // The newest page must have it (inboxOptional); a page named on the command line that doesn't is skipped.
@@ -133,6 +133,10 @@ const NEED_PW = "Enter this inbox's app password, or tick Use a saved inbox. Not
 // From 1.9.159 Costco's logins file has each login's inbox on its line (email:::password:::imap email:::app password, fmt
 // "imap4") and Costco sends no inbox access file; Target's are as before (imap-submit.test.mjs has the rest).
 const FOUR = /fmt:"imap4"/.test(HTML);
+// From 1.9.169 the words say Costco's go as Stellar and Hayha (the license worker sends a Stellar list in the AYCD list's
+// place since 2026-12-12); before, AYCD and Hayha.
+const CO_JSON = /"Stellar and Hayha files"/.test(HTML) ? "Stellar" : "AYCD";
+const CO_LIST = CO_JSON === "Stellar" ? "a Stellar profile list" : "an AYCD profile list";
 const loginsOf = (b) => b.files.filter((f) => f.kind === "logins").map((f) => [f.store, f.fmt, f.text]).sort((x, y) => (x[0] < y[0] ? -1 : 1));   // by store
 
 console.log(`An optional inbox for Target store logins in ${file.split(/[\\/]/).pop()}`);
@@ -373,8 +377,8 @@ try {
     assert.equal(said.ok, "Your inbox access for 1 of these slots (each inbox's email and app password) goes to your seller with it, so they can follow your orders.");
     assert.equal(said.miss, "1 slot has no inbox app password saved in FAFO (Costco: Sam C1), so your seller can't follow its orders: add it in Store logins.");
     assert.equal(said.nologin, "1 slot has no store login linked (Target: Sam TW), so your seller gets no login or inbox access for it: link its store login in Store logins.");
-    // What the channel gets: Costco's go as AYCD and Hayha (the license worker makes the Hayha file).
-    assert.equal(said.files, "Goes to the seller's private Discord channel: an AYCD profile list and a Shikari CSV for each store (for Costco, a Hayha file in place of the Shikari CSV), and its logins in a separate file (none for Pokémon Center). Your slots show Pending approval here until the seller approves or declines them.");
+    // What the channel gets: Costco's go as Stellar (AYCD before 1.9.169) and Hayha (the license worker makes both).
+    assert.equal(said.files, `Goes to the seller's private Discord channel: an AYCD profile list and a Shikari CSV for each store (for Costco, ${CO_JSON === "Stellar" ? "a Stellar profile list and a Hayha file in their place" : "a Hayha file in place of the Shikari CSV"}), and its logins in a separate file (none for Pokémon Center). Your slots show Pending approval here until the seller approves or declines them.`);
     // The inbox a Target login has still goes with its slot; none for the others.
     const b = await send();
     assert.deepEqual(b.files.filter((f) => f.kind === "imap").map((f) => [f.storeKey, f.text]), [["target", "saved.sample@gmail.com:abcdefghijklmnop"]]);
@@ -390,7 +394,7 @@ try {
     const b = await send();
     assert.deepEqual(b.files.filter((f) => f.kind === "imap"), []);
   });
-  await test("only Costco slots: one store's warning without its name, and the channel gets AYCD and Hayha files", async () => {
+  await test("only Costco slots: one store's warning without its name, and the channel gets Stellar (AYCD before 1.9.169) and Hayha files", async () => {
     await ev(() => {
       const S = window.__t.S;
       S.addresses.push({ id: "ac2", first: "Sam", last: "Sample", line1: "2 Sample St", city: "Austin", state: "TX", zip: "78701", country: "US" });
@@ -399,11 +403,11 @@ try {
     });
     const said = await openSubmit([["c1", "costco"], ["c2", "costco"]]);
     assert.equal(said.miss, "2 slots have no inbox app password saved in FAFO (Sam C1, Sam C2), so your seller can't follow those orders: add it in Store logins.");
-    assert.match(said.files, /^Goes to the seller's private Discord channel: an AYCD profile list and a Hayha file for Costco, and its logins/);
+    assert.ok(said.files.startsWith(`Goes to the seller's private Discord channel: ${CO_LIST} and a Hayha file for Costco, and its logins`), said.files);
     await page.click(`${P} [data-close]`);
     await closed();
     // The panel's line too.
-    assert.match(await text("#main .sub-act"), /Going straight to the seller's Discord channel as AYCD and Shikari files \(AYCD and Hayha for Costco\)\./);
+    assert.ok((await text("#main .sub-act")).includes(`Going straight to the seller's Discord channel as AYCD and Shikari files (${CO_JSON} and Hayha for Costco).`), await text("#main .sub-act"));
   });
   await test("a Target login saved with no inbox never sends the inbox saved for its mailbox; a Costco login with none linked, or linked to one that's gone, still does", async () => {
     // The review of 1.9.158: a Target login on a +tag of a saved inbox's mailbox, with Use a saved inbox (ticked for it)

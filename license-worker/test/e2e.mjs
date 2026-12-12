@@ -5478,10 +5478,13 @@ try {
     for (const x of [...Y_PW, "inbox.one@example.com", "inbox.two@example.com", "pc.inbox@example.com", "w.inbox@example.com", "t.inbox@example.com"]) assert.ok(!dump.includes(x), "not kept: " + x);
   });
 
-  console.log("\nCostco's slots as AYCD and Hayha (2026-11-18)");
+  console.log("\nCostco's slots as Stellar and Hayha (2026-11-18, Stellar 2026-12-12)");
   // The owner: "whenever someone submit costco, can you have it sent to my discord as hayha format?", then "keep aycd but you
   // can remove shikari format for costco submission". Costco's profiles go out as a HayhaAIO 2.0 file (.Hayha, JSON, as the
-  // page's Export profiles → HayhaAIO 2.0 writes it) in the Shikari CSV's place; every other store as before. Sample data only.
+  // page's Export profiles → HayhaAIO 2.0 writes it) in the Shikari CSV's place; every other store as before. Then, on
+  // 2026-12-12, with a Stellar export: "replace the json format with a format for stellar … for the bot to read the file":
+  // Costco's AYCD list goes as a Stellar AIO profile list (as the page's Export profiles → StellarAIO writes it) in its place,
+  // <buyer>-costco-profile-stellar.json. Sample data only.
   const coRows = [
     ["Sam C1", "Sam", "Sample", "sam.c1@example.com", "(512) 555-0101", "4111 1111 1111 1111", "07", "2031", "123", "1 Warehouse Way", "", "Austin", "TX", "78701", "US",
       "Sam", "Sample", "1 Warehouse Way", "", "Austin", "TX", "78701", "US"],
@@ -5515,6 +5518,18 @@ try {
     { name: "Sam C1", shipping: coShip1, cardInfo: { cardNumber: "4111111111111111", holder: holder1, expMonth: "07", expYear: 2031, cvv: "123" }, oneCheckout: once1, sameAsBilling: true, billing: coShip1, groupId: UU(1), id: UU(2) },
     { name: "Sam C2", shipping: coShip2, cardInfo: { cardNumber: "378282246310005", holder: "Pat Payer", expMonth: "03", expYear: 2031, cvv: "1234" }, oneCheckout: false, sameAsBilling: false, billing: coBill2, groupId: UU(1), id: UU(3) },
   ], null, 2);
+  // What Stellar gets, as toStellar writes it (the state and country as codes, the phone's 10 digits, billing written out,
+  // the month "03" and the year "31", the card types Stellar's guide names), with the app's name on card and Only one checkout,
+  // or (a page before 1.9.87) the billing name and none.
+  const sa = (firstName, lastName, country, address, address2, state, city, zipcode) => ({ firstName, lastName, country, address, address2, state, city, zipcode });
+  const coSt1 = sa("Sam", "Sample", "US", "1 Warehouse Way", "", "TX", "Austin", "78701"), coSt2 = sa("Sam", "Sample", "CA", "1 Maple Rd", "", "ON", "Toronto", "M5V 2T6");
+  const coStB2 = sa("Pat", "Payer", "US", "9 Bill Rd", "Suite 5", "TX", "Dallas", "75201");
+  const coStellar = (holder1, once1) => JSON.stringify([
+    { profileName: "Sam C1", email: "sam.c1@example.com", phone: "5125550101", shipping: coSt1, billingAsShipping: true, oneCheckoutPerProfile: once1, billing: coSt1,
+      payment: { cardName: holder1, cardType: "Visa", cardNumber: "4111111111111111", cardMonth: "07", cardYear: "31", cardCvv: "123" } },
+    { profileName: "Sam C2", email: "sam.c2@example.com", phone: "4165550199", shipping: coSt2, billingAsShipping: false, oneCheckoutPerProfile: false, billing: coStB2,
+      payment: { cardName: "Pat Payer", cardType: "Amex", cardNumber: "378282246310005", cardMonth: "03", cardYear: "31", cardCvv: "1234" } },
+  ], null, 2);
   const V4 = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
   // A .Hayha file's text with its ids checked (one groupId for the batch's profiles, a new id each) and swapped for UU(1), UU(2)…
   const hayhaFixed = (text) => {
@@ -5531,54 +5546,62 @@ try {
   // before 1.9.159 its email:password lines take their inbox from the imap file it sent, which isn't posted.
   const coLogins4 = `sam.c1@example.com:::Costco-Pw-1:::sam.c1@example.com:::${Y_PW[0]}\r\nsam.c2@example.com:::Costco-Pw-2:::sam.c2@example.com:::${Y_PW[2]}`;
   const CO_LINE = "email:::password:::imap email:::app password";
-  await test("Costco: a batch with Target and Costco slots posts Target's AYCD, Shikari, logins and inbox access, then Costco's AYCD, Hayha and logins (with its inbox access)", async () => {
+  await test("Costco: a batch with Target and Costco slots posts Target's AYCD, Shikari, logins and inbox access, then Costco's Stellar, Hayha and logins (with its inbox access)", async () => {
     const files = [yFile("Target", "target", ["Yuri One", "Yuri Two"]), yFile("Target", "target", null, "logins", tgtLogins), yFile("Target", "target", null, "imap", tgtImap),
       coFile("profiles", coCsv), coFile("aycd", JSON.stringify(coAycd)), { store: "Costco", kind: "logins", text: coLogins }, coFile("imap", coImap)];
     const s = await ySubmit(files, { name: "Sam Sample", interests: { target: ["88897898"] }, stores: [{ name: "Target", n: 2 }, { name: "Costco", n: 2 }] });
     yBatches.push(s.d.id);
     assert.equal(s.posts.length, 1);
     assert.deepEqual(s.files.map((f) => f.name), ["Sam-Sample-target-aycd.json", "Sam-Sample-target-shikari.csv", "Sam-Sample-target-logins.txt", "Sam-Sample-target-imap.txt",
-      "Sam-Sample-target-shikari-skus.txt", "Sam-Sample-target-valor-skus.txt", "Sam-Sample-costco-aycd.json", "Sam-Sample-costco-profile-hayha.Hayha", "Sam-Sample-costco-logins.txt"],
+      "Sam-Sample-target-shikari-skus.txt", "Sam-Sample-target-valor-skus.txt", "Sam-Sample-costco-profile-stellar.json", "Sam-Sample-costco-profile-hayha.Hayha", "Sam-Sample-costco-logins.txt"],
       "no Costco Shikari CSV or imap file; Target's still there");
     const hay = s.files.find((f) => f.name.endsWith("-hayha.Hayha"));
     assert.equal(hayhaFixed(hay.text), coHayha("Sam Q Sample", true), "exactly as the page's HayhaAIO 2.0 export, with the app's name on card and Only one checkout");
     assert.ok(!hay.text.endsWith("\n"), "no line break at the end");
     assert.match(hay.type, /^application\/octet-stream/);
-    assert.equal(s.files.find((f) => f.name === "Sam-Sample-costco-aycd.json").text, JSON.stringify(coAycd, null, 2), "Costco's AYCD list as sent");
+    // Costco's Stellar file in its AYCD list's place: exactly as the page's StellarAIO export, with the app's name on card and
+    // Only one checkout, a JSON list with 2-space indents and no line break at the end; no Costco AYCD file goes.
+    const st = s.files.find((f) => f.name === "Sam-Sample-costco-profile-stellar.json");
+    assert.equal(st.text, coStellar("Sam Q Sample", true), "as the page's StellarAIO export");
+    assert.ok(!st.text.endsWith("\n") && st.text.startsWith("[\n  {\n    \"profileName\": "), "Stellar's layout");
+    assert.match(st.type, /^application\/json/);
+    assert.ok(!s.files.some((f) => /costco.*aycd/.test(f.name)), "no Costco AYCD list");
+    assert.equal(s.files.find((f) => f.name === "Sam-Sample-target-aycd.json").text.includes('"onlyCheckoutOnce"'), true, "Target's AYCD list as before");
     assert.deepEqual(s.files.filter((f) => /-(logins|imap)\.txt$/.test(f.name)).map((f) => [f.name, f.text]),
       [["Sam-Sample-target-logins.txt", tgtLogins], ["Sam-Sample-target-imap.txt", tgtImap], ["Sam-Sample-costco-logins.txt", coLogins4]],
       "Target's as sent; Costco's logins with each line's inbox");
     assert.equal(shikariOf(s).length, 1, "only Target's Shikari CSV");
     const m = s.posts[0].content;
     assert.ok(m.startsWith(`📦 **4 slots** from **Sam Sample** · @yuri · license …${yuriKey.slice(-4)}\nTarget 2 · Costco 2\n`), m);
-    assert.ok(m.includes(`\n-# Per store: its profiles for AYCD (.json) and Shikari (.csv), Costco's for AYCD (.json) and Hayha (.Hayha), with its logins (email:password, .txt; Costco's as ${CO_LINE}) in the same order, and the inbox access for its slots on the buyer's own accounts (email:app password, .txt).\n⏳ **Pending your approval** · [Approve or decline](`), m);
+    assert.ok(m.includes(`\n-# Per store: its profiles for AYCD (.json) and Shikari (.csv), Costco's for Stellar (.json) and Hayha (.Hayha), with its logins (email:password, .txt; Costco's as ${CO_LINE}) in the same order, and the inbox access for its slots on the buyer's own accounts (email:app password, .txt).\n⏳ **Pending your approval** · [Approve or decline](`), m);
     for (const x of [...Y_PW, "Costco-Pw-1"]) assert.ok(!m.includes(x), "never in the message: " + x);
   });
-  await test("Costco: a batch of only Costco says AYCD and Hayha, and its logins' format; its bytes are what's posted (the Hayha and logins files as they are, never the imap file)", async () => {
+  await test("Costco: a batch of only Costco says Stellar and Hayha, and its logins' format; its bytes are what's posted (the Stellar, Hayha and logins files as they are, never the imap file)", async () => {
     // From a page before 1.9.147: no imap file, so every line's inbox fields are empty.
     const s = await ySubmit([coFile("profiles", coCsv), coFile("aycd", JSON.stringify(coAycd)), { store: "Costco", kind: "logins", text: coLogins }], { name: "Sam Sample", stores: [{ name: "Costco", n: 2 }] });
     yBatches.push(s.d.id);
-    assert.deepEqual(s.files.map((f) => f.name), ["Sam-Sample-costco-aycd.json", "Sam-Sample-costco-profile-hayha.Hayha", "Sam-Sample-costco-logins.txt"]);
+    assert.deepEqual(s.files.map((f) => f.name), ["Sam-Sample-costco-profile-stellar.json", "Sam-Sample-costco-profile-hayha.Hayha", "Sam-Sample-costco-logins.txt"]);
     assert.equal(s.files[2].text, "sam.c1@example.com:::Costco-Pw-1::::::\r\nsam.c2@example.com:::Costco-Pw-2::::::");
-    assert.ok(s.posts[0].content.includes(`\n-# Per store: its profiles for AYCD (.json) and Hayha (.Hayha), with its logins (${CO_LINE}, .txt) in the same order.\n`), s.posts[0].content);
+    assert.ok(s.posts[0].content.includes(`\n-# Per store: its profiles for Stellar (.json) and Hayha (.Hayha), with its logins (${CO_LINE}, .txt) in the same order.\n`), s.posts[0].content);
     // With its imap file (1.9.147–1.9.158): the same message (no inbox access file goes), and the imap file not counted.
     const t = await ySubmit([coFile("profiles", coCsv), coFile("aycd", JSON.stringify(coAycd)), { store: "Costco", kind: "logins", text: coLogins }, coFile("imap", coImap)],
       { name: "Sam Sample", stores: [{ name: "Costco", n: 2 }] });
     yBatches.push(t.d.id);
-    assert.deepEqual(t.files.map((f) => f.name), ["Sam-Sample-costco-aycd.json", "Sam-Sample-costco-profile-hayha.Hayha", "Sam-Sample-costco-logins.txt"]);
+    assert.deepEqual(t.files.map((f) => f.name), ["Sam-Sample-costco-profile-stellar.json", "Sam-Sample-costco-profile-hayha.Hayha", "Sam-Sample-costco-logins.txt"]);
     assert.equal(t.files[2].text, coLogins4);
-    assert.ok(t.posts[0].content.includes(`\n-# Per store: its profiles for AYCD (.json) and Hayha (.Hayha), with its logins (${CO_LINE}, .txt) in the same order.\n`), t.posts[0].content);
+    assert.ok(t.posts[0].content.includes(`\n-# Per store: its profiles for Stellar (.json) and Hayha (.Hayha), with its logins (${CO_LINE}, .txt) in the same order.\n`), t.posts[0].content);
     const subs = (await (await admin("/admin/submissions")).json()).submissions;
     for (const x of [s, t]) assert.equal(subs.find((y) => y.id === x.d.id).bytes, x.files.reduce((n, f) => n + f.text.length, 0));
   });
-  await test("Costco: from a page before 1.9.87 (no AYCD list) the Hayha file has the billing name on the card, no Only one checkout, and billing-is-shipping by the addresses", async () => {
+  await test("Costco: from a page before 1.9.87 (no AYCD list) the Hayha and Stellar files have the billing name on the card, no Only one checkout, and billing-is-shipping by the addresses", async () => {
     // Older apps: no storeKey (the store's name says Costco), and no AYCD list.
     for (const co of [{ store: "Costco" }, { store: "Costco", storeKey: "costco" }, { store: "costco", storeKey: "other:costco" }]) {
       const s = await ySubmit([{ ...co, kind: "profiles", text: coCsv }], { name: "Sam Sample", stores: [{ name: co.store, n: 2 }] });
       yBatches.push(s.d.id);
-      assert.deepEqual(s.files.map((f) => f.name), ["Sam-Sample-costco-aycd.json", "Sam-Sample-costco-profile-hayha.Hayha"], JSON.stringify(co));
+      assert.deepEqual(s.files.map((f) => f.name), ["Sam-Sample-costco-profile-stellar.json", "Sam-Sample-costco-profile-hayha.Hayha"], JSON.stringify(co));
       assert.equal(hayhaFixed(s.files[1].text), coHayha("Sam Sample", false), JSON.stringify(co));
-      assert.ok(s.posts[0].content.includes("\n-# Per store: its profiles for AYCD (.json) and Hayha (.Hayha).\n"), s.posts[0].content);
+      assert.equal(s.files[0].text, coStellar("Sam Sample", false), JSON.stringify(co) + ": the type by the card's number");
+      assert.ok(s.posts[0].content.includes("\n-# Per store: its profiles for Stellar (.json) and Hayha (.Hayha).\n"), s.posts[0].content);
     }
     // Pokémon Center, Walmart and a store typed as something else keep their Shikari CSV.
     const s = await ySubmit([yFile("Walmart", "walmart", ["Yuri W2"]), yFile("Costco Wholesale", "other:costco wholesale", ["Yuri X2"])], { stores: [{ name: "Walmart", n: 1 }, { name: "Costco Wholesale", n: 1 }] });
@@ -5606,7 +5629,7 @@ try {
       "upper@example.com:app:4", "share@example.org:app-6", "dotted@example.net:app-8"].join("\r\n");
     // Sent with the imap file before the logins file, as an order the worker puts right.
     const s = await cSubmit([yFile("Costco", "costco", coNames(8)), coFile("imap", imap), coLog(logins)], { stores: [{ name: "Costco", n: 8 }] });
-    assert.deepEqual(s.files.map((f) => f.name), ["Cora-costco-aycd.json", "Cora-costco-profile-hayha.Hayha", "Cora-costco-logins.txt"], "no imap file");
+    assert.deepEqual(s.files.map((f) => f.name), ["Cora-costco-profile-stellar.json", "Cora-costco-profile-hayha.Hayha", "Cora-costco-logins.txt"], "no imap file");
     assert.equal(coText(s), [
       "same.addr@example.com:::Pw-1:::same.addr@example.com:::app-one",      // the first line for that mailbox
       "kim+costco@example.com:::Pw-2:::kim@example.com:::app two",           // a +tag
@@ -5617,11 +5640,11 @@ try {
       "lonely@example.com:::Pw-7::::::",                                     // no inbox for it
       "dot.ted@example.net:::Pw-8::::::",                                    // dots count outside Gmail
     ].join("\r\n"));
-    assert.ok(s.posts[0].content.includes("\n-# Per store: its profiles for AYCD (.json) and Hayha (.Hayha), with its logins (email:::password:::imap email:::app password, .txt) in the same order.\n"), s.posts[0].content);
+    assert.ok(s.posts[0].content.includes("\n-# Per store: its profiles for Stellar (.json) and Hayha (.Hayha), with its logins (email:::password:::imap email:::app password, .txt) in the same order.\n"), s.posts[0].content);
     for (const x of ["app-one", "Pw-1", "lonely@example.com"]) assert.ok(!s.posts[0].content.includes(x), "never in the message: " + x);
     // With no imap file at all (a page before 1.9.147), and LF line breaks with one at the end, kept as they are.
     const t = await cSubmit([yFile("Costco", "costco", coNames(2)), coLog("one.co@example.com:Pw-1\ntwo.co@example.com:Pw-2\n")], { stores: [{ name: "Costco", n: 2 }] });
-    assert.deepEqual(t.files.map((f) => f.name), ["Cora-costco-aycd.json", "Cora-costco-profile-hayha.Hayha", "Cora-costco-logins.txt"]);
+    assert.deepEqual(t.files.map((f) => f.name), ["Cora-costco-profile-stellar.json", "Cora-costco-profile-hayha.Hayha", "Cora-costco-logins.txt"]);
     assert.equal(coText(t), "one.co@example.com:::Pw-1::::::\ntwo.co@example.com:::Pw-2::::::\n");
   });
   await test("Costco logins: from page 1.9.159 (fmt imap4) they go byte for byte, empty inbox fields too; a line without ::: (as an assigned account's) gets its inbox; Target's imap file in the batch still goes, Costco's never", async () => {
@@ -5630,15 +5653,15 @@ try {
       yFile("Costco", "costco", coNames(3)), coLog(four, { fmt: "imap4" })];
     const s = await cSubmit(files, { stores: [{ name: "Target", n: 2 }, { name: "Costco", n: 3 }] });
     assert.deepEqual(s.files.map((f) => f.name), ["Cora-target-aycd.json", "Cora-target-shikari.csv", "Cora-target-logins.txt", "Cora-target-imap.txt",
-      "Cora-costco-aycd.json", "Cora-costco-profile-hayha.Hayha", "Cora-costco-logins.txt"]);
+      "Cora-costco-profile-stellar.json", "Cora-costco-profile-hayha.Hayha", "Cora-costco-logins.txt"]);
     assert.equal(coText(s), four, "exactly as sent");
     assert.deepEqual(s.files.filter((f) => f.name.startsWith("Cora-target-") && f.name.endsWith(".txt")).map((f) => f.text), [tgtLogins, tgtImap], "Target's as before");
-    assert.ok(s.posts[0].content.includes("\n-# Per store: its profiles for AYCD (.json) and Shikari (.csv), Costco's for AYCD (.json) and Hayha (.Hayha), with its logins (email:password, .txt; Costco's as email:::password:::imap email:::app password) in the same order, and the inbox access for its slots on the buyer's own accounts (email:app password, .txt).\n"), s.posts[0].content);
+    assert.ok(s.posts[0].content.includes("\n-# Per store: its profiles for AYCD (.json) and Shikari (.csv), Costco's for Stellar (.json) and Hayha (.Hayha), with its logins (email:password, .txt; Costco's as email:::password:::imap email:::app password) in the same order, and the inbox access for its slots on the buyer's own accounts (email:app password, .txt).\n"), s.posts[0].content);
     // A line without ::: (assignAccounts adds email:password ones) is written the same way, and a Costco imap file (which page
     // 1.9.159 never sends) gives it its inbox and isn't posted; the lines already written stay as they are.
     const t = await cSubmit([yFile("Costco", "costco", coNames(4)), coLog(four + "\r\nadded@example.com:Added-Pw", { fmt: "imap4" }),
       coFile("imap", `added@example.com:${Y_PW[1]}\r\none.co@example.com:another-app-pw`)], { stores: [{ name: "Costco", n: 4 }] });
-    assert.deepEqual(t.files.map((f) => f.name), ["Cora-costco-aycd.json", "Cora-costco-profile-hayha.Hayha", "Cora-costco-logins.txt"]);
+    assert.deepEqual(t.files.map((f) => f.name), ["Cora-costco-profile-stellar.json", "Cora-costco-profile-hayha.Hayha", "Cora-costco-logins.txt"]);
     assert.equal(coText(t), `${four}\r\nadded@example.com:::Added-Pw:::added@example.com:::${Y_PW[1]}`);
     assert.ok(!t.files.some((f) => f.text.includes("another-app-pw")));
   });
@@ -5646,9 +5669,9 @@ try {
     const s = await cSubmit([yFile("Pokémon Center", "pokemoncenter", ["Yuri Four"]), yFile("Pokémon Center", "pokemoncenter", null, "imap", pcImap),
       yFile("Costco", "costco", coNames(2)), coLog(coLogins), coFile("imap", coImap)], { stores: [{ name: "Pokémon Center", n: 1 }, { name: "Costco", n: 2 }] });
     assert.deepEqual(s.files.map((f) => f.name), ["Cora-pokemon-center-aycd.json", "Cora-pokemon-center-shikari.csv", "Cora-pokemon-center-imap.txt",
-      "Cora-costco-aycd.json", "Cora-costco-profile-hayha.Hayha", "Cora-costco-logins.txt"]);
+      "Cora-costco-profile-stellar.json", "Cora-costco-profile-hayha.Hayha", "Cora-costco-logins.txt"]);
     assert.deepEqual([s.files[2].text, coText(s)], [pcImap, coLogins4]);
-    assert.ok(s.posts[0].content.includes("\n-# Per store: its profiles for AYCD (.json) and Shikari (.csv), Costco's for AYCD (.json) and Hayha (.Hayha), with its logins (email:::password:::imap email:::app password, .txt) in the same order (none for Pokémon Center), and the inbox access for its slots on the buyer's own accounts (email:app password, .txt).\n"), s.posts[0].content);
+    assert.ok(s.posts[0].content.includes("\n-# Per store: its profiles for AYCD (.json) and Shikari (.csv), Costco's for Stellar (.json) and Hayha (.Hayha), with its logins (email:::password:::imap email:::app password, .txt) in the same order (none for Pokémon Center), and the inbox access for its slots on the buyer's own accounts (email:app password, .txt).\n"), s.posts[0].content);
     const w = await cSubmit([yFile("Costco Wholesale", "other:costco wholesale", ["Yuri X3"]), coLog("x3.cw@example.com:Cw-Pw", { store: "Costco Wholesale" }),
       yFile("Costco Wholesale", "other:costco wholesale", null, "imap", `x3.cw@example.com:${Y_PW[0]}`)], { stores: [{ name: "Costco Wholesale", n: 1 }] });
     assert.deepEqual(w.files.map((f) => [f.name, f.name.endsWith(".txt") ? f.text : ""]), [["Cora-costco-wholesale-aycd.json", ""], ["Cora-costco-wholesale-shikari.csv", ""],
@@ -5663,7 +5686,7 @@ try {
     const s = await cSubmit(files);
     assert.equal(s.posts.length, 1);
     assert.deepEqual(s.files.map((f) => f.name), ["Cora-walmart-aycd.json", "Cora-walmart-shikari.csv", "Cora-walmart-logins.txt", "Cora-walmart-imap.txt",
-      "Cora-target-aycd.json", "Cora-target-shikari.csv", "Cora-target-logins.txt", "Cora-costco-aycd.json", "Cora-costco-profile-hayha.Hayha", "Cora-costco-logins.txt"]);
+      "Cora-target-aycd.json", "Cora-target-shikari.csv", "Cora-target-logins.txt", "Cora-costco-profile-stellar.json", "Cora-costco-profile-hayha.Hayha", "Cora-costco-logins.txt"]);
     assert.equal(coText(s), coLogins4);
     // The same batch without Costco's imap file: its bytes differ only by what that file put in its logins file.
     const t = await cSubmit(files.slice(0, -1));
@@ -5704,6 +5727,44 @@ try {
       assert.deepEqual(await r.json(), { error: "files" });
       assert.equal(webhookPosts.length, before, "nothing posted");
     }
+  });
+
+  console.log("\nCostco's Stellar file (2026-12-12)");
+  // Its card types, states, phones and rows, sent with cora's license. Sample data and test card numbers only.
+  await test("Costco's Stellar file: the card type from the page's AYCD list (a RedCard as Visa; JCB and any other as none, never Object's own), else by the number; states named in any case as codes; another country's phone as its digits; empty rows left out", async () => {
+    const rows = [
+      ["Red Card", "Riley", "Red", "red.co@example.com", "612-555-0142", "4000056655665556", "1", "2032", "4321", "5 Target Way", "", "Minneapolis", "minnesota", "55403", "US", "Riley", "Red", "5 Target Way", "", "Minneapolis", "minnesota", "55403", "US"],
+      ["Jay JCB", "Jay", "Sample", "jcb.co@example.com", "+44 20 7946 0958", "3530111333300000", "12", "30", "045", "1 High St", "", "London", "", "SW1A 1AA", "GB", "Jay", "Sample", "1 High St", "", "London", "", "SW1A 1AA", "GB"],
+      ["Dee Discover", "Dee", "Sample", "dee.co@example.com", "5125550103", "6011111111111117", "09", "2029", "111", "3 Sample St", "", "Austin", "Texas", "78701", "US", "Dee", "Sample", "3 Sample St", "", "Austin", "Texas", "78701", "US"],
+      ["Mo MC", "Mo", "Sample", "mo.co@example.com", "5125550104", "2223003122003222", "10", "2031", "222", "4 Sample St", "", "Quebec City", "Quebec", "G1R 4P5", "CA", "Mo", "Sample", "4 Sample St", "", "Quebec City", "Quebec", "G1R 4P5", "CA"],
+      ["Odd Type", "Odd", "Sample", "odd.co@example.com", "5125550105", "4111111111111111", "05", "2027", "333", "5 Sample St", "", "Austin", "TX", "78701", "US", "Odd", "Sample", "5 Sample St", "", "Austin", "TX", "78701", "US"],
+      ["No Card", "Nora", "None", "nora.co@example.com", "5125550106", "", "", "", "", "6 Sample St", "", "Austin", "TX", "78701", "US", "Nora", "None", "6 Sample St", "", "Austin", "TX", "78701", "US"],
+    ];
+    const csv = slotHead + "\r\n" + rows.map((r) => r.map(cellT).join(",")).join("\r\n");
+    // The page's AYCD list (1.9.87+): its name on card, card type and Only one checkout (true only when it's true).
+    const pd = (nameOnCard, cardType, onlyCheckoutOnce) => ({ paymentDetails: { nameOnCard, cardType }, sameBillingAndShippingAddress: true, onlyCheckoutOnce });
+    const list = [pd("R RED", "RedCard", true), pd("Jay Sample", "JCB", false), pd("Dee Sample", "Discover", true), pd("Mo Sample", "MasterCard", false),
+      pd("Odd Sample", "constructor", "yes"), pd("Nora None", "", false)];
+    const addr = (r, state) => sa(r[1], r[2], r[14], r[9], r[10], state, r[11], r[13]);
+    const one = (r, state, phone, payment, once) => ({ profileName: r[0], email: r[3], phone, shipping: addr(r, state), billingAsShipping: true, oneCheckoutPerProfile: once, billing: addr(r, state), payment });
+    const pay = (cardName, cardType, cardNumber, cardMonth, cardYear, cardCvv) => ({ cardName, cardType, cardNumber, cardMonth, cardYear, cardCvv });
+    const want = (app) => JSON.stringify([
+      one(rows[0], "MN", "6125550142", pay(app ? "R RED" : "Riley Red", "Visa", "4000056655665556", "01", "32", "4321"), app),
+      one(rows[1], "", "442079460958", pay("Jay Sample", "", "3530111333300000", "12", "30", "045"), false),
+      one(rows[2], "TX", "5125550103", pay("Dee Sample", "Discover", "6011111111111117", "09", "29", "111"), app),
+      one(rows[3], "QC", "5125550104", pay("Mo Sample", "MasterCard", "2223003122003222", "10", "31", "222"), false),
+      one(rows[4], "TX", "5125550105", pay("Odd Sample", app ? "" : "Visa", "4111111111111111", "05", "27", "333"), false),
+      one(rows[5], "TX", "5125550106", pay("Nora None", "", "", "", "", ""), false),
+    ], null, 2);
+    const s = await cSubmit([coFile("profiles", csv), coFile("aycd", JSON.stringify(list))], { stores: [{ name: "Costco", n: 6 }] });
+    assert.deepEqual(s.files.map((f) => f.name), ["Cora-costco-profile-stellar.json", "Cora-costco-profile-hayha.Hayha"]);
+    assert.equal(s.files[0].text, want(true));
+    assert.ok(s.posts[0].content.includes("\n-# Per store: its profiles for Stellar (.json) and Hayha (.Hayha).\n"), s.posts[0].content);
+    // A page before 1.9.87 (no list), with an empty row after the slots: the type by the card's number, the billing name.
+    const t = await cSubmit([coFile("profiles", csv + "\r\n,,,\r\n")], { stores: [{ name: "Costco", n: 6 }] });
+    assert.deepEqual(t.files.map((f) => f.name), ["Cora-costco-profile-stellar.json", "Cora-costco-profile-hayha.Hayha"]);
+    assert.equal(t.files[0].text, want(false));
+    for (const x of [s, t]) assert.equal(JSON.parse(x.files[1].text).length, 6, "the Hayha file has the same rows");
   });
 
   console.log("\nInterests: products added once (INTEREST_ADDS; the owner's request, 2026-11-12)");

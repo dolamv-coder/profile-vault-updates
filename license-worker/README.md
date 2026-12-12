@@ -342,7 +342,7 @@ store) once it has them. Never a review token or, for requests and `storeLimits`
 ## Slots sent to your Discord
 
 Every batch people submit from a licensed FAFO is posted to the same Discord channel as files you
-can load directly into AYCD or Shikari. There's nothing to set up; it uses the same `DISCORD_WEBHOOK_URL`.
+can load directly into AYCD or Shikari (Costco's into Stellar or Hayha). There's nothing to set up; it uses the same `DISCORD_WEBHOOK_URL`.
 Each store gets its own files, named after the person who sent them (the name they typed when sending, or
 their Discord name) and the store, for example `Kim-target-aycd.json` (since 2026-10-09, at your
 request; before, `orbit-slots-<date>-<time>-Kim-target-aycd.json`):
@@ -355,7 +355,7 @@ request; before, `orbit-slots-<date>-<time>-Kim-target-aycd.json`):
   `onlyCheckoutOnce` and `matchNameOnCardAndAddress`. Each profile's email is the account its slot
   checks out with. FAFO 1.9.87 and later write it, with the card's own name and Only
   one checkout; for older versions this worker makes it from the CSV the app sends, with the billing
-  name as the name on card.
+  name as the name on card. Costco gets a Stellar file instead (below).
 - `Kim-target-shikari.csv` (since 2026-10-09, at your request): the same slots, in the same order, as a
   Shikari profile CSV, laid out as Shikari writes one: `profile_name, first_name, last_name, email,
   phone_num, cc_number, cc_exp_month, cc_exp_year, cc_cvv, shipping_street, shipping_street_2,
@@ -384,14 +384,29 @@ request; before, `orbit-slots-<date>-<time>-Kim-target-aycd.json`):
   `groupId`), each with an id of its own. FAFO 1.9.87 and later send the card's own name and Only one
   checkout, which it takes from their AYCD list; for older versions it has the billing name and Only one
   checkout off. Import it in Hayha's profile import.
+- `Kim-costco-profile-stellar.json` (Costco only, since 2026-12-12, at your request, with a Stellar export:
+  "replace the json format with a format for stellar … it needs to be in that similar format for the bot to
+  read the file"): Costco's slots, in the same order, as a Stellar AIO profile file, in the place Costco's AYCD
+  list had (Costco gets no AYCD file); it comes first, then the Hayha file and the logins. It's exactly what
+  FAFO's Export profiles → StellarAIO writes (which matched your Stellar exports): a list of profiles,
+  `profileName, email, phone, shipping, billingAsShipping, oneCheckoutPerProfile, billing, payment`, each
+  address `firstName, lastName, country, address, address2, state, city, zipcode` with the state and country
+  as codes (`TX`, `US`), billing written out even when it's the shipping address, the phone's digits, the
+  account the slot checks out with as the email, and `payment` with the name on the card, its type (`Visa`,
+  `MasterCard`, `Amex` or `Discover`, as Stellar's guide names them; a Target RedCard as `Visa`, its PIN as
+  the CVV; any other card none), its number, month (`07`), year (`31`) and CVV; two spaces to an indent and no
+  line break at the end. FAFO 1.9.87 and later send the card's own name, its type and Only one checkout, which
+  it takes from their AYCD list; for older versions it has the billing name, the type by the card's number and
+  Only one checkout off. It's made here, so it comes from every version of FAFO. Import it in Stellar's
+  profile import.
 - `Kim-target-logins.txt`: that store's logins, one `email:password` per line, in the same
-  order as the first profiles of the AYCD list and the Shikari CSV (Costco's Hayha file). AYCD's profile format has no place
+  order as the first profiles of the AYCD list and the Shikari CSV (Costco's Stellar and Hayha files). AYCD's profile format has no place
   for them. Pokémon Center gets none (since 2026-10-07, at your request): it checks out with just an
   email, which is on each of its profiles, so a Pokémon Center batch has no logins file.
 - `Kim-costco-logins.txt` (since 2026-11-19, at your request: "change costco-logins to
   email:::password:::imapemail:::apppassword format"): Costco's logins carry each slot's inbox access, one
-  `email:::password:::imap email:::app password` per line, in the same order as the profiles of its AYCD list and
-  Hayha file, for example `sam.c1@example.com:::Costco-Pw-1:::sam.c1@example.com:::abcdefghijklmnop`. A slot whose
+  `email:::password:::imap email:::app password` per line, in the same order as the profiles of its Stellar and
+  Hayha files, for example `sam.c1@example.com:::Costco-Pw-1:::sam.c1@example.com:::abcdefghijklmnop`. A slot whose
   inbox (or its app password) isn't saved in FAFO has those two fields empty: `sam.c2@example.com:::Costco-Pw-2::::::`.
   So Costco gets no `-imap.txt` (you chose to drop it); every other store's files are as before. FAFO 1.9.159 and
   later write the lines so; for an older FAFO this worker writes them from its `email:password` lines, taking each
@@ -419,7 +434,7 @@ request; before, `orbit-slots-<date>-<time>-Kim-target-aycd.json`):
   chose "A file only"); you approve or decline them with the batch.
 
 The app sends each store's slots as that CSV: this worker reads it to give out accounts and, for apps
-before 1.9.87, to make the AYCD list, and posts it as the Shikari CSV (Costco's as the Hayha file). From 2026-10-06 to 2026-10-09 it
+before 1.9.87, to make the AYCD list, and posts it as the Shikari CSV (Costco's as the Stellar and Hayha files). From 2026-10-06 to 2026-10-09 it
 wasn't posted; until 2026-10-06 it went out as it came, as `orbit-slots-…-target.csv`.
 
 In a CSV posted for Excel (only FAFO 1.9.52's single file now), the phone, card number, expiry month, CVV and zip code cells are written as `="…"`, for
@@ -435,7 +450,7 @@ see the `="…"`, and FAFO's **Import** (1.9.68+) reads them as the text inside.
 > ⏳ **Pending your approval** · Approve or decline
 
 When Costco's logins go with another store's (Target's, say), the line says "…AYCD (.json) and Shikari (.csv), Costco's
-for AYCD (.json) and Hayha (.Hayha), with its logins (email:password, .txt; Costco's as email:::password:::imap
+for Stellar (.json) and Hayha (.Hayha), with its logins (email:password, .txt; Costco's as email:::password:::imap
 email:::app password) in the same order…". When Costco's are the only logins that go (a batch of only Costco, or Costco
 with Pokémon Center, which gets none), it says "…with its logins (email:::password:::imap email:::app password, .txt) in
 the same order…". Either way " (none for Pokémon Center)" follows when the batch has Pokémon Center slots. It mentions
@@ -1347,7 +1362,8 @@ after a denial or the key turned off, declined, expired, old asks cleaned up, wh
 `/admin/applications` and `/admin/licenses` say, and `/terms`), slot limits (one per store, requests per store and as one
 total from an older FAFO, which gets the smallest store's limit, requests from before, the review page and its table,
 Approve and Deny pressed at once, the accounts a license can be given),
-submissions and collecting keys (Costco's as AYCD and Hayha, from FAFO with an AYCD list and without, and its logins
+submissions and collecting keys (Costco's as Stellar and Hayha, from FAFO with an AYCD list and without, its Stellar
+card types, and its logins
 with their inbox access, from FAFO 1.9.159 and from older ones with or without their Costco inbox access), pulled slots,
 Target drawing wins (none kept for buyers: each `kept`, none served and the old rows purged; each license's webhook, Send
 test and its daily limit, a win posted once whichever computer sends it, a refused post tried again, 200 posts a day, and

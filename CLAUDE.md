@@ -170,7 +170,7 @@ The release feed for installed copies of Orbit. It is not the full source tree.
   Shikari files".
   Since 2026-11-18 (the owner: "whenever someone submit costco, can you have it sent to my discord as hayha format?", then
   "keep aycd but you can remove shikari format for costco submission" and "go ahead with the hayha file") **Costco's slots go
-  out as AYCD and Hayha**: `<buyer>-costco-aycd.json`, then `<buyer>-costco-profile-hayha.Hayha` (named `-costco-hayha.Hayha` until
+  out as AYCD and Hayha** (Stellar and Hayha since 2026-12-12, below): `<buyer>-costco-aycd.json`, then `<buyer>-costco-profile-hayha.Hayha` (named `-costco-hayha.Hayha` until
   2026-11-19, the owner: "label these submission as costco-profile-hayha") where its `-shikari.csv` was, then
   its logins (with each slot's inbox access on its line since 2026-11-19, below, and no `-imap.txt`); no Shikari CSV. A file is Costco's by its profiles file's `storeKey` (`costco` or
   `other:costco`) or a store named exactly Costco (`isCostcoFile`; "Costco Wholesale" keeps its Shikari CSV). The `.Hayha`
@@ -182,9 +182,30 @@ The release feed for installed copies of Orbit. It is not the full source tree.
   the billing name, false, and whether the billing columns equal the shipping ones. `export-formats.test.mjs` runs the
   worker's `hayhaFromCsv` on the page's own slots CSV and AYCD list and wants the page's `toHayha` (ids swapped in), and
   without an AYCD list too. It's counted in the batch's `bytes` as it is, and in Discord's 10 a message as the Shikari CSV
-  was. The message's line says "Per store: its profiles for AYCD (.json) and Shikari (.csv), Costco's for AYCD (.json) and
-  Hayha (.Hayha), with its logins…", or for a batch of only Costco "its profiles for AYCD (.json) and Hayha (.Hayha)".
-  Every other store is unchanged.
+  was. Every other store is unchanged.
+  Since 2026-12-12 (the owner, with a Stellar AIO export and a screenshot of a Costco batch's `-costco-aycd.json` and
+  `-costco-profile-hayha.Hayha`: "replace the json format with a format for stellar, like the one I uploaded above. it needs to
+  be in that similar format for the bot to read the file"; shown a mockup, "ship it") **Costco's slots go out as Stellar and
+  Hayha**: `<buyer>-costco-profile-stellar.json` where its `-aycd.json` was (first), then its `.Hayha` file and its logins, as
+  before; no Costco AYCD file. The worker makes it for every app version (`costcoStellar`: the aycd entry's place, built from
+  the store's slots CSV, the profiles file it was paired with by store and key; `stellarFromCsv(text, sent)`, beside
+  `hayhaFromCsv`), exactly as Export profiles' StellarAIO writes (`toStellar`, 1.9.132; the owner's upload had its layout byte
+  for byte, `JSON.stringify(list, null, 2)`, no newline at the end): `profileName, email, phone, shipping, billingAsShipping,
+  oneCheckoutPerProfile, billing, payment{cardName, cardType, cardNumber, cardMonth "07", cardYear "31", cardCvv}`, each
+  address `firstName, lastName, country, address, address2, state, city, zipcode` with the country as the row has it (FAFO
+  keeps its code) and the state as its code (`hayhaStateCode`), billing written out even when it's the shipping address, the
+  phone as `hayhaPhone`'s (the page's `plainPhone`), the row's email (the account the slot checks out with). The name on card,
+  card type, Only one checkout and billing-is-shipping come from the page's own AYCD list (`app`, 1.9.87+): its card type
+  through `STELLAR_TYPES` (a Map: Visa, MasterCard, Amex, Discover, a RedCard as Visa; anything else "", never Object's own
+  names); else the billing name, the type by the number (`AYCD_CARD`), false, and whether the billing columns equal the
+  shipping ones. It's counted in the batch's `bytes` as posted, and in Discord's 10 a message as the AYCD list was.
+  `export-formats.test.mjs` runs the worker's `stellarFromCsv` on the page's own slots CSV and AYCD list and wants the page's
+  `toStellar` byte for byte, and without an AYCD list too; `e2e.mjs` checks the files, their order and text, the line, the
+  bytes, and card types and states from a list and without one. Never put the owner's upload, which has a real person's
+  details, in this repo. The message's line says "Per store: its profiles for AYCD (.json) and Shikari (.csv), Costco's for
+  Stellar (.json) and Hayha (.Hayha), with its logins…", or for a batch of only Costco "its profiles for Stellar (.json) and
+  Hayha (.Hayha)" (`forBots`; "AYCD (.json) and Hayha" from 2026-11-18 until then). A store typed "Costco Wholesale" keeps
+  its AYCD list and Shikari CSV. Page 1.9.169 says so (below).
   On 2026-11-19 the owner also asked for a master list of every buyer's Costco accounts, new and old, in Hayha's account
   export (`imapUsername, imapPassword, imapProvider, username, password, groupId, id, site, status, cookies`), with each Costco
   batch; it needs this worker to keep every account's password and app password, which the owner declined ("Only the rename
@@ -3948,6 +3969,16 @@ passed on, and approved the mockups as drawn).
     `raffleOrderSent` where they run the page's code outside it.
 - Settings gain `raffleMin` (this device only) and `raffleSkus` (synced), and orders `raffle`, `raffleNot`, `rck`, `rwait` and
   `mailAt` (synced), which 1.9.112 syncs as they are.
+
+From 1.9.169 FAFO says Costco's slots reach the seller's channel as **Stellar and Hayha** files (the owner, 2026-12-12: the
+license worker posts a Stellar AIO profile list in Costco's AYCD list's place, the worker section above; shown mockups of the
+message and these words, "ship it"). Only words change: `sellerFilesShort` says "Stellar and Hayha files" for a batch of only
+Costco and "AYCD and Shikari files (Stellar and Hayha for Costco)" beside other stores (Submit's panel, Send somewhere else),
+`sellerFilesLong` "a Stellar profile list and a Hayha file for Costco" or "…for each store (for Costco, a Stellar profile list
+and a Hayha file in their place)" (Submit's window), and the owner's Settings text on what the channel gets the same. The page
+still sends Costco's AYCD list (`kind:"aycd"`), whose name on card, card type and Only one checkout the worker's Stellar and
+Hayha files take; pages before 1.9.169 say AYCD until they update, while the worker sends them Stellar too.
+`target-inbox.test.mjs` reads either wording (`CO_JSON`, by the page's "Stellar and Hayha files"). Nothing gains a field.
 
 From 1.9.65, Settings → Web version & sync keeps a vault in step across the
 desktop app, the web version and other computers. The license worker stores
