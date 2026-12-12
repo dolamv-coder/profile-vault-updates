@@ -7178,6 +7178,20 @@ function parseAccountLines(text){
   String(text || "").split(/\r?\n/).forEach((raw, i) => {
     const line = raw.trim(); if (!line) return;
     const n = i + 1;
+    // Costco's logins file in the seller's channel (2026-11-19): email:::password:::imap email:::app password, the last two
+    // empty for a slot with no inbox. Read from both ends, so a password with a colon (or :::) stays whole.
+    if (line.includes(":::") && isEmailish(line.slice(0, line.indexOf(":::")).trim())){
+      const a = line.lastIndexOf(":::"), app = line.slice(a + 3).trim(), rest = line.slice(0, a);
+      const b = rest.lastIndexOf(":::"), c = rest.indexOf(":::");
+      if (b > 0 && c > 0 && c < b){
+        const email = rest.slice(0, c).trim(), pw = rest.slice(c + 3, b), imap = rest.slice(b + 3).trim();
+        if (isEmailish(email) && pw){
+          if (!imap && !app){ rows.push({email, password:pw, line:n}); return; }
+          if (isEmailish(imap) && app){ rows.push({email, password:pw, imapEmail:imap, imapPassword:app, line:n}); return; }
+        }
+      }
+      bad.push(n); return;
+    }
     const parts = line.split(":");
     if (parts.length >= 4 && isEmailish(parts[0])){
       for (let k = 2; k < parts.length - 1; k++){
@@ -7213,7 +7227,7 @@ function openBulkAccounts(){
       <div class="field c6" data-field="store"><span class="flabel">Store</span>
         <input type="hidden" name="store" value=""><input type="hidden" name="storeName" value="">
         <div id="ba-pills">${storePillsHTML(new Set(), {})}</div><span class="err"></span></div>
-      <div class="field c6" data-field="lines"><label for="ba-lines">Accounts</label><textarea id="ba-lines" name="lines" spellcheck="false" autocomplete="off" style="min-height:150px" placeholder="One account per line:&#10;email:password&#10;email:password:imapemail:imappassword&#10;(or CSV: email,password,imap_email,imap_password)"></textarea>
+      <div class="field c6" data-field="lines"><label for="ba-lines">Accounts</label><textarea id="ba-lines" name="lines" spellcheck="false" autocomplete="off" style="min-height:150px" placeholder="One account per line:&#10;email:password&#10;email:password:imapemail:imappassword&#10;email:::password:::imapemail:::apppassword (Costco's logins file)&#10;(or CSV: email,password,imap_email,imap_password)"></textarea>
         <span class="hint">Add the IMAP email and password to track orders from a separate inbox. Without them, an account uses the inbox with its own email if you've added one. If a password contains a colon, use the CSV form.</span><span class="err"></span></div>
       ${fieldHTML({type:"select", name:"i_provider", label:"Mail provider for other domains", options:`<option value="auto">Detect from each IMAP email</option>` + opt(PROVIDERS.map(p => [p[0], p[1]]), ""), cls:"c6", showOpt:false, hint:"Gmail, Outlook, Yahoo, iCloud, AOL and Zoho addresses are detected automatically. This applies to the rest, like catchall domains."})}
       <div class="c6" id="ba-custom" style="display:none">
@@ -7347,6 +7361,46 @@ function aycdToFlat(list){
       shipping:ship, billingSameAsShipping:same, billing:same ? null : bi,
       card:pd.cardNumber ? {holder:pd.nameOnCard || "", number:String(pd.cardNumber), expMonth:pd.cardExpMonth, expYear:pd.cardExpYear, cvv:pd.cardCvv, isRedCard:/redcard/i.test(pd.cardType || "")} : null
     };
+  }).filter(Boolean);
+}
+// Stellar's and HayhaAIO 2.0's profile lists (1.9.170, the owner's request, 2026-12-12: Costco's slots reach the seller's
+// channel as a Stellar list and a .Hayha file, so Import reads them), laid out as toStellar and toHayha (and the license
+// worker's stellarFromCsv and hayhaFromCsv) write them. Neither names a store, so the store is picked in the window; Hayha's
+// groupId is an id with no name, so no group.
+const isStellarRow = (x) => !!(x && typeof x === "object" && x.payment && typeof x.payment === "object" && ("profileName" in x || "billingAsShipping" in x || "cardNumber" in x.payment));
+const isHayhaRow = (x) => !!(x && typeof x === "object" && x.cardInfo && typeof x.cardInfo === "object");
+const botStr = (v) => v == null ? "" : String(v).trim();
+function botAddr(a, zipKey){
+  if (!a || typeof a !== "object") return null;
+  const st = a.state && typeof a.state === "object" ? (botStr(a.state.shortCode) || botStr(a.state.name)) : botStr(a.state);
+  const o = {nickname:"", firstName:botStr(a.firstName), lastName:botStr(a.lastName), address1:botStr(a.address), address2:botStr(a.address2), city:botStr(a.city), state:st, zip:botStr(a[zipKey]), country:botStr(a.country)};
+  return (o.address1 || o.firstName) ? o : null;
+}
+function botFlat(x, ship, bill, same, c, email, phone){
+  const sh = ship || bill;
+  same = same === true || !bill || !ship;
+  return {name:botStr(x.profileName || x.name), group:"", email, phone,
+    shipping:sh, billingSameAsShipping:same, billing:same ? null : bill, onlyCheckoutOnce:false,
+    card:c && digits(c.number) ? {holder:botStr(c.holder), number:botStr(c.number), expMonth:botStr(c.expMonth), expYear:botStr(c.expYear), cvv:botStr(c.cvv), isRedCard:false} : null};
+}
+function stellarToFlat(list){
+  return list.map(x => {
+    if (!x || typeof x !== "object") return null;
+    const p = x.payment && typeof x.payment === "object" ? x.payment : {};
+    const f = botFlat(x, botAddr(x.shipping, "zipcode"), botAddr(x.billing, "zipcode"), x.billingAsShipping,
+      {holder:p.cardName, number:p.cardNumber, expMonth:p.cardMonth, expYear:p.cardYear, cvv:p.cardCvv}, botStr(x.email), botStr(x.phone));
+    f.onlyCheckoutOnce = x.oneCheckoutPerProfile === true;
+    return f;
+  }).filter(Boolean);
+}
+function hayhaToFlat(list){
+  return list.map(x => {
+    if (!x || typeof x !== "object") return null;
+    const c = x.cardInfo && typeof x.cardInfo === "object" ? x.cardInfo : {}, s = x.shipping || {}, b = x.billing || {};
+    const f = botFlat(x, botAddr(x.shipping, "zipCode"), botAddr(x.billing, "zipCode"), x.sameAsBilling,
+      {holder:c.holder, number:c.cardNumber, expMonth:c.expMonth, expYear:c.expYear, cvv:c.cvv}, botStr(s.email || b.email), botStr(s.phone || b.phone));
+    f.onlyCheckoutOnce = x.oneCheckout === true;
+    return f;
   }).filter(Boolean);
 }
 const AYCD_TYPE = {visa:"Visa", mastercard:"MasterCard", amex:"Amex", discover:"Discover", jcb:"JCB", diners:"Diners Club", unionpay:"UnionPay"};
@@ -7623,8 +7677,10 @@ function jsonToFlat(text){
   if (data && data.format === "profile-vault-backup") throw new Error("This is an encrypted backup. Restore it from Settings instead.");
   let list = Array.isArray(data) ? data : data && Array.isArray(data.profiles) ? data.profiles : null;
   if (!list && data && typeof data === "object"){ const vals = Object.values(data); if (vals.length && vals.every(v => v && typeof v === "object" && (v.paymentDetails || v.shippingAddress || v.billingAddress))) list = vals; }
-  if (!list) throw new Error("Expected AYCD profiles or a FAFO export.");
+  if (!list) throw new Error("Expected AYCD, Stellar or Hayha profiles, or a FAFO export.");
   if (list.some(x => x && typeof x === "object" && (x.paymentDetails || x.shippingAddress || x.billingAddress))){ const r = aycdToFlat(list); r.format = "AYCD JSON"; return r; }
+  if (list.length && list.every(x => !x || typeof x !== "object" || isStellarRow(x)) && list.some(isStellarRow)){ const r = stellarToFlat(list); r.format = "Stellar file"; return r; }
+  if (list.length && list.every(x => !x || typeof x !== "object" || isHayhaRow(x)) && list.some(isHayhaRow)){ const r = hayhaToFlat(list); r.format = "Hayha file"; return r; }
   list.format = "FAFO JSON";
   return list;
 }
@@ -7633,18 +7689,18 @@ function openImport(){
   let plan = null;
   openLayer({
     title:"Import profiles",
-    body:`<p style="margin:-4px 0 14px;color:var(--ink-2)">CSV (Google Sheets export), AYCD JSON, a FAFO or Orbit export, or codes people sent you. Cards and logins you already have are reused; each profile gets addresses of its own.</p>
+    body:`<p style="margin:-4px 0 14px;color:var(--ink-2)">CSV (Google Sheets export), AYCD, Stellar or Hayha files, a FAFO or Orbit export, or codes people sent you. Cards and logins you already have are reused; each profile gets addresses of its own.</p>
       <div class="dz dz-drop" id="im-dz" tabindex="0" role="button" aria-label="Choose a file to import">
-        <input type="file" id="im-file" accept=".json,.csv,.txt,application/json,text/csv,text/plain" class="sr" tabindex="-1">
+        <input type="file" id="im-file" accept=".json,.csv,.txt,.Hayha,application/json,text/csv,text/plain" class="sr" tabindex="-1">
         ${ic("imp").replace("<svg", '<svg style="width:30px;height:30px"')}
         <div class="dz-title" id="im-fname">Drop a file or click to browse</div>
-        <div class="dz-sub">.csv and .json (AYCD, FAFO or Orbit), or .txt codes people sent you</div>
+        <div class="dz-sub">.csv, .json and .Hayha (AYCD, Stellar, Hayha, FAFO or Orbit), or .txt codes people sent you</div>
       </div>
       <div style="display:flex;flex-wrap:wrap;gap:6px 18px;margin-top:12px;font-size:calc(14px*var(--fs))">
         <button class="link" type="button" id="im-ptog">Paste text or codes instead</button>
         <span style="color:var(--ink-2)">Need a file to fill in? <button class="link" type="button" data-tpl="csv">CSV template</button> or <button class="link" type="button" data-tpl="aycd">AYCD JSON template</button></span>
       </div>
-      <div class="field" id="im-paste" hidden style="margin-top:10px"><label for="im-text">Paste here</label><textarea id="im-text" spellcheck="false" placeholder="PVSUB1.…, AYCD JSON, or CSV with a header row"></textarea></div>
+      <div class="field" id="im-paste" hidden style="margin-top:10px"><label for="im-text">Paste here</label><textarea id="im-text" spellcheck="false" placeholder="PVSUB1.…, AYCD, Stellar or Hayha JSON, or CSV with a header row"></textarea></div>
       <div class="section pe-sec" style="margin-top:18px"><div class="section-head"><h3>Store</h3></div>
         <p class="item-sub" style="margin:-4px 0 10px">Pick a store for profiles that don't name one, or more than one to make one profile for each store (with the same name, so they stay paired). Profiles that name their stores keep them: one on two stores comes in as two profiles.</p>
         <div id="im-pills">${storePillsHTML(new Set(), {tagEmail:true})}</div>

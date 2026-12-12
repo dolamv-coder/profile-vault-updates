@@ -490,8 +490,9 @@ Discord takes 10 files a message, so a batch with more stores continues in a fol
 
 To load a store into your own FAFO, **Import** its AYCD file and pick that store under Retailers, then on
 Store logins use **Import accounts** with the logins file and **Link to profiles** on: each account
-goes to the profile with the same email, and the "no login linked" alert lists any left over. (Not for Costco: since
-2026-12-12 a Costco batch has no AYCD file, and FAFO's Import can't read its Stellar or Hayha file.)
+goes to the profile with the same email, and the "no login linked" alert lists any left over. For Costco (no AYCD file
+since 2026-12-12), **Import** its Stellar or Hayha file instead (FAFO 1.9.170+), and Import accounts reads its
+email:::password:::imap email:::app password logins file.
 From Orbit 1.9.57, a profile waiting for a login is also linked to a login you already saved with the
 same email, when you import the profiles.
 Orbit 1.9.52 sent one `.csv` in **Export → CSV**'s columns instead, with each store's login in it.
