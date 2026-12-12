@@ -579,8 +579,9 @@ and you confirm its key ID there once.
   (`master_pulls`), never the name. Approvals, pulls and buyers' sends are noted in `master_events`, and `master_state` holds
   when it began and what was last posted.
 - Batches from before it began come from each buyer's own FAFO, which sends its approved Costco slots that are still out
-  (`/master/backfill`, sealed the same way, replaced as they change, 40 a day per license). The message names the buyers whose
-  FAFO hasn't yet.
+  (`/master/backfill`, sealed the same way, one per vault, replaced as they change, 40 a day per license, at most their Costco
+  slot limit). The message names the buyers whose FAFO hasn't yet, and after you turn it back on or confirm a new key it
+  starts again: every buyer's FAFO sends theirs again.
 - Two of your computers post once: the worker claims the changes before posting and gives the claim back if Discord refuses.
 - Turning it off deletes everything kept for it. A batch is kept a year.
 - It needs no new secrets. It needs the `master_items`, `master_pulls`, `master_events` and `master_state` tables, which

@@ -27,7 +27,7 @@ if (!/async function masterBuild\(/.test(HTML)) {
 const END = "\ntry { if (window.pvDesktop && window.pvDesktop.appReady) window.pvDesktop.appReady(); } catch(e){}\n})();";
 assert.equal(HTML.split(END).length, 2, "couldn't find the end of the app's code");
 const PAGE = HTML.replace(END, "\nwindow.__t = {get S(){ return S; }, persist, render, renderMain, keepTypedLic, refreshPremium, isPremiumOwner, masterRefresh, masterBuild, masterPostNow,"
-  + " masterBackfill, masterHash, sealSubmission, keyIdOf, SLOT_COLS, MASTER, MASTERB, get UI(){ return UI; }};" + END);
+  + " masterBackfill, masterHash, sealSubmission, keyIdOf, SLOT_COLS, MASTER, MASTERB, queuePulls, storeGroups, get UI(){ return UI; }};" + END);
 let chromium;
 try { ({ chromium } = createRequire(import.meta.url)("playwright")); }
 catch (e) { console.error("This test needs Playwright: npm install --no-save playwright, then npx playwright install chromium"); process.exit(1); }
@@ -206,7 +206,7 @@ try {
     const g = (rows, aycd, logins) => ({ store: "Costco", storeKey: "costco", csv: csvOf(rows.map((k) => R[k])), aycd: aycd ? rows.map((k) => AY[k]) : null, logins: rows.map((k) => L[k]).join("\r\n") });
     feed = { on: true, pub, changedAt: Date.now() - 6 * MIN, items: [
       { id: "b1", kind: "batch", bid: BID_SAM, label: "@sam_sample", at: 1000, sealed: await seal({ v: 1, kind: "batch", groups: [g(["c1", "c2", "c3"], true)] }) },
-      { id: "bf:x", kind: "backfill", bid: BID_ALEX, label: "@alex.sample", at: 2000, sealed: await seal({ v: 1, kind: "backfill", groups: [g(["a1"], false)] }) },
+      { id: "bf:x", kind: "backfill", bid: BID_ALEX, label: "@alex.sample", at: 2000, max: 20, sealed: await seal({ v: 1, kind: "backfill", groups: [g(["a1"], false)] }) },
       { id: "b3", kind: "batch", bid: BID_SAM, label: "@sam_sample", at: 3000, sealed: await seal({ v: 1, kind: "batch", groups: [{ store: "Costco", storeKey: "costco", csv: csvOf([R.c1b]), aycd: null, logins: L.c1b }] }) },
       { id: "b4", kind: "batch", bid: BID_SAM, label: "@sam_sample", at: 3500, sealed: await seal({ v: 1, kind: "batch", groups: [g(["c3"], true)] }, other) },
     ], pulls: [{ bid: BID_SAM, h: await hashOf(BID_SAM, "  sam   C2 "), at: 2500 }, { bid: BID_ALEX, h: await hashOf(BID_ALEX, "Alex A1"), at: 1500 }] };
@@ -244,6 +244,38 @@ try {
     assert.equal(F["master-costco-imap-stellar.csv"], "host;email;password;name;status\r\nimap.gmail.com:993;sam.inbox@gmail.com;abcd efgh ijkl mnop;sam.inbox@gmail.com;Ready");
     assert.equal(JSON.parse(F["master-costco-profile-stellar.json"])[0].payment.cardName, "Sam Q Sample", "the page's own name on card");
     assert.equal(out.noHost, 0);
+  });
+
+  await test("a slot with no store login keeps its place in the logins and the account list (its email, the rest empty)", async () => {
+    const g = { store: "Costco", storeKey: "costco", csv: csvOf([R.c3, R.c2]), aycd: null, logins: L.c3 };   // C2 waiting for its login
+    const out = await ev((f) => window.__t.masterBuild(f), { on: true, pub, changedAt: 1, pulls: [], items: [
+      { id: "b1", kind: "batch", bid: BID_SAM, label: "@sam_sample", at: 1, sealed: await seal({ v: 1, kind: "batch", groups: [g] }) },
+      { id: "bf:y", kind: "backfill", bid: "cccccccccccccccc", label: "@zed", at: 2, max: 20, sealed: await seal({ v: 1, kind: "backfill", groups: [{ store: "Costco", storeKey: "costco", csv: csvOf([R.a1]), aycd: null, logins: L.a1 }] }) }] });
+    const F = Object.fromEntries(out.files.map((f) => [f.name, f.text]));
+    assert.deepEqual(JSON.parse(F["master-costco-profile-stellar.json"]).map((x) => x.profileName), ["sam_sample - Sam C3", "sam_sample - Sam C2", "zed - Alex A1"]);
+    assert.equal(F["master-costco-logins.txt"], [L.c3, "sam.c2@example.com:::::::::", L.a1].join("\r\n"), "a line per profile, in order");
+    assert.equal(F["master-costco-accounts-stellar.csv"], "email;password\r\nsam.c3@example.com;Costco-Pw-3\r\nsam.c2@example.com;\r\nalex.a1@example.com;\"Alex\"\"Pw\"");
+  });
+
+  await test("only Costco slots, only what the item says it is, at most a buyer's Costco slot limit from before, and each buyer under one name", async () => {
+    const tg = { store: "Target", storeKey: "target", csv: csvOf([R.c1]), aycd: null, logins: L.c1 };
+    const co = (rows) => ({ store: "Costco", storeKey: "costco", csv: csvOf(rows.map((k) => R[k])), aycd: null, logins: rows.map((k) => L[k]).join("\r\n") });
+    const out = await ev((f) => window.__t.masterBuild(f), { on: true, pub, changedAt: 1, pulls: [], items: [
+      // A key made by hand: its backfill was named by its license, its batch by the name it typed; one name for both.
+      { id: "bf:h", kind: "backfill", bid: BID_ALEX, label: "license …ABCD", at: 1, max: 1, sealed: await seal({ v: 1, kind: "backfill", groups: [co(["a1", "c3"]), tg] }) },
+      { id: "b2", kind: "batch", bid: BID_ALEX, label: "Hand Typed", at: 2, sealed: await seal({ v: 1, kind: "batch", groups: [co(["c2"])] }) },
+      { id: "b3", kind: "batch", bid: BID_SAM, label: "@sam_sample", at: 3, sealed: await seal({ v: 1, kind: "backfill", groups: [co(["c1"])] }) },   // not what it says
+    ] });
+    assert.deepEqual(JSON.parse(out.files[0].text).map((x) => x.profileName), ["Hand Typed - Alex A1", "Hand Typed - Sam C2"], "Target left out, one over the limit left out");
+    assert.deepEqual([out.over, out.unread], [1, 1]);
+  });
+
+  await test("a slot from before is as old as when it was sent: a pull after that drops it, whenever its backfill came", async () => {
+    const out = await ev((f) => window.__t.masterBuild(f), { on: true, pub, changedAt: 1, items: [
+      { id: "bf:z", kind: "backfill", bid: BID_SAM, label: "@sam_sample", at: 9000, max: 20, sealed: await seal({ v: 1, kind: "backfill",
+        groups: [{ store: "Costco", storeKey: "costco", csv: csvOf([R.c1, R.c3]), aycd: null, logins: [L.c1, L.c3].join("\r\n"), ats: [1000, 8000] }] }) }],
+      pulls: [{ bid: BID_SAM, h: await hashOf(BID_SAM, "Sam C1"), at: 5000 }, { bid: BID_SAM, h: await hashOf(BID_SAM, "Sam C3"), at: 5000 }] });
+    assert.deepEqual(JSON.parse(out.files[0].text).map((x) => x.profileName), ["sam_sample - Sam C3"], "C1 sent before its pull; C3 sent again after it");
   });
 
   await test("once nothing has changed for 5 minutes (by the worker's clock), FAFO posts the files by itself", async () => {
@@ -335,6 +367,8 @@ try {
     assert.equal(W.bfPosts.length, 1);
     const b = W.bfPosts[0];
     assert.equal(b.pub, ownerPub); assert.equal(b.slots, 1);
+    const vid = await ev(() => window.__t.S.settings.masterVid);
+    assert.match(vid, /^[a-z0-9]{6,24}$/); assert.equal(b.v, vid, "this vault's own id, kept in its settings");
     assert.match(b.sig, /^[a-z0-9]{1,24}$/);
     const open = await openSealed(b.sealed);
     assert.equal(open.kind, "backfill");
@@ -343,6 +377,8 @@ try {
     assert.deepEqual([g.store, g.storeKey], ["Costco", "costco"]);
     assert.deepEqual(g.csv.split("\r\n").slice(1).map((l) => l.split(",")[0]), ["Sam B2"], "only the approved slot from a batch the list doesn't have");
     assert.equal(g.aycd.length, 1); assert.equal(g.aycd[0].name, "Sam B2");
+    const sentAt = await ev(() => window.__t.S.subs["pB2@costco"].at);
+    assert.deepEqual(g.ats, [sentAt], "when it was sent");
     assert.equal(g.logins, "sam.b2@example.com:::Pw-B2:::sam.inbox@gmail.com:::abcdefghijklmnop", "its logins line with the inbox access, as Costco's batches carry it");
     assert.ok(!b.sealed.includes("Pw-B2") && !JSON.stringify(b).includes("abcdefghijklmnop"), "sealed");
     // The same again: nothing sent.
@@ -357,6 +393,21 @@ try {
     assert.equal(W.bfPosts.length, 2);
     assert.equal(W.bfPosts[1].slots, 0);
     assert.deepEqual((await openSealed(W.bfPosts[1].sealed)).groups, []);
+  });
+
+  await test("a pull of a slot renamed since it was sent says the name it went out under", async () => {
+    const p = await ev(() => {
+      const { S, storeGroups, queuePulls } = window.__t;
+      const key = "pB1@costco";
+      S.subs[key].pn = "Sam B1"; S.subs[key].to = "CSV";
+      S.profiles.find((x) => x.id === "pB1").name = "Sam B1 renamed";
+      const g = storeGroups().find((x) => x.key === "costco");
+      S.pulls = [];
+      queuePulls(g, g.rows.filter((r) => r.p.id === "pB1"));
+      return S.pulls[0] || null;
+    });
+    assert.ok(p, "queued");
+    assert.deepEqual([p.profile, p.sent], ["Sam B1 renamed", "Sam B1"]);
   });
 
   await test("the buyer's Submit page says their seller keeps a master list while it's on", async () => {

@@ -229,24 +229,37 @@ The release feed for installed copies of Orbit. It is not the full source tree.
     `sealForOwner`): each Costco batch posted to the channel (`masterKeepBatch`, once its message is recorded: each Costco
     profiles group's slots CSV, the page's own AYCD list when it sent one, and its logins as posted, `costcoLogins`), in D1
     `master_items` (new tables: `master_items`, `master_pulls`, `master_events`, `master_state`), `ok` once approved
-    (`masterDecided`; deleted when declined; kept a year), only while it's on (the key confirmed and not turned off).
-  - **Pulls** of Costco slots (`masterPulled`, in `/pull` before its post) are a hash of the license's first 16 hex and the
-    profile's name as `masterNorm` writes it (`masterPullHash`), never the name. Approvals, pulls and backfills are
-    `master_events`, whose latest is `changedAt`.
-  - **Backfills:** `GET /master/backfill` (any license) answers `{on, pub, keyId, have, sig}`; `POST /master/backfill {pub, sig,
-    sealed, slots}` keeps a buyer's FAFO's approved Costco slots from before as one row (`bf:` + its key hash), replaced as
-    they change (`same` when the sig is), 40 a day (429), 409 for another key or when off, 400 for a code or sig that isn't one.
+    (`masterDecided`; deleted when declined; kept a year), only while it's on (the key confirmed and not turned off). Its
+    Approve link goes out with its first message, so the row is written by one statement that reads the review's status
+    (approved: kept approved, with its event; declined: not kept), and each approval's event is written once (`approve:` + id).
+    Each group's logins are the logins file after it, before its store's next profiles file (`masterLoginsOf`). 1.9 MB
+    sealed at most (D1 takes 2 MB a row).
+  - **Pulls** of Costco slots (`masterPulled`, in `/pull` before anything is recorded; a failure there is 503, so the app
+    sends it again) are a hash of the license's first 16 hex and the profile's name as `masterNorm` writes it
+    (`masterPullHash`), never the name, and of the name it was sent under when page 1.9.171+ sends it (`sent`, a profile
+    renamed since). Each pull's event is written once (`pull:` + its batch id), so one sent again after a failed post isn't
+    counted twice. Approvals, pulls and backfills are `master_events`, whose latest (but `heard`) is `changedAt`.
+  - **Backfills:** `GET /master/backfill?v=` (any license; `v` the vault's id) answers `{on, pub, keyId, have, sig}`; `POST
+    /master/backfill {pub, sig, sealed, slots, v}` keeps a buyer's FAFO's approved Costco slots from before as one row per vault
+    (`bf:<key hash>:<v>`, so a license's vaults that don't sync each keep theirs; its newest 4), replaced as they change
+    (`same` when the sig is), 40 a day (429), 409 for another key or when off, 413 past 1.9 MB, 400 for a code, sig or `v` that
+    isn't one. Named as its batches are (a key made by hand by the name it last sent slots under). An empty one where the
+    vault had none is `heard`, which doesn't move `changedAt` (every buyer's FAFO sends one, and the same list would post
+    again). The feed gives each backfill its buyer's Costco slot limit (`max`).
   - **The owner's FAFO** (`ownerHash`; 401, 403 otherwise): `GET /master/status` (`{on, off, pub, keyId, since, now, changedAt,
     postedUpTo, postedAt, postedSlots, postedBuyers, items, buyers, waiting}`; `waiting` names buyers with approved Costco
-    batches from before `since` whose FAFO hasn't sent a backfill, `masterWaiting`), `GET /master/feed` (the items for the
+    batches from before `since` whose FAFO hasn't sent a backfill for the current key, `masterWaiting`; `since` starts again
+    when the owner confirms another key, `since_pub`, and when it's turned on again after off), `GET /master/feed` (the items for the
     current key, approved or backfills, and the pulls), `POST /master/post {files, upTo, slots, buyers, force}` (only the five
     `MASTER_FILES` names, 3 MB each; claims `posted_upto` in one statement first, so two devices post once, and gives the claim
     back when Discord refuses: 502; "📋 **Master list** · **N approved slots** from **B buyers**", then Costco N, "Since the
     last list:" from the events, "Still waiting on …", and what the files are, posted in a fixed order) and `POST /master/on
     {on}` (off deletes every row of `master_items`).
   - `e2e.mjs`'s master list section (with its own key, whose private half it holds to open what's kept): who can read it, a
-    batch kept sealed and opened, approved, declined, a Target batch not kept, a pull's hash, backfills, the waiting buyers,
-    two posts at once posting once, the message and files, a refused post, off and on, and a new key.
+    batch kept sealed and opened, approved, declined, a Target batch not kept, an approval or decline before the batch is kept
+    (its post held), a pull's hash, one sent again after a failed post, a renamed slot's two names, backfills (vaults, the 4
+    kept, heard, 413), the waiting buyers, two posts at once posting once, the message and files, a refused post, off and on
+    (starting again), and a new key (starting again).
   On 2026-11-19 the owner also asked for a master list of every buyer's Costco accounts, new and old, in Hayha's account
   export (`imapUsername, imapPassword, imapProvider, username, password, groupId, id, site, status, cookies`), with each Costco
   batch; it needs this worker to keep every account's password and app password, which the owner declined ("Only the rename
@@ -4071,21 +4084,29 @@ the channel (the owner, 2026-12-12; the worker section above has its side). Buil
   the buyers it's still waiting on (From before the master list), and has Post now and Turn off.
 - **Posting** (`scheduleMaster` from `startApp`; `masterRefresh` every minute): once `changedAt` is past `postedUpTo` and 5
   minutes old by the worker's clock (`MASTER_QUIET_MS`, `st.now`), `masterPostNow` fetches the feed, opens each item
-  (`openSubmissionAny`), and `masterBuild` makes the files: each slot by buyer and profile name, the newest kept, one pulled after
-  its item left out (`masterHash`), sorted by buyer, then when it came; profiles named "<buyer> - <profile>" (Discord name without
+  (`openSubmissionAny`; one that isn't what it says, `kind`, counts as unread), and `masterBuild` makes the files: only Costco
+  groups (`masterCostco`), at most a buyer's Costco slot limit from before (`max`), each slot by buyer and profile name, the
+  newest kept, one pulled after it was sent left out (`masterHash`; a backfill's slot is as old as when it was sent, its `ats`),
+  each buyer under one name (their newest batch's), sorted by buyer, then when it came; profiles named "<buyer> - <profile>" (Discord name without
   the @), as `toStellar` and `toHayha` write them from the slots CSV and the page's AYCD list (`masterFlat`, which reads them as the
-  worker's `stellarFromCsv` and `hayhaFromCsv` do), in one Hayha group; Hayha's logins as sent; Stellar's account list (`email;password`)
+  worker's `stellarFromCsv` and `hayhaFromCsv` do), in one Hayha group; Hayha's logins as sent, a line per profile (a slot with
+  no store login `<email>:::::::::`, and `<email>;` in the account list, so both line up with the profiles); Stellar's account list (`email;password`)
   and IMAP list (`host;email;password;name;status`, each inbox once, its server by `PROVIDERS` as `host:993`, a Gmail app password
   in fours, status Ready; an inbox on a server FAFO doesn't know is left out and counted), semicolons with a cell quoted for `; "`,
   a line break or a space at either end (`masterCell`), CRLF and nothing at the end. Items it can't open are counted.
 - **A buyer's FAFO** (`masterBackfill`, 15 seconds after unlock, then every 10 minutes, only from a copy that has caught up):
   its Costco slots at Success (`subState` "ok") whose batch the list doesn't have (`have`), as Submit's files make them
-  (`slotsFiles`), sealed for the owner's key (`sealSubmission`), sent only when they change (`sig`, a `syncHash`), an empty list
-  once none are left; its Submit page then says the seller keeps a master list (`masterNoteHTML`).
+  (`slotsFiles`; each group's logins by position), with when each was sent (`ats`), sealed for the owner's key
+  (`sealSubmission`), under the vault's id (the synced setting `masterVid`, made once: the vault's devices share it), sent only
+  when they change (`sig`, a `syncHash`), an empty list once none are left; its Submit page then says the seller keeps a master
+  list (`masterNoteHTML`).
+- **Pulls** send the name a slot went out under when it was renamed since (`sent`, from `subs[].pn`, which Submit writes).
 - **Tests:** `master-list.test.mjs` (in CI after Import's) runs the page in Chromium against a pretend worker: the Settings states,
-  the five files (Stellar exactly as the worker's `stellarFromCsv`, Hayha as `hayhaFromCsv`), pulled and repeated slots, the
-  lists' quoting, the post once quiet, Post now and its answers, off and on, and a buyer's backfill and note.
-- Nothing gains a field (`MASTER` and `MASTERB` are in memory).
+  the five files (Stellar exactly as the worker's `stellarFromCsv`, Hayha as `hayhaFromCsv`), pulled and repeated slots, a slot
+  with no login keeping its line, Costco only, `kind`, `max`, one name per buyer, a backfill's slot by when it was sent, the
+  lists' quoting, the post once quiet, Post now and its answers, off and on, a buyer's backfill (its `v` and `ats`) and note,
+  and a renamed slot's pull.
+- Settings gain `masterVid` and `subs` entries `pn`, which 1.9.112 syncs as they are (`MASTER` and `MASTERB` are in memory).
 
 From 1.9.65, Settings → Web version & sync keeps a vault in step across the
 desktop app, the web version and other computers. The license worker stores

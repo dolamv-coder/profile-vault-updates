@@ -23500,34 +23500,51 @@ function masterHost(email){
   const p = prov && PROVIDERS.find((x) => x[0] === prov);
   return p && p[2] ? p[2] + ":993" : "";
 }
+const masterCostco = (g) => !!g && [String(g.storeKey || "").replace(/^other:/, ""), g.store].some((x) => String(x || "").trim().toLowerCase() === "costco");
 async function masterBuild(feed){
   const pulled = new Map();
   (feed.pulls || []).forEach((p) => { const k = p.bid + "|" + p.h; pulled.set(k, Math.max(pulled.get(k) || 0, +p.at || 0)); });
-  const slots = new Map();
-  let unread = 0, seq = 0;
+  const slots = new Map(), labels = new Map(), bfCount = new Map();
+  let unread = 0, seq = 0, over = 0;
+  // Each buyer under one name: their newest batch's (a backfill's only when they have none).
+  for (const it of feed.items || []){
+    const l = String(it.label || "").replace(/^@/, "").trim(), had = labels.get(it.bid);
+    if (l && (!had || (it.kind === "batch" && (had.kind !== "batch" || it.at >= had.at)) || (had.kind !== "batch" && it.at >= had.at))) labels.set(it.bid, {l, kind:it.kind, at:it.at});
+  }
   for (const it of feed.items || []){
     let pl = null;
     try { pl = await openSubmissionAny(it.sealed); } catch(e){ unread++; continue; }
-    const label = String(it.label || "").replace(/^@/, "").trim() || "buyer";
-    for (const g of pl && Array.isArray(pl.groups) ? pl.groups : []){
+    if (!pl || pl.kind !== it.kind) { unread++; continue; }
+    const label = (labels.get(it.bid) || {}).l || "buyer";
+    for (const g of Array.isArray(pl.groups) ? pl.groups : []){
+      if (!masterCostco(g)) continue;
       const rows = parseCSV(String(g.csv || "")), head = (rows.shift() || []).map((h) => String(h).trim());
       const lines = String(g.logins || "").split(/\r?\n/).filter((l) => l.trim());
-      const aycd = Array.isArray(g.aycd) ? g.aycd : null;
+      const aycd = Array.isArray(g.aycd) ? g.aycd : null, ats = Array.isArray(g.ats) ? g.ats : [];
       for (let i = 0; i < rows.length; i++){
         const row = rows[i];
         if (!row.some((c) => String(c).trim())) continue;
+        // A buyer's FAFO sends at most their Costco slot limit from before (max, from the license server).
+        if (it.kind === "backfill"){
+          const n = (bfCount.get(it.bid) || 0) + 1;
+          if (n > (+it.max || 0)) { over++; continue; }
+          bfCount.set(it.bid, n);
+        }
         const o = Object.fromEntries(head.map((h, j) => [h, String(row[j] == null ? "" : row[j])]));
-        const name = o.profile_name || "", h = await masterHash(it.bid, name);
-        if ((pulled.get(it.bid + "|" + h) || 0) > it.at) continue;
+        // A slot from before is as old as when it was sent (ats), so a pull after that drops it whenever its backfill came.
+        const name = o.profile_name || "", h = await masterHash(it.bid, name), at = it.kind === "backfill" && +ats[i] > 0 ? Math.min(+ats[i], it.at) : it.at;
+        if ((pulled.get(it.bid + "|" + h) || 0) > at) continue;
         const key = it.bid + "|" + masterNorm(name), prev = slots.get(key);
-        if (prev && prev.at > it.at) continue;
-        slots.set(key, {bid:it.bid, label, at:it.at, i:seq++, name, o, a:aycd ? aycd[i] : null, login:lines[i] || ""});
+        if (prev && prev.at > at) continue;
+        slots.set(key, {bid:it.bid, label, at, i:seq++, name, o, a:aycd ? aycd[i] : null, login:lines[i] || ""});
       }
     }
   }
   const list = [...slots.values()].sort((x, y) => natural(x.label, y.label) || x.at - y.at || x.i - y.i);
   const flat = list.map((s) => Object.assign(masterFlat(s), {name:`${s.label} - ${s.name}`, group:"master"}));
-  const logins = list.map((s) => s.login).filter(Boolean), parsed = logins.map(masterLine).filter(Boolean);
+  // A line per profile, in the profiles' order: a slot with no store login gets its email with the rest empty, so the
+  // logins and the account list still line up with the profiles.
+  const parsed = list.map((s) => masterLine(s.login) || {email:s.o.email || "", password:"", imap:"", app:""});
   const seen = new Set(), imap = [];
   let noHost = 0;
   parsed.forEach((x) => {
@@ -23540,11 +23557,11 @@ async function masterBuild(feed){
   const files = [
     {name:"master-costco-profile-stellar.json", text:exJSON(toStellar(flat))},
     {name:"master-costco-profile-hayha.Hayha", text:exJSON(toHayha(flat))},
-    {name:"master-costco-logins.txt", text:logins.join("\r\n")},
+    {name:"master-costco-logins.txt", text:list.map((s, i) => masterLine(s.login) ? s.login : `${parsed[i].email}:::::::::`).join("\r\n")},
     {name:"master-costco-accounts-stellar.csv", text:["email;password"].concat(parsed.map((x) => masterCell(x.email) + ";" + masterCell(x.password))).join("\r\n")},
     {name:"master-costco-imap-stellar.csv", text:["host;email;password;name;status"].concat(imap).join("\r\n")},
   ];
-  return {files, slots:list.length, buyers:new Set(list.map((s) => s.bid)).size, unread, noHost};
+  return {files, slots:list.length, buyers:new Set(list.map((s) => s.bid)).size, unread, noHost, over};
 }
 async function masterPostNow(force){
   if (MASTER.busy || !masterOwnerHere()) return;
@@ -23562,7 +23579,7 @@ async function masterPostNow(force){
     const p = await alertApi("/master/post", {method:"POST", body:JSON.stringify({upTo:feed.changedAt || 0, force:!!force, slots:out.slots, buyers:out.buyers, files:out.files})});
     const j = await p.json().catch(() => ({}));
     if (!p.ok) throw new Error(p.status === 503 ? "The Discord channel isn't set up on the license server yet." : p.status === 413 ? "The master list is too big to post." : "Couldn't post the master list. FAFO tries again in a minute.");
-    MASTER.last = {unread:out.unread, noHost:out.noHost, at:Date.now()};
+    MASTER.last = {unread:out.unread, noHost:out.noHost, over:out.over, at:Date.now()};
     if (force) toast(j.already ? "Nothing new to post." : `Posted the master list: ${plural(out.slots, "Costco slot")} from ${plural(out.buyers, "buyer")}`);
   } catch(e){
     MASTER.err = e && e.message || "Couldn't post the master list.";
@@ -23617,7 +23634,8 @@ function masterSectionHTML(){
   const before = w.length ? `<div class="note" style="margin:12px 0"><strong style="color:var(--ink)">From before the master list</strong><br>Waiting on ${plural(w.length, "buyer")} who ${w.length === 1 ? "hasn't" : "haven't"} opened FAFO since: ${esc(andList(w.slice(0, 8)))}${w.length > 8 ? ` and ${w.length - 8} more` : ""}. Their approved Costco slots join the list the next time they open FAFO.</div>` : "";
   const notes = [MASTER.err ? `<p class="note note-warn" style="margin:10px 0 0">${esc(MASTER.err)}</p>` : "",
     MASTER.last && MASTER.last.unread ? `<p class="set-note">${plural(MASTER.last.unread, "batch", "batches")} couldn't be opened with this FAFO's key and ${MASTER.last.unread === 1 ? "isn't" : "aren't"} in the list.</p>` : "",
-    MASTER.last && MASTER.last.noHost ? `<p class="set-note">${plural(MASTER.last.noHost, "inbox", "inboxes")} on a mail server FAFO doesn't know ${MASTER.last.noHost === 1 ? "isn't" : "aren't"} in Stellar's IMAP list (${MASTER.last.noHost === 1 ? "it's" : "they're"} in Hayha's logins).</p>` : ""].join("");
+    MASTER.last && MASTER.last.noHost ? `<p class="set-note">${plural(MASTER.last.noHost, "inbox", "inboxes")} on a mail server FAFO doesn't know ${MASTER.last.noHost === 1 ? "isn't" : "aren't"} in Stellar's IMAP list (${MASTER.last.noHost === 1 ? "it's" : "they're"} in Hayha's logins).</p>` : "",
+    MASTER.last && MASTER.last.over ? `<p class="set-note">${plural(MASTER.last.over, "slot")} a buyer's FAFO sent from before ${MASTER.last.over === 1 ? "was" : "were"} over their Costco slot limit and left out.</p>` : ""].join("");
   return lead + `<p class="set-note"><span style="color:var(--ok)">●</span> On · ${posted}</p>${due ? `<p class="set-note">${due}</p>` : ""}${before}${notes}
     <div class="set-actions"><button class="btn btn-primary" data-act="master-post" ${MASTER.busy ? "disabled" : ""}>${MASTER.busy ? "Posting…" : "Post now"}</button><button class="btn" data-act="master-off">Turn off</button></div>` + foot;
 }
@@ -23630,7 +23648,9 @@ async function masterBackfill(){
   MASTERB.busy = true;
   const vault = S;
   try {
-    const r = await alertApi("/master/backfill");
+    if (!S.settings.masterVid){ S.settings.masterVid = Array.from(crypto.getRandomValues(new Uint8Array(9)), (b) => (b % 36).toString(36)).join(""); persist(); }
+    const vid = S.settings.masterVid;
+    const r = await alertApi("/master/backfill?v=" + encodeURIComponent(vid));
     if (!r.ok) return;
     const d = await r.json();
     const was = MASTERB.on;
@@ -23643,16 +23663,21 @@ async function masterBackfill(){
       if (subState(x) === "ok" && !(x.batch && have.has(x.batch))) fresh.push({g, r:row});
     }));
     const files = fresh.length ? slotsFiles(fresh) : [];
+    // When each slot was sent, by its profile's name, so a pull after it drops it whenever this copy reaches the list.
+    const sentAt = new Map(fresh.map(({g, r}) => [r.p.name, +((S.subs || {})[slotKey(r.p.id, g.key)] || {}).at || 0]));
     const groups = files.filter((f) => f.kind === "profiles").map((f) => {
       const a = files.find((x) => x.kind === "aycd" && x.store === f.store && x.storeKey === f.storeKey);
-      const l = files.find((x) => x.kind === "logins" && x.store === f.store);
-      return {store:f.store, storeKey:f.storeKey, csv:f.text, aycd:a ? JSON.parse(a.text) : null, logins:l ? l.text : ""};
+      // Its logins: the logins file after it with its store's name, before that store's next profiles file.
+      let l = null;
+      for (let i = files.indexOf(f) + 1; i < files.length && !l; i++){ const x = files[i]; if (x.store !== f.store) continue; if (x.kind === "profiles") break; if (x.kind === "logins") l = x; }
+      const ats = parseCSV(f.text).slice(1).filter((row) => row.some((c) => String(c).trim())).map((row) => sentAt.get(row[0]) || 0);
+      return {store:f.store, storeKey:f.storeKey, csv:f.text, aycd:a ? JSON.parse(a.text) : null, logins:l ? l.text : "", ats};
     });
     const sig = syncHash(d.pub + "|" + JSON.stringify(groups)).slice(0, 24);
     if (sig === d.sig) return;
     const sealed = await sealSubmission(d.pub, {v:1, kind:"backfill", groups});
     if (S !== vault) return;
-    await alertApi("/master/backfill", {method:"POST", body:JSON.stringify({pub:d.pub, sig, sealed, slots:fresh.length})});
+    await alertApi("/master/backfill", {method:"POST", body:JSON.stringify({pub:d.pub, sig, sealed, slots:fresh.length, v:vid})});
   } catch(e){} finally { MASTERB.busy = false; }
 }
 // The note on a buyer's Submit page while their seller's master list is on.
@@ -24099,7 +24124,7 @@ function queuePulls(g, rows){
     if (sentToSeller(sub.to) && canTellSeller() && subState(sub) !== "no"){
       // The account it was sent with (1.9.130, sub.acct), and the store's key: the license worker closes that account's
       // time out for the seller's billing.
-      S.pulls.push({id:uid(), key, at, to:sub.to, from:sub.from || S.submitName || "", store:g.name, storeKey:g.key, profile:r.p.name,
+      S.pulls.push({id:uid(), key, at, to:sub.to, from:sub.from || S.submitName || "", store:g.name, storeKey:g.key, profile:r.p.name, sent:sub.pn && sub.pn !== r.p.name ? sub.pn : "",
         email:sub.acct || (asksSeller(r.e) ? "Assigned account" : r.l ? r.l.email : (r.e.email || "")), card:c ? `${cardBrand(c)} ${last4(c.number)}` : "", sentAt:sub.at || 0});
       queued++;
     }
@@ -24143,7 +24168,7 @@ async function flushPulls(loud, n){
     let r = null, d = {};
     try {
       r = await relayFetch("/pull", {method:"POST", headers:{authorization:"Bearer " + lic, "content-type":"application/json"},
-        body:JSON.stringify({keyId:list[0].to, name:list[0].from, batch, slots:list.map(x => ({store:x.store, storeKey:x.storeKey, profile:x.profile, email:x.email, card:x.card, sentAt:x.sentAt}))})});
+        body:JSON.stringify({keyId:list[0].to, name:list[0].from, batch, slots:list.map(x => Object.assign({store:x.store, storeKey:x.storeKey, profile:x.profile, email:x.email, card:x.card, sentAt:x.sentAt}, x.sent ? {sent:x.sent} : {}))})});
       d = await r.json().catch(() => ({}));
     } catch(e){ r = null; }
     if (!S) break;
@@ -24231,7 +24256,7 @@ async function openSubmitSlots(){
           : sent && sent.review === "declined" ? {batch:sent.id, declinedAt:at} : {};
         // `acct` (1.9.130): the account it went with, so a pull later names that one, not whichever the profile has by then.
         // On Use Assigned Account, that: the profile may be on its own login by the time it's pulled.
-        fresh.forEach(({g, r}) => { const key = slotKey(r.p.id, g.key), acct = asksSeller(r.e) ? "Assigned account" : slotEmail(r); S.subs[key] = Object.assign({at, to:dest, from}, wait, acct ? {acct} : {}); S.lastBatch.push(key); });
+        fresh.forEach(({g, r}) => { const key = slotKey(r.p.id, g.key), acct = asksSeller(r.e) ? "Assigned account" : slotEmail(r); S.subs[key] = Object.assign({at, to:dest, from, pn:r.p.name}, wait, acct ? {acct} : {}); S.lastBatch.push(key); });
         // The setup guide's Submit step stays done after these slots are pulled (1.9.145).
         if (!guideSet().sent) S.settings.guide = Object.assign({}, guideSet(), {sent:at});
         S.submitName = from; persist(); render();
