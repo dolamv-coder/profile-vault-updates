@@ -6063,7 +6063,7 @@ try {
     assert.equal(m.files[2].text, mkFiles()[0].text);
     assert.ok(m.content.startsWith("📋 **Master list** · **3 approved slots** from **1 buyer**\nCostco 3\n"), m.content);
     assert.match(m.content, /\n-# Since the last list: .*\*\*@mia\*\* approved 4/, "batch A's 2 and the one approved before it was kept");
-    assert.match(m.content, /\*\*@mia\*\* pulled 2/, "the retried pull once");
+    assert.match(m.content, /\*\*@mia\*\* pulled 3/, "each retried pull once (C2, C9 by batch, C8 with none)");
     assert.match(m.content, /\*\*@mia\*\* sent from before/);
     assert.match(m.content, /\n-# Still waiting on .*\*\*@yuri\*\*.*: their slots from before join once they open FAFO\./);
     assert.ok(m.content.includes("Stellar's account and IMAP lists (.csv)"), m.content);
