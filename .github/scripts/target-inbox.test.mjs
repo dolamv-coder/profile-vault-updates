@@ -487,6 +487,15 @@ try {
     await closed();
     assert.equal(W.subs.length, n + 1);
     assert.equal(W.subs.at(-1).name, "Sam Sample", "the name kept from before still goes (older FAFOs match their sends by it)");
+    // A name kept for another key (the key changed since, its own answer not in yet) is never shown: the box (the review of 1.9.170).
+    if (/sAllow\.dh === syncHash/.test(HTML)) {
+      await ev(() => { const S = window.__t.S; S.settings.slotAllow = Object.assign({}, S.settings.slotAllow, { dh: "another-key" }); });
+      await openSubmit([["t3", "target"]]);
+      assert.ok(await page.$("#ss-from"), "the name box, for a name another key's answer gave");
+      assert.equal(await page.$("#ss-as"), null);
+      await page.click(`${P} [data-close]`);
+      await closed();
+    }
     // A worker that sends none (a key made by hand, or before this worker): the box, as before.
     W.discord = null;
     await ev(() => window.__t.refreshSlotAllow(true));

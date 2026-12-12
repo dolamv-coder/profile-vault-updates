@@ -3997,9 +3997,10 @@ Hayha files take; pages before 1.9.169 say AYCD until they update, while the wor
 
 From 1.9.170 Submit's window shows the Discord name the slots go under (the owner, 2026-12-12: "with any submission, the name
 should be the same as the discord name"; the worker section above): `refreshSlotAllow` keeps `/slots/limit`'s `discord` in
-`S.settings.slotAllow.discord` (per device, in its change signature), and while the slots go to the seller's channel with a
+`S.settings.slotAllow.discord` (per device, in its change signature) with `dh`, a `syncHash` of the key it came from, and while the slots go to the seller's channel with a
 license key already kept (`viaCSV`, not `askLic`) the window shows "Sent as @name / Your Discord name, so your seller knows
-whose slots these are. Your files are named after it too." (`#ss-as`, which holds `#ss-err`) where the Your name box was. Send
+whose slots these are. Your files are named after it too." (`#ss-as`, which holds `#ss-err`) where the Your name box was,
+only while `dh` is the key's now (`sellerLic()`): a key changed since, before its own answer, gets the box (the review of 1.9.170). Send
 still sends `S.submitName` (or the Discord name when none is kept) as `name`, as older FAFOs' matching needs, and saves it as
 before. With no `discord` (a key made by hand, or a worker before 2026-12-12) the box is as before. `target-inbox.test.mjs`
 checks both (its pretend worker's `W.discord`). Nothing gains a field (`slotAllow` is a per-device setting).
@@ -4008,8 +4009,9 @@ Also from 1.9.170 **Import reads Stellar and Hayha files** (the owner, 2026-12-1
 file", once Costco's batches came as `-costco-profile-stellar.json` and `-costco-profile-hayha.Hayha` with no AYCD list; shown a
 mockup of the Import window, "Yes build the import change like mock up then ship it"):
 - **Import profiles** (`jsonToFlat`): a list whose every row is Stellar's (`isStellarRow`: a `payment` object with
-  `profileName`, `billingAsShipping` or `payment.cardNumber`) reads with `stellarToFlat`, and one whose every row is Hayha's
-  (`isHayhaRow`: a `cardInfo` object) with `hayhaToFlat` (null rows passed over, as AYCD's; a list mixing them, or AYCD's, reads
+  `profileName`, `billingAsShipping` or `payment.cardNumber`, or `profileName` with `billingAsShipping` or
+  `oneCheckoutPerProfile`, so a profile saved with no card counts) reads with `stellarToFlat`, and one whose every row is
+  Hayha's (`isHayhaRow`: a `cardInfo` object, or `sameAsBilling` with `groupId`) with `hayhaToFlat` (null rows passed over, as AYCD's; a list mixing them, or AYCD's, reads
   as before). `botAddr` reads either's address (`address`, `address2`, `zipcode` or `zipCode`, Hayha's state as `{shortCode,
   name}` or a string), and `planImport`'s `readAddr` turns a written-out country or state into its code. The profile's name, email,
   phone, billing (or billing to its shipping address: `billingAsShipping`, `sameAsBilling`), Only one checkout
@@ -4023,8 +4025,9 @@ mockup of the Import window, "Yes build the import change like mock up then ship
 - **Import accounts** (`parseAccountLines`) reads Costco's logins lines, `email:::password:::imap email:::app password`, and
   `email:::password::::::` for one with no inbox, from both ends (the app password after the last `:::`, the inbox before it, the
   email before the first), so a password with a colon or `:::` stays whole; only for a line whose part before its first `:::` is
-  an email, so a CSV line with `:::` in its password reads as before. An inbox without its app password, an app password without
-  its inbox, an inbox that isn't an email or fewer than four fields is a line that can't be read. Its placeholder adds
+  an email, so a CSV line with `:::` in its password reads as before. With four fields, an inbox without its app password, an
+  app password without its inbox or an inbox that isn't an email is a line that can't be read; with fewer, the line goes on to
+  the older forms (`a@b.com:::pw:in@x.com:app`, a password starting with `::`, reads as 1.9.169 read it). Its placeholder adds
   "email:::password:::imapemail:::apppassword (Costco's logins file)".
 - **Tests:** `import-bots.test.mjs` (in CI after Target Raffle's; it fails if the newest page has no `stellarToFlat`) runs the
   page in Chromium: the page's own StellarAIO and HayhaAIO 2.0 exports and the worker's `stellarFromCsv` and `hayhaFromCsv`

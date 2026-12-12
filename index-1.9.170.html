@@ -7189,8 +7189,9 @@ function parseAccountLines(text){
           if (!imap && !app){ rows.push({email, password:pw, line:n}); return; }
           if (isEmailish(imap) && app){ rows.push({email, password:pw, imapEmail:imap, imapPassword:app, line:n}); return; }
         }
+        bad.push(n); return;   // four fields, but not a login and its inbox
       }
-      bad.push(n); return;
+      // Fewer than four: an older form whose password starts with "::" (a@b.com:::pw:in@x.com:app), read below as before.
     }
     const parts = line.split(":");
     if (parts.length >= 4 && isEmailish(parts[0])){
@@ -7367,8 +7368,10 @@ function aycdToFlat(list){
 // channel as a Stellar list and a .Hayha file, so Import reads them), laid out as toStellar and toHayha (and the license
 // worker's stellarFromCsv and hayhaFromCsv) write them. Neither names a store, so the store is picked in the window; Hayha's
 // groupId is an id with no name, so no group.
-const isStellarRow = (x) => !!(x && typeof x === "object" && x.payment && typeof x.payment === "object" && ("profileName" in x || "billingAsShipping" in x || "cardNumber" in x.payment));
-const isHayhaRow = (x) => !!(x && typeof x === "object" && x.cardInfo && typeof x.cardInfo === "object");
+// A row is either's by the fields only it writes, so one saved with no card (payment or cardInfo null) still counts.
+const isStellarRow = (x) => !!(x && typeof x === "object" && !Array.isArray(x) && (x.payment && typeof x.payment === "object" && ("profileName" in x || "billingAsShipping" in x || "cardNumber" in x.payment)
+  || "profileName" in x && ("billingAsShipping" in x || "oneCheckoutPerProfile" in x)));
+const isHayhaRow = (x) => !!(x && typeof x === "object" && !Array.isArray(x) && (x.cardInfo && typeof x.cardInfo === "object" || "sameAsBilling" in x && "groupId" in x));
 const botStr = (v) => v == null ? "" : String(v).trim();
 function botAddr(a, zipKey){
   if (!a || typeof a !== "object") return null;
@@ -21592,10 +21595,11 @@ async function refreshSlotAllow(force){
   }
   // The Discord name the license worker names this license's batches after (1.9.170; the owner, 2026-12-12: "with any
   // submission, the name should be the same as the discord name"), which Submit's window shows in place of its Your name box;
-  // none for a key made by hand, or from a worker before.
+  // none for a key made by hand, or from a worker before. Kept with a hash of the key it came from (dh), so a key changed
+  // since (Settings, then License; sync turned on with another license) shows the Your name box until its own answer comes.
   const dn = typeof d.discord === "string" ? d.discord.trim().slice(0, 40) : "";
-  if (dn) next.discord = dn;
-  const sig = (a) => JSON.stringify([a.limit, a.request || null, a.canRequest !== false, slotStoresOf(a) || null, a.base || null, a.discord || ""]);
+  if (dn){ next.discord = dn; next.dh = syncHash(L.key); }
+  const sig = (a) => JSON.stringify([a.limit, a.request || null, a.canRequest !== false, slotStoresOf(a) || null, a.base || null, a.discord || "", a.dh || ""]);
   if (sig(prev) === sig(next)) return;
   S.settings.slotAllow = next; persist();
   // Raised: by store ("You can now use 30 slots at Target and 25 at Pokémon Center"), or the total, as 1.9.157 (not when the
@@ -23966,7 +23970,8 @@ async function openSubmitSlots(){
   // A browser with no license key yet (sync never turned on) asks for it here, and the vault keeps it once it's accepted.
   const askLic = viaCSV && !sellerLic();
   // The slots go under the license's Discord name (1.9.170): no name to type, but for a key made by hand.
-  const discordName = viaCSV && !askLic ? (S.settings.slotAllow || {}).discord || "" : "";
+  const sAllow = S.settings.slotAllow || {};
+  const discordName = viaCSV && !askLic && sAllow.discord && sAllow.dh === syncHash(sellerLic() || "") ? sAllow.discord : "";
   openLayer({
     title:"Submit slots", dismiss:false,
     body:`<p style="margin:0 0 14px;color:var(--ink-2)">${plural(fresh.length, "new slot")} will be sent. Slots you already submitted are left out, so nothing is sent twice.</p>

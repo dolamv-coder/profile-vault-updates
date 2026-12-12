@@ -193,6 +193,17 @@ try {
     const nc = JSON.parse(src.hayha); nc[0].cardInfo.cardNumber = "";
     const v = planView((await plan(JSON.stringify(nc), "costco")).plan);
     assert.equal(v["Sam Amex"].card, null);
+    // A profile saved in the bot with no card (payment or cardInfo null, or left out) still reads as that bot's (the review of
+    // 1.9.170): the rest come in whole, it without a card.
+    for (const [fmt, txt, drop] of [["Stellar file", src.stellar, (x) => { x.payment = null; }], ["Stellar file", src.stellar, (x) => { delete x.payment; }],
+      ["Hayha file", src.hayha, (x) => { x.cardInfo = null; }], ["Hayha file", src.hayha, (x) => { delete x.cardInfo; }]]) {
+      const l = JSON.parse(txt); drop(l[1]);
+      const r = await plan(JSON.stringify(l), "costco");
+      assert.equal(r.format, fmt);
+      const v = planView(r.plan), w = wantView(NAMES, "costco");
+      w["Sam Visa"].card = null;
+      assert.deepEqual(v, w, fmt);
+    }
     const bad = await ev(() => { try { window.__t.jsonToFlat('{"x":1}'); return ""; } catch (e) { return e.message; } });
     assert.equal(bad, "Expected AYCD, Stellar or Hayha profiles, or a FAFO export.");
   });
@@ -264,6 +275,7 @@ try {
       "plain@example.com:Pw-Plain",
       "four@example.com:Pw4:four.inbox@gmail.com:app4",
       'csv@example.com,"Pw:::csv"',
+      "older@example.com:::pw:older.inbox@gmail.com:app5",
     ].join("\r\n")));
     assert.deepEqual(r.rows, [
       { email: "sam.c1@example.com", password: "Store-Pw-1", imapEmail: "sam.inbox@gmail.com", imapPassword: "abcd efgh ijkl mnop", line: 1 },
@@ -275,6 +287,8 @@ try {
       { email: "plain@example.com", password: "Pw-Plain", line: 12 },
       { email: "four@example.com", password: "Pw4", imapEmail: "four.inbox@gmail.com", imapPassword: "app4", line: 13 },
       { email: "csv@example.com", password: "Pw:::csv", line: 14 },
+      // An older form's line whose password starts with "::" (fewer than four ::: fields) reads as before (the review of 1.9.170).
+      { email: "older@example.com", password: "::pw", imapEmail: "older.inbox@gmail.com", imapPassword: "app5", line: 15 },
     ]);
     assert.deepEqual(r.bad, [7, 8, 9, 10, 11], "an inbox without its app password, an app password without its inbox, an inbox that isn't an email, two fields, no password");
   });
