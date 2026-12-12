@@ -165,7 +165,7 @@ The release feed for installed copies of Orbit. It is not the full source tree.
   `="…"` Excel text, and a cell that would start with `= + - @` losing those characters. The owner's Shikari file comes
   out of it byte for byte. Export profiles' Shikari (`toShikari`, page 1.9.150) is a copy of it, kept the same by
   `export-formats.test.mjs`, which runs this `shikariCsv`. And the files are named after the buyer (the name sent with the
-  batch, else their Discord name, accents taken off) and the store: `<buyer>-<store>-aycd.json`, `-shikari.csv` and
+  batch, else their Discord name, accents taken off; their Discord name whatever is typed since 2026-12-12, below) and the store: `<buyer>-<store>-aycd.json`, `-shikari.csv` and
   `-logins.txt`, in that order per store, where they were `orbit-slots-<time>-<name>-<store>-…`; 1.9.101 says "AYCD and
   Shikari files".
   Since 2026-11-18 (the owner: "whenever someone submit costco, can you have it sent to my discord as hayha format?", then
@@ -205,8 +205,22 @@ The release feed for installed copies of Orbit. It is not the full source tree.
   details, in this repo. The message's line says "Per store: its profiles for AYCD (.json) and Shikari (.csv), Costco's for
   Stellar (.json) and Hayha (.Hayha), with its logins…", or for a batch of only Costco "its profiles for Stellar (.json) and
   Hayha (.Hayha)" (`forBots`; "AYCD (.json) and Hayha" from 2026-11-18 until then). A store typed "Costco Wholesale" keeps
-  its AYCD list and Shikari CSV. With no Costco AYCD file, FAFO's Import can't load a Costco batch (it reads neither the
-  Stellar nor the Hayha file), as the README says. Page 1.9.169 says so (below).
+  its AYCD list and Shikari CSV. With no Costco AYCD file, FAFO's Import couldn't load a Costco batch until page 1.9.170,
+  which reads the Stellar and Hayha files and Costco's logins lines (below), as the README says. Page 1.9.169 says so (below).
+  Since 2026-12-12 (the owner, with a screenshot of Submit's window and its Your name box: "with any submission, the name should
+  be the same as the discord name"; shown mockups of the channel's message and of Submit's window, "yes build the discord name
+  change") **every submission goes by the buyer's Discord name**: `sentBy(username, name, last4)` gives the license's Discord
+  username (`lic.username`) whatever was typed, and only a key made by hand (no Discord name) the name typed. Batches say "📦 **N
+  slots** from **@name** · license …XXXX" (no typed name beside it) with files `<discord name>-<store>-…` (`discordSlug`: the
+  name as written, underscores and dots kept, `sam_sample-costco-profile-stellar.json`; a typed name as `buyerSlug` writes it,
+  else `license-XXXX`), 1.9.52's single CSV and sealed codes `orbit-slots-<time>-<discord name>`; Interests sent on their own
+  "🎯 **@name** sent their Interests" with "license …XXXX" under it and the same file names; pulls "🔻 … pulled by **@name** ·
+  license …XXXX" and `orbit-pulled-<time>-<discord name>.txt`. The typed name is still kept in D1 (`submissions.name`, `pulls.name`)
+  as before, as older FAFOs (1.9.98's `adoptBatches`) match their sends to batches by it, and the approval page, slot requests
+  and the owner's own asks are unchanged. `GET /slots/limit` adds `discord` (the name, null for a key made by hand), which page
+  1.9.170's Submit window shows (below). `e2e.mjs` checks every batch, pull and Interests message and file name by the Discord
+  name, a key made by hand with a typed name (accents off) and with none, and a Discord name with a dot and an underscore
+  (`ned.sample_x`).
   On 2026-11-19 the owner also asked for a master list of every buyer's Costco accounts, new and old, in Hayha's account
   export (`imapUsername, imapPassword, imapProvider, username, password, groupId, id, site, status, cookies`), with each Costco
   batch; it needs this worker to keep every account's password and app password, which the owner declined ("Only the rename
@@ -3980,6 +3994,47 @@ and a Hayha file in their place)" (Submit's window), and the owner's Settings te
 still sends Costco's AYCD list (`kind:"aycd"`), whose name on card, card type and Only one checkout the worker's Stellar and
 Hayha files take; pages before 1.9.169 say AYCD until they update, while the worker sends them Stellar too.
 `target-inbox.test.mjs` reads either wording (`CO_JSON`, by the page's "Stellar and Hayha files"). Nothing gains a field.
+
+From 1.9.170 Submit's window shows the Discord name the slots go under (the owner, 2026-12-12: "with any submission, the name
+should be the same as the discord name"; the worker section above): `refreshSlotAllow` keeps `/slots/limit`'s `discord` in
+`S.settings.slotAllow.discord` (per device, in its change signature) with `dh`, a `syncHash` of the key it came from, and while the slots go to the seller's channel with a
+license key already kept (`viaCSV`, not `askLic`) the window shows "Sent as @name / Your Discord name, so your seller knows
+whose slots these are. Your files are named after it too." (`#ss-as`, which holds `#ss-err`) where the Your name box was,
+only while `dh` is the key's now (`sellerLic()`): a key changed since, before its own answer, gets the box (the review of 1.9.170). Send
+still sends `S.submitName` (or the Discord name when none is kept) as `name`, as older FAFOs' matching needs, and saves it as
+before. With no `discord` (a key made by hand, or a worker before 2026-12-12) the box is as before. `target-inbox.test.mjs`
+checks both (its pretend worker's `W.discord`). Nothing gains a field (`slotAllow` is a per-device setting).
+
+Also from 1.9.170 **Import reads Stellar and Hayha files** (the owner, 2026-12-12: "Please teach FAFO to read Stellar and Hayha
+file", once Costco's batches came as `-costco-profile-stellar.json` and `-costco-profile-hayha.Hayha` with no AYCD list; shown a
+mockup of the Import window, "Yes build the import change like mock up then ship it"):
+- **Import profiles** (`jsonToFlat`): a list whose every row is Stellar's (`isStellarRow`: a `payment` object with
+  `profileName`, `billingAsShipping` or `payment.cardNumber`, or `profileName` with `billingAsShipping` or
+  `oneCheckoutPerProfile`, so a profile saved with no card counts) reads with `stellarToFlat`, and one whose every row is
+  Hayha's (`isHayhaRow`: a `cardInfo` object, or `sameAsBilling` with `groupId`) with `hayhaToFlat` (null rows passed over, as AYCD's; a list mixing them, or AYCD's, reads
+  as before). `botAddr` reads either's address (`address`, `address2`, `zipcode` or `zipCode`, Hayha's state as `{shortCode,
+  name}` or a string), and `planImport`'s `readAddr` turns a written-out country or state into its code. The profile's name, email,
+  phone, billing (or billing to its shipping address: `billingAsShipping`, `sameAsBilling`), Only one checkout
+  (`oneCheckoutPerProfile`, `oneCheckout`) and card (name on card, number, month, year, CVV) come in; neither file names a store
+  or a group (Hayha's `groupId` is an id with no name), and a RedCard is Visa in both, so it comes in as a plain card. Profiles
+  the file names no store for go on the store picked, and a waiting store login links by email (`linkByEmail`) as for any
+  import. The window says "CSV (Google Sheets export), AYCD, Stellar or Hayha files, a FAFO or Orbit export, or codes people sent
+  you.", ".csv, .json and .Hayha (AYCD, Stellar, Hayha, FAFO or Orbit), or .txt codes people sent you" (its file picker takes
+  `.Hayha`), the paste box "PVSUB1.…, AYCD, Stellar or Hayha JSON, or CSV with a header row", the summary "from Stellar file" or
+  "from Hayha file", and JSON it can't read "Expected AYCD, Stellar or Hayha profiles, or a FAFO export."
+- **Import accounts** (`parseAccountLines`) reads Costco's logins lines, `email:::password:::imap email:::app password`, and
+  `email:::password::::::` for one with no inbox, from both ends (the app password after the last `:::`, the inbox before it, the
+  email before the first), so a password with a colon or `:::` stays whole; only for a line whose part before its first `:::` is
+  an email, so a CSV line with `:::` in its password reads as before. With four fields, an inbox without its app password, an
+  app password without its inbox or an inbox that isn't an email is a line that can't be read; with fewer, the line goes on to
+  the older forms (`a@b.com:::pw:in@x.com:app`, a password starting with `::`, reads as 1.9.169 read it). Its placeholder adds
+  "email:::password:::imapemail:::apppassword (Costco's logins file)".
+- **Tests:** `import-bots.test.mjs` (in CI after Target Raffle's; it fails if the newest page has no `stellarToFlat`) runs the
+  page in Chromium: the page's own StellarAIO and HayhaAIO 2.0 exports and the worker's `stellarFromCsv` and `hayhaFromCsv`
+  (with and without the page's AYCD list) read back as the same profiles, addresses and cards on the store picked; AYCD and FAFO
+  files as before; the window's words, a `.Hayha` file with a byte order mark, a Stellar `.json` file and pasted text, Costco
+  picked and linked to store logins; and Costco's logins lines, parsed and saved with their inboxes and linked by email.
+- Nothing gains a field.
 
 From 1.9.65, Settings → Web version & sync keeps a vault in step across the
 desktop app, the web version and other computers. The license worker stores

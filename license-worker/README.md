@@ -343,9 +343,12 @@ store) once it has them. Never a review token or, for requests and `storeLimits`
 
 Every batch people submit from a licensed FAFO is posted to the same Discord channel as files you
 can load directly into AYCD or Shikari (Costco's into Stellar or Hayha). There's nothing to set up; it uses the same `DISCORD_WEBHOOK_URL`.
-Each store gets its own files, named after the person who sent them (the name they typed when sending, or
-their Discord name) and the store, for example `Kim-target-aycd.json` (since 2026-10-09, at your
-request; before, `orbit-slots-<date>-<time>-Kim-target-aycd.json`):
+Each store gets its own files, named after the person who sent them and the store, for example `kim_sample-target-aycd.json`
+(since 2026-10-09, at your request; before, `orbit-slots-<date>-<time>-Kim-target-aycd.json`). Since 2026-12-12, at your
+request ("with any submission, the name should be the same as the discord name"), that's their Discord name as written,
+whatever they typed in FAFO, and the message says "from **@kim_sample**"; Interests sent on their own and pulled slots go by
+it too. Only a key you made by hand, which has no Discord name, goes by the name typed (else `license-XXXX`). (The
+examples below say Kim.)
 
 - `Kim-target-aycd.json`: that store's slots as an AYCD profile list,
   one profile each, in the order the app sent them and laid out as AYCD exports it: `name`,
@@ -487,8 +490,9 @@ Discord takes 10 files a message, so a batch with more stores continues in a fol
 
 To load a store into your own FAFO, **Import** its AYCD file and pick that store under Retailers, then on
 Store logins use **Import accounts** with the logins file and **Link to profiles** on: each account
-goes to the profile with the same email, and the "no login linked" alert lists any left over. (Not for Costco: since
-2026-12-12 a Costco batch has no AYCD file, and FAFO's Import can't read its Stellar or Hayha file.)
+goes to the profile with the same email, and the "no login linked" alert lists any left over. For Costco (no AYCD file
+since 2026-12-12), **Import** its Stellar or Hayha file instead (FAFO 1.9.170+), and Import accounts reads its
+email:::password:::imap email:::app password logins file.
 From Orbit 1.9.57, a profile waiting for a login is also linked to a login you already saved with the
 same email, when you import the profiles.
 Orbit 1.9.52 sent one `.csv` in **Export → CSV**'s columns instead, with each store's login in it.

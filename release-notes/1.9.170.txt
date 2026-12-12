@@ -1,0 +1,1 @@
+Your slots now reach your seller under your Discord name, and Submit shows it, so they always know whose slots they are. Import profiles also reads Stellar and Hayha profile files, and Import accounts reads Costco's logins lines (email:::password:::imap email:::app password).
