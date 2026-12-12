@@ -615,6 +615,8 @@ try {
     }
     // Rows with nothing in them (a line break at the end, a row of commas) are left out, as Hayha's are.
     assert.equal(workerStellar(slots + "\r\n,,,,\r\n\r\n", aycd.concat([{}, {}])), mine);
+    // A byte order mark before the header (the worker takes a slots CSV with one) changes nothing.
+    assert.equal(workerStellar("\uFEFF" + slots, aycd), mine, "a byte order mark");
   });
 
   await test("the picks are remembered across a reload, unknown ids are dropped, and storage that throws keeps them in memory", async () => {

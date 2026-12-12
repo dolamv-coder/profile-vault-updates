@@ -1425,10 +1425,13 @@ const costcoHayha = (f, files) => {
   const a = files.find((x) => x.kind === "aycd" && x.store === f.store && x.storeKey === f.storeKey);
   return hayhaFromCsv(f.text, a && a.app ? a.list : null);
 };
-// What goes to the channel in a Costco AYCD list's place: the Stellar text of its store's slots CSV (the profiles file the
-// list was paired with, by store and key), with that list's own values when the app sent it.
+// What goes to the channel in a Costco AYCD list's place: the Stellar text of its store's slots CSV, with that list's own
+// values when the app sent it. The CSV is the profiles file right after the list (the request puts each store's list just
+// before its CSV, as assignAccounts relies on), so two groups with one store name and key (an app before 1.9.58 with
+// Costco and a store typed "Costco", which send no list) each get their own.
 const costcoStellar = (a, files) => {
-  const p = files.find((x) => x.kind === "profiles" && x.store === a.store && x.storeKey === a.storeKey);
+  const next = files[files.indexOf(a) + 1];
+  const p = next && next.kind === "profiles" ? next : files.find((x) => x.kind === "profiles" && x.store === a.store && x.storeKey === a.storeKey);
   return stellarFromCsv(p ? p.text : "", a.app ? a.list : null);
 };
 // A mailbox, as the page's mailboxKey reads one: lower case, its +tag off, and at Gmail its dots off, googlemail.com being
@@ -2267,7 +2270,7 @@ function hayhaFromCsv(text, sent, id = () => crypto.randomUUID()) {
 // address. A Map, so a card type such as "constructor" from a request never reads Object's own.
 const STELLAR_TYPES = new Map([["Visa", "Visa"], ["MasterCard", "MasterCard"], ["Amex", "Amex"], ["Discover", "Discover"], ["RedCard", "Visa"]]);
 function stellarFromCsv(text, sent) {
-  const rows = parseCsv(text), head = (rows[0] || []).map((h) => h.replace(/^﻿/, "").trim().toLowerCase());
+  const rows = parseCsv(text), head = (rows[0] || []).map((h) => h.replace(/^\uFEFF/, "").trim().toLowerCase());
   return JSON.stringify(rows.slice(1).map((r, i) => [r, Array.isArray(sent) ? sent[i] : null]).filter(([r]) => r.some((x) => String(x).trim())).map(([r, a]) => {
     const v = (k) => { const i = head.indexOf(k); return i < 0 || r[i] == null ? "" : String(r[i]); };
     const shipOf = ["first_name", "last_name", "shipping_street", "shipping_street_2", "shipping_city", "shipping_state", "shipping_zip_code", "shipping_country"];

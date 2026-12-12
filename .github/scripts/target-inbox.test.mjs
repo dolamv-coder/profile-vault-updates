@@ -136,6 +136,7 @@ const FOUR = /fmt:"imap4"/.test(HTML);
 // From 1.9.169 the words say Costco's go as Stellar and Hayha (the license worker sends a Stellar list in the AYCD list's
 // place since 2026-12-12); before, AYCD and Hayha.
 const CO_JSON = /"Stellar and Hayha files"/.test(HTML) ? "Stellar" : "AYCD";
+if (CO_JSON !== "Stellar" && !process.argv[2]) { console.error(`${file} doesn't say Costco's go as Stellar and Hayha files (1.9.169): update this test if that's on purpose`); process.exit(1); }
 const CO_LIST = CO_JSON === "Stellar" ? "a Stellar profile list" : "an AYCD profile list";
 const loginsOf = (b) => b.files.filter((f) => f.kind === "logins").map((f) => [f.store, f.fmt, f.text]).sort((x, y) => (x[0] < y[0] ? -1 : 1));   // by store
 

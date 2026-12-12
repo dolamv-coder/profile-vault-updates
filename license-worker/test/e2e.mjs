@@ -5766,6 +5766,15 @@ try {
     assert.equal(t.files[0].text, want(false));
     for (const x of [s, t]) assert.equal(JSON.parse(x.files[1].text).length, 6, "the Hayha file has the same rows");
   });
+  await test("Costco's Stellar file: two Costco groups with one name and no key (an app before 1.9.58, a store typed Costco beside its own) each get their own rows", async () => {
+    const one = slotHead + "\r\n" + [coRows[0]].map((r) => r.map(cellT).join(",")).join("\r\n");
+    const two = slotHead + "\r\n" + [coRows[1]].map((r) => r.map(cellT).join(",")).join("\r\n");
+    const s = await cSubmit([{ store: "Costco", kind: "profiles", text: one }, { store: "Costco", kind: "profiles", text: two }], { stores: [{ name: "Costco", n: 2 }] });
+    const st = s.files.filter((f) => f.name.endsWith("-profile-stellar.json")).map((f) => JSON.parse(f.text).map((x) => x.profileName));
+    const hy = s.files.filter((f) => f.name.endsWith("-profile-hayha.Hayha")).map((f) => JSON.parse(f.text).map((x) => x.name));
+    assert.deepEqual(st, [["Sam C1"], ["Sam C2"]], "each group's Stellar file has its own rows");
+    assert.deepEqual(hy, st, "as its Hayha file does");
+  });
 
   console.log("\nInterests: products added once (INTEREST_ADDS; the owner's request, 2026-11-12)");
   // An addition goes onto a list the owner saved before it existed, once. Each case starts a worker on the same database with
