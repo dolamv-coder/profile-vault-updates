@@ -1663,8 +1663,8 @@ async function submission(request, env, url, ctx) {
   const loginsLine = !coLogins && !otherLogins ? ""
     : `, with its logins (${otherLogins ? `email:password, .txt${coLogins ? `; Costco's as ${CO_FMT}` : ""}` : `${CO_FMT}, .txt`}) in the same order${pokemonCenter ? " (none for Pokémon Center)" : ""}`;
   const stamp = new Date(now).toISOString().slice(0, 16).replace("T", "-").replace(":", "");
-  const slug = s.name.replace(/[^A-Za-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 30);
   const by = sentBy(s.username, s.name, s.key_last4);
+  const slug = by.typed ? s.name.replace(/[^A-Za-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 30) : by.slug;
   const who = [by.bold ? `**${md(by.bold)}**` : "", `license …${s.key_last4}`].filter(Boolean).join(" · ");
   // `seller` slots that got an account from the list, and ones still waiting for the owner to assign one.
   const short = (x) => Math.max(0, x.seller - ((picks.get(x.name) || {}).got || 0));

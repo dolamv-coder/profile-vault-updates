@@ -1717,7 +1717,7 @@ try {
     assert.match(m.content, /\*\*3 slots\*\* from \*\*@frank\*\* · license …/);
     assert.match(m.content, /Target 2 · Best\\_Buy 1/); assert.match(m.content, new RegExp("key " + ownerKey.keyId));
     assert.equal(m.files.length, 1); assert.equal(m.files[0].text, code);
-    assert.match(m.files[0].name, /^orbit-slots-\d{4}-\d\d-\d\d-\d{4}-Frank-F\.txt$/);
+    assert.match(m.files[0].name, /^orbit-slots-\d{4}-\d\d-\d\d-\d{4}-frank\.txt$/);
     assert.equal(m.allowed_mentions.parse.length, 0);
   });
   await test("submissions need a license, a sealed code and the current key", async () => {
@@ -1855,7 +1855,7 @@ try {
     assert.equal(webhookPosts.length, before + 1);
     const m = webhookPosts.at(-1);
     assert.ok(m.content.length <= 2000, "fits in one Discord message: " + m.content.length);
-    assert.match(m.content, /^🔻 \*\*60 slots pulled\*\* by \*\*Frank/);
+    assert.match(m.content, /^🔻 \*\*60 slots pulled\*\* by \*\*@frank\*\* · license …/);
     assert.match(m.content, /\nTarget 30 · Walmart 30\n/);
     assert.ok(m.content.endsWith(`\n-# The full list is attached. Take them off their list. Sent for key ${ownerKey.keyId}.`));
     assert.doesNotMatch(m.content, /Profile 0/, "the list itself is only in the file");
@@ -1937,7 +1937,7 @@ try {
     assert.equal(m.files.length, 1); assert.deepEqual(asShown(m.files[0].text), csvRows(csv), "the CSV as sent, as Excel shows it");
     assert.equal(m.files[0].text.split("\r\n")[1], 'Kim Lee,Beta,kim@example.com,"=""4242424242424242""","=""123""",kim.target@example.com,"pa,ss""word"', "card number and CVV as Excel text");
     assert.ok(m.files[0].text.endsWith("\r\n"), "ends as it did");
-    assert.match(m.files[0].name, /^orbit-slots-\d{4}-\d\d-\d\d-\d{4}-Beta\.csv$/);
+    assert.match(m.files[0].name, /^orbit-slots-\d{4}-\d\d-\d\d-\d{4}-frank\.csv$/);
     assert.match(m.files[0].type, /^text\/csv/);
     assert.equal(m.allowed_mentions.parse.length, 0);
   });
