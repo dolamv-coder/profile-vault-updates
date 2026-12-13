@@ -571,8 +571,10 @@ Your own FAFO (the one that sends order alerts) keeps one list of every buyer's 
 posts it to your channel as five files once things go quiet (5 minutes after an approval or a pull):
 `master-costco-profile-stellar.json`, `master-costco-profile-hayha.Hayha`, `master-costco-logins.txt`
 (email:::password:::imap email:::app password), `master-costco-accounts-stellar.csv` and `master-costco-imap-stellar.csv`, each
-profile named "buyer - profile". Turn it on in FAFO under Settings → Master list: it sends your collecting key to the channel,
-and you confirm its key ID there once.
+profile named "buyer - profile", and a sixth, `master-costco-changes.txt`: what was pulled since the last list (take it out of
+your bots) and what's new (add it). Turn it on in FAFO under Settings → Master list: it sends your collecting key to the
+channel, and you confirm its key ID there once. Settings then shows the list's files under Stellar and Hayha (each minimizes),
+with Copy and Download, and the same changes.
 
 - This worker can't read the list. Each Costco batch posted to your channel is kept sealed for that key (`master_items`), counted
   once you approve it and deleted when you decline it. A pull is kept as a hash of the buyer and the profile's name
@@ -583,6 +585,9 @@ and you confirm its key ID there once.
   slot limit). The message names the buyers whose FAFO hasn't yet, and after you turn it back on or confirm a new key it
   starts again: every buyer's FAFO sends theirs again.
 - Two of your computers post once: the worker claims the changes before posting and gives the claim back if Discord refuses.
+- To say what changed, FAFO compares the list with the last one's record: its slots by buyer and profile, sealed in FAFO for
+  your key and kept here (`master_state`, `posted_snap`) only with a post that went, and only the newest list's. A record for
+  an older key can't be opened, so the next list lists everything as new.
 - Turning it off deletes everything kept for it. A batch is kept a year.
 - It needs no new secrets. It needs the `master_items`, `master_pulls`, `master_events` and `master_state` tables, which
   `npm run db:init` adds (running it again is safe) and the deploy Action adds on its own.

@@ -258,17 +258,33 @@ The release feed for installed copies of Orbit. It is not the full source tree.
     review, so it's there only with `?w=1`, which the owner's FAFO sends while Settings shows or every 10 minutes; each status
     also catches up decisions `masterDecided` couldn't write, `masterCatchUp`, from the rows still waiting, the partial index
     `master_items_pending`, each review by its id), `GET /master/feed` (the items for the
-    current key, approved or backfills, and the pulls), `POST /master/post {files, upTo, slots, buyers, force}` (only the five
-    `MASTER_FILES` names, 3 MB each; claims `posted_upto` in one statement first, so two devices post once, and gives the claim
+    current key, approved or backfills, the pulls, and `snap`, the last list's record below), `POST /master/post {files, upTo, slots,
+    buyers, force, snap, chg}` (only the six `MASTER_FILES` names, 3 MB each; claims `posted_upto` in one statement first, so two devices post once, and gives the claim
     back to the last post that went, `posted_ok`, when Discord refuses: 502; "📋 **Master list** · **N approved slots** from **B buyers**", then Costco N, "Since the
-    last list:" from the events, "Still waiting on …", and what the files are, posted in a fixed order) and `POST /master/on
-    {on}` (off deletes every row of `master_items`).
+    last list:" from the events, "Changes for your bots: N pulled (take out), M new (add), in master-costco-changes.txt." (or "no list
+    before this one to compare with, so all N profiles are new", or "No changes for your bots since the last list") from `chg`
+    `{out, add, left, first, bad}` when page 1.9.171 sends it ("; N slots left the list without a pull (leave them in)", and "the
+    last list's record couldn't be opened, so all N profiles are listed as new" for `bad`), "Still waiting on …", and what the files are, posted in a fixed order) and `POST
+    /master/on {on}` (off deletes every row of `master_items` and the last list's record).
+  - **The changes since the last list** (the owner, 2026-12-13: "Create a separate list indicating which profile has been
+    pulled/submit by buyer so I can manually take it out from the bot", in Discord and FAFO): a sixth file,
+    `master-costco-changes.txt`, made in the owner's FAFO (below). To compare, the FAFO sends with each post the list's record,
+    `snap` (a PVSUB1 code for the owner's key, 1.9 MB at most), which the worker keeps in `master_state` (`posted_snap`, with
+    `posted_snap_pub`) only with a post that went, only while `posted_ok` is that post's (one statement after it in the batch),
+    so an older list posted later never replaces the newest's, only while the list isn't off (a post that finishes after Turn
+    off writes none back), and only for the key confirmed now (the post's `pub`: a record sealed for a key replaced meanwhile
+    isn't kept). A post with the counts and no record (a list whose record is over 1.9 MB) forgets the last one, so the next
+    isn't compared with one from before it; an older page's post (no counts) leaves it. `masterState` never reads it (every
+    status would), only the feed does, and serves it for the current key only.
   - `e2e.mjs`'s master list section (with its own key, whose private half it holds to open what's kept): who can read it, a
     batch kept sealed and opened, approved, declined, a Target batch not kept, an approval or decline before the batch is kept
     (its post held), a decision caught up, `have` only approved, a pull's hash, one sent again after a failed post (by batch,
     and with no batch keeping its first time), a renamed slot's two names with its batch, backfills
-    (vaults, the 4 kept, heard, 413, a vault not seen for 14 days), the waiting buyers, two posts at once posting once, the message and files, a refused post, off and on
-    (starting again), and a new key (starting again).
+    (vaults, the 4 kept, heard, 413, a vault not seen for 14 days), the waiting buyers, two posts at once posting once, the message and files, a refused post, the
+    changes file and the record (a bad one 400, none kept by a refused post, the newest list's kept over an older one posted
+    later, another key's not kept, one too big forgetting the last, the first list's, no changes', an unopened record's and the
+    left slots' lines, none from an older page, never in a status), off and on (starting again, the
+    record gone), and a new key (starting again, its record not served).
   On 2026-11-19 the owner also asked for a master list of every buyer's Costco accounts, new and old, in Hayha's account
   export (`imapUsername, imapPassword, imapProvider, username, password, groupId, id, site, status, cookies`), with each Costco
   batch; it needs this worker to keep every account's password and app password, which the owner declined ("Only the rename
@@ -4104,6 +4120,40 @@ the channel (the owner, 2026-12-12; the worker section above has its side). Buil
   and IMAP list (`host;email;password;name;status`, each inbox once, its server by `PROVIDERS` as `host:993`, a Gmail app password
   in fours, status Ready; an inbox on a server FAFO doesn't know is left out and counted), semicolons with a cell quoted for `; "`,
   a line break or a space at either end (`masterCell`), CRLF and nothing at the end. Items it can't open are counted.
+- **The changes** (the owner, 2026-12-13, above): `masterBuild` also gives each slot's record (`rows`: `i`, a `syncHash` of the
+  buyer and the profile's name; `c`, one of its Stellar profile, its name as the bots have it included, and its logins line; `h`,
+  `bt` and `at`, how a pull names its copy, as `masterBuild` drops one; the buyer, the profile as the bots name it and its
+  account). `masterChanges(rows, prev, pulls)` compares them with the last list's record (`masterPrev`, the feed's `snap` opened
+  with this vault's keys; one that can't be opened, or isn't `kind:"master-snap"`, counts as none, `bad`), its rows and the ones
+  it held: Pulled, a slot of the last list that isn't in this one and that a pull names (`masterPulledFn`), or that's in this one
+  changed (its old self); New, this one's not in the last or changed, so a slot sent again with changes, or renamed (a buyer's
+  name changed), is under both, each by buyer then profile. A slot that left without a pull (its buyer's FAFO not opened for 14
+  days, an item this key can't open, over the buyer's Costco slot limit, a batch over a year old) isn't Pulled: the record keeps
+  it (`held`: 400 days from its batch, the newest 3000, `MASTER_HOLD_MS`, `MASTER_HOLD_MAX`) so it isn't New when it comes back, and it's said once, as "left" (NOT IN THIS LIST, NOT PULLED · leave these in
+  your bots for now, `MASTER_LEFT_WHY`); pulled later, it's Pulled then. `masterChangesText` writes the file: "Master list
+  changes · <when> (since <the last list>)", "No list before this one to compare with…" (or that its record couldn't be
+  opened), then "PULLED · take these out of your bots (N)" and "NEW · add these to your bots (N)" with "<buyer> · <buyer> -
+  <profile> · <account email>" lines ("None" when empty), or "Nothing to take out or add since the last list.", then the left
+  ones, CRLF. Each post sends the record (`kind:"master-snap"`: rows, held, its changes, sealed for this key; past 1.9 MB without
+  what's held and the changes, then none), `pub` and the counts. Hayha's ids come from each profile's record (`masterUuid`, FNV-1a: `profile|i|c`, one `groupId`
+  for the owner's key), so a list built again has the same file, and a profile keeps its id while it doesn't change.
+- **Settings shows the list's files** (the owner: "Create a category for each bot, stellar and Hayha for now and put the list
+  under each of the category. Allow the category to be minimize to avoid clutter"; shown a mockup, "yes build it as shown"):
+  under the status, `masterFilesHTML`: The last list's files (as posted, when) or The list's files (as it is now, not posted
+  yet), Minimize all or Maximize all, then **Stellar** (its profiles, accounts and IMAP files) and **Hayha** (profiles and
+  logins), each a button (`master-fold`, `aria-expanded`, "3 files · N profiles", "· minimized") over its files (`.mst-file`:
+  name, what it is, its size, Copy and Download, `master-copy`, `master-dl`), then **Changes since the last list** with Copy
+  and Download, Pulled and New as pills (and the left ones in amber) and a row per slot (50 shown, "And N more in the file").
+  What's minimized is this device's (`masterMin` in `LOCAL_SETTINGS`); `masterPaint` keeps the keyboard's focus on the button it
+  was on. The files are what this FAFO posted (`MASTER.view`, kept until the status catches up with that post), else built
+  again from the feed (`masterViewSoon` whenever the section is drawn and from each refresh, `masterView`, by `masterViewKey`:
+  once per change, its `postedAt` included, so another device's post that finishes shows; and a minute after one that couldn't be
+  built, `MASTER_VIEW_RETRY_MS`): with nothing changed since the last post that went (the status and the feed's `changedAt`), the
+  list as posted with that post's changes when its slots are the record's (`masterSame`); with no record at all, "FAFO has no
+  record of the list before this one…" (`norec`: another device's list too big for one, or the list posted before this);
+  otherwise (changes since, or slots that changed with no event, such as a buyer's slot limit) the list now against the record.
+  A build a post overtook (`MASTER.gen`) is dropped, and Turn off and on drop the files shown. Locked while a post is out, it
+  keeps nothing and says nothing. Only in memory: locking forgets them.
 - **A buyer's FAFO** (`masterBackfill`, 15 seconds after unlock, then every 10 minutes, only from a copy that has caught up):
   its Costco slots at Success (`subState` "ok") whose batch the list doesn't have (`have`), as Submit's files make them
   (`slotsFiles`; each group's logins by position), with the batch each went out in (`bats`), sealed for the owner's key
@@ -4119,8 +4169,15 @@ the channel (the owner, 2026-12-12; the worker section above has its side). Buil
   the five files (Stellar exactly as the worker's `stellarFromCsv`, Hayha as `hayhaFromCsv`), pulled and repeated slots, a slot
   with no login keeping its line, Costco only, `kind`, `max`, one name per buyer, pulls by batch (late, a backfill's) and by time, the
   lists' quoting, the post once quiet, Post now and its answers, off and on, a buyer's backfill (its `v` and `bats`) and note,
-  a renamed slot's pull, two pulls from one batch (two requests, each slot's batch), and an older FAFO's slot's name noted.
-- `subs` entries gain `pn`, which 1.9.112 syncs as it is; `MASTER` and `MASTERB` are in memory.
+  a renamed slot's pull, two pulls from one batch (two requests, each slot's batch), and an older FAFO's slot's name noted; and
+  the changes (the first list, nothing changed, a pull, a slot sent again with changes, a new one, slots that left without a
+  pull held and said once and not new when back, a renamed buyer, the record only with a post that went, holding no card number
+  or password), Hayha's ids the same when built again, and Settings' files (by bot, minimized one at a time and all at once with
+  the focus kept, kept across a refresh and only on this device, Copy and Download exactly as posted, built again as posted and
+  as it is now, a record for another key, built when Settings opens, tried again a minute after a failure, posted with no record,
+  a build a post overtakes, a phone at 375 px, forgotten at lock).
+- `subs` entries gain `pn`, which 1.9.112 syncs as it is; settings gain `masterMin` (this device only); `MASTER` and `MASTERB` are
+  in memory.
 
 From 1.9.65, Settings → Web version & sync keeps a vault in step across the
 desktop app, the web version and other computers. The license worker stores

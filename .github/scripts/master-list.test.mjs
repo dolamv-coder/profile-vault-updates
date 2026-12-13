@@ -27,7 +27,11 @@ if (!/async function masterBuild\(/.test(HTML)) {
 const END = "\ntry { if (window.pvDesktop && window.pvDesktop.appReady) window.pvDesktop.appReady(); } catch(e){}\n})();";
 assert.equal(HTML.split(END).length, 2, "couldn't find the end of the app's code");
 const PAGE = HTML.replace(END, "\nwindow.__t = {get S(){ return S; }, persist, render, renderMain, keepTypedLic, refreshPremium, isPremiumOwner, masterRefresh, masterBuild, masterPostNow,"
-  + " masterBackfill, masterHash, sealSubmission, keyIdOf, SLOT_COLS, MASTER, MASTERB, queuePulls, flushPulls, storeGroups, masterDeviceVid, get UI(){ return UI; }};" + END);
+  + " masterBackfill, masterHash, sealSubmission, keyIdOf, SLOT_COLS, MASTER, MASTERB, queuePulls, flushPulls, storeGroups, masterDeviceVid, get UI(){ return UI; },"
+  + " openSubmissionAny, lock, LOCAL_SETTINGS, masterChanges: typeof masterChanges === 'function' ? masterChanges : null,"
+  + " masterChangesTextT: typeof masterChangesText === 'function' ? masterChangesText : null};" + END);
+// The changes since the last list and the files by bot in Settings (the owner, 2026-12-13): in the page from masterChanges.
+const CHANGES = /function masterChanges\(/.test(HTML);
 let chromium;
 try { ({ chromium } = createRequire(import.meta.url)("playwright")); }
 catch (e) { console.error("This test needs Playwright: npm install --no-save playwright, then npx playwright install chromium"); process.exit(1); }
@@ -93,8 +97,9 @@ const L = {
 const BID_SAM = "aaaaaaaaaaaaaaaa", BID_ALEX = "bbbbbbbbbbbbbbbb";
 
 // ---- The pretend license worker.
-const W = { pulls: [], owner: true, st: null, feed: null, posts: [], postAnswer: null, keyOffers: [], onPosts: [], statusGets: 0, bf: { on: false }, bfGets: 0, bfPosts: [] };
-const statusOf = (o = {}) => Object.assign({ on: true, off: false, pub: null, keyId: null, since: Date.now() - 60 * MIN, now: Date.now(), changedAt: 0, postedUpTo: 0,
+const W = { pulls: [], owner: true, st: null, feed: null, snap: null, feeds: 0, feedFail: 0, feedDelay: 0, postDelay: 0, posts: [], postAnswer: null, keyOffers: [], onPosts: [], statusGets: 0, bf: { on: false }, bfGets: 0, bfPosts: [] };
+const SINCE = Date.now() - 60 * MIN;   // when the list began, as the worker keeps it (the same in every status)
+const statusOf = (o = {}) => Object.assign({ on: true, off: false, pub: null, keyId: null, since: SINCE, now: Date.now(), changedAt: 0, postedUpTo: 0,
   postedAt: 0, postedSlots: 0, postedBuyers: 0, items: 0, buyers: 0, waiting: [] }, o);
 async function worker(route, req, u) {
   const p = u.pathname, m = req.method(), auth = req.headers().authorization || "";
@@ -103,10 +108,14 @@ async function worker(route, req, u) {
   if (p === "/billing") return json(route, 200, { on: false });
   if (p === "/slots/limit") return json(route, 200, { limit: 20, stores: { target: 20, pokemoncenter: 20, costco: 20 }, base: 20, request: null, canRequest: true, discord: "sam_sample" });
   if (p === "/master/status") { W.statusGets++; return W.owner ? json(route, 200, W.st) : json(route, 403, { error: "only your FAFO" }); }
-  if (p === "/master/feed") return W.owner ? json(route, 200, W.feed) : json(route, 403, {});
+  if (p === "/master/feed") { W.feeds++; if (W.feedDelay) await new Promise((r) => setTimeout(r, W.feedDelay)); if (W.feedFail > 0) { W.feedFail--; return json(route, 500, {}); } return W.owner ? json(route, 200, W.feed && Object.assign({ snap: W.snap }, W.feed)) : json(route, 403, {}); }
   if (p === "/master/post" && m === "POST") {
-    W.posts.push(JSON.parse(req.postData()));
+    const body = JSON.parse(req.postData());
+    W.posts.push(body);
+    if (W.postDelay) await new Promise((r) => setTimeout(r, W.postDelay));
     const a = W.postAnswer || [200, { ok: true, posted: true }]; W.postAnswer = null;
+    // The last list's record goes only with a post that went, as the worker keeps it.
+    if (a[1] && a[1].posted && body.snap) W.snap = body.snap;
     return json(route, a[0], a[1]);
   }
   if (p === "/master/on" && m === "POST") { const b = JSON.parse(req.postData()); W.onPosts.push(b); W.st.off = !b.on; W.st.on = b.on; return json(route, 200, { ok: true, on: b.on }); }
@@ -294,7 +303,7 @@ try {
     assert.equal(W.posts.length, 1, "posted");
     const b = W.posts[0];
     assert.deepEqual([b.upTo, b.force, b.slots, b.buyers], [feed.changedAt, false, 3, 2]);
-    assert.deepEqual(b.files.map((f) => f.name), built.files.map((f) => f.name));
+    assert.deepEqual(b.files.map((f) => f.name), built.files.map((f) => f.name).concat(CHANGES ? ["master-costco-changes.txt"] : []));
     assert.equal(b.files[2].text, built.files[2].text);
     await page.waitForFunction(() => /1 batch couldn't be opened with this FAFO's key/.test(document.getElementById("s-master").textContent));
     assert.match(await sec(), /1 inbox on a mail server FAFO doesn't know isn't in Stellar's IMAP list \(it's in Hayha's logins\)\./);
@@ -321,6 +330,234 @@ try {
     await page.waitForFunction(() => /keeps the batches for another collecting key/.test(document.getElementById("s-master").textContent));
     W.feed = feed;
   });
+
+  if (CHANGES) {
+    // As it reads on screen (innerText: a space or line break between the parts).
+    const secT = () => page.$eval("#s-master", (e) => e.innerText.replace(/\s+/g, " ").trim());
+    const chgOf = (b) => b.files.find((f) => f.name === "master-costco-changes.txt").text;
+    const opened = (code) => ev((c) => window.__t.openSubmissionAny(c), code);
+    await test("the changes file: the first list lists every profile as new; one with nothing changed says so; the list's record goes with a post that went", async () => {
+      const first = W.posts[0];
+      assert.deepEqual(first.chg, { out: 0, add: 3, left: 0, first: true, bad: false }); assert.equal(first.pub, pub);
+      const t = chgOf(first);
+      assert.match(t, /^Master list changes · [A-Z][a-z]{2} \d{1,2}, \d{4}, \d{1,2}:\d{2}\s?[AP]M\r\nNo list before this one to compare with, so every profile in it is listed as new\.\r\n\r\n/);
+      assert.ok(t.endsWith(["PULLED · take these out of your bots (0)", "None", "", "NEW · add these to your bots (3)",
+        "@alex.sample · alex.sample - Alex A1 · alex.a1@example.com", "@sam_sample · sam_sample - Sam C1 · sam.c1@example.com",
+        "@sam_sample · sam_sample - Sam C3 · sam.c3@example.com"].join("\r\n")), t);
+      assert.ok(!/\r\n$/.test(t) && !/[^\r]\n/.test(t), "CRLF between lines, none at the end");
+      const rec = await opened(first.snap);
+      assert.equal(rec.kind, "master-snap"); assert.equal(rec.rows.length, 3); assert.equal(rec.first, true);
+      assert.deepEqual(rec.rows.map((r) => r.n).sort(), ["alex.sample - Alex A1", "sam_sample - Sam C1", "sam_sample - Sam C3"]);
+      assert.ok(!JSON.stringify(rec).includes("4111111111111111") && !JSON.stringify(rec).includes("Costco-Pw"), "only names, emails and hashes");
+      // Post now with nothing changed: against the first list's record.
+      const second = W.posts[1];
+      assert.deepEqual(second.chg, { out: 0, add: 0, left: 0, first: false, bad: false });
+      assert.match(chgOf(second), /^Master list changes · .+ \(since .+\)\r\n\r\nNothing to take out or add since the last list\.$/);
+      assert.equal(W.posts[2].snap.length > 0, true, "an already-posted answer sends one too, but it isn't kept");
+      assert.equal(W.snap, second.snap, "the record of the last post that went (not the refused one's)");
+    });
+
+    // The next list: Sam's C3 pulled, Alex's A1 sent again with another card, and Sam's new C4.
+    let feed2;
+    await test("the next list: a pulled slot under Pulled, one sent again with changes under both, a new one under New", async () => {
+      const c4 = R.c3.slice(); c4[0] = "Sam C4"; c4[3] = "sam.c4@example.com"; c4[16] = "Sample";
+      const a1b = R.a1.slice(); a1b[5] = "5105105105105100"; a1b[8] = "777";
+      feed2 = Object.assign({}, feed, { changedAt: feed.changedAt + 10 * MIN, items: feed.items.concat(
+        { id: "b5", kind: "batch", bid: BID_SAM, label: "@sam_sample", at: 4000, sealed: await seal({ v: 1, kind: "batch", groups: [{ store: "Costco", storeKey: "costco", csv: csvOf([c4]), aycd: null, logins: "sam.c4@example.com:::Costco-Pw-4::::::" }] }) },
+        { id: "b6", kind: "batch", bid: BID_ALEX, label: "@alex.sample", at: 4100, sealed: await seal({ v: 1, kind: "batch", groups: [{ store: "Costco", storeKey: "costco", csv: csvOf([a1b]), aycd: null, logins: L.a1 }] }) }),
+        pulls: feed.pulls.concat({ bid: BID_SAM, h: await hashOf(BID_SAM, "Sam C3"), b: "b1", at: 4200 }) });
+      W.feed = feed2;
+      const n = W.posts.length;
+      await page.click('#s-master [data-act="master-post"]');
+      await page.waitForFunction((k) => !window.__t.MASTER.busy && document.querySelectorAll("#toasts .toast").length, n);
+      const b = W.posts[n];
+      assert.deepEqual(b.chg, { out: 2, add: 2, left: 0, first: false, bad: false });
+      assert.ok(chgOf(b).endsWith(["PULLED · take these out of your bots (2)", "@alex.sample · alex.sample - Alex A1 · alex.a1@example.com",
+        "@sam_sample · sam_sample - Sam C3 · sam.c3@example.com", "", "NEW · add these to your bots (2)",
+        "@alex.sample · alex.sample - Alex A1 · alex.a1@example.com", "@sam_sample · sam_sample - Sam C4 · sam.c4@example.com"].join("\r\n")), chgOf(b));
+      const rec = await opened(b.snap);
+      assert.deepEqual([rec.out.length, rec.add.length, rec.first, rec.rows.length], [2, 2, false, 3]);
+      assert.equal(W.snap, b.snap);
+    });
+
+    await test("a slot that leaves the list without a pull (a backfill gone, a batch this key can't open) isn't Pulled: it's left in the bots, said once, and isn't new when it comes back", async () => {
+      const build = (f) => ev((f) => window.__t.masterBuild(f), f);
+      const chg = (rows, prev, pulls) => ev(([r, p, q]) => window.__t.masterChanges(r, p, q), [rows, prev, pulls]);
+      const a = await build(feed2);
+      // Alex's slots from before (their FAFO not opened for 14 days) and Sam's batch b5 (as if it couldn't be opened) go.
+      const fB = Object.assign({}, feed2, { items: feed2.items.filter((i) => i.id !== "bf:x" && i.id !== "b5") });
+      const b = await build(fB);
+      const c1 = await chg(b.rows, { rows: a.rows }, fB.pulls);
+      assert.deepEqual(c1.out, [], "nothing pulled");
+      assert.deepEqual(c1.left.map((r) => r.n), ["sam_sample - Sam C4"], "Alex's A1 from b6 stays; Sam's C4 left (b5 gone) without a pull");
+      assert.equal(c1.held.length, 1);
+      // Back again: not new. Then left again: said again only once it's back in a list's rows.
+      const c2 = await chg(a.rows, { rows: b.rows, held: c1.held }, feed2.pulls);
+      assert.deepEqual([c2.out, c2.add, c2.left], [[], [], []]);
+      const c3 = await chg(b.rows, { rows: b.rows, held: c1.held }, fB.pulls);
+      assert.deepEqual([c3.out, c3.add, c3.left], [[], [], []], "still held, not said again");
+      // Pulled while out of the list: then it's Pulled.
+      const c4 = await chg(b.rows, { rows: b.rows, held: c1.held }, fB.pulls.concat({ bid: BID_SAM, h: await hashOf(BID_SAM, "Sam C4"), b: "b5", at: 9e15 }));
+      assert.deepEqual(c4.out.map((r) => r.n), ["sam_sample - Sam C4"]); assert.equal(c4.held.length, 0);
+      // Held 400 days from its batch, at most: then it's forgotten, so the record can't grow for good.
+      const old = Object.assign({}, c1.held[0], { at: Math.max(...b.rows.map((r) => r.at)) - 401 * 86400000 });
+      assert.equal((await chg(b.rows, { rows: b.rows, held: [old] }, fB.pulls)).held.length, 0);
+      // A buyer renamed (their newest batch under another name): their profiles are renamed in the bots, so under both.
+      const fR = Object.assign({}, feed2, { items: feed2.items.map((i) => i.bid === BID_ALEX ? Object.assign({}, i, { label: "@alex.renamed" }) : i) });
+      const c5 = await chg((await build(fR)).rows, { rows: a.rows }, feed2.pulls);
+      assert.deepEqual([c5.out.map((r) => r.n), c5.add.map((r) => r.n)], [["alex.sample - Alex A1"], ["alex.renamed - Alex A1"]]);
+      // The file says it.
+      const t = await ev(([c]) => window.__t.masterChangesTextT(c, 0, 0, false), [c1]);
+      assert.match(t, /\r\n\r\nNothing to take out or add since the last list\.\r\n\r\nNOT IN THIS LIST, NOT PULLED · leave these in your bots for now \(1\)\r\nNot pulled: their buyer's FAFO hasn't been opened for 14 days, a batch couldn't be opened with this FAFO's key, or they're over the buyer's Costco slot limit\.\r\n@sam_sample · sam_sample - Sam C4 · sam\.c4@example\.com$/);
+    });
+
+    await test("Hayha's ids come from each profile (one group for the owner's key): built again, the file is the same", async () => {
+      const x = await ev((f) => window.__t.masterBuild(f), feed2), y = await ev((f) => window.__t.masterBuild(f), feed2);
+      const hx = x.files.find((f) => f.name.endsWith(".Hayha")).text;
+      assert.equal(hx, y.files.find((f) => f.name.endsWith(".Hayha")).text);
+      const list = JSON.parse(hx), V4 = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
+      assert.equal(new Set(list.map((p) => p.groupId)).size, 1); assert.ok(V4.test(list[0].groupId));
+      assert.equal(new Set(list.map((p) => p.id)).size, list.length); assert.ok(list.every((p) => V4.test(p.id)));
+    });
+
+    await test("Settings: the last list's files under Stellar and Hayha, each minimized on its own or all at once, kept on this device; Copy and Download", async () => {
+      W.st = statusOf({ pub, changedAt: feed2.changedAt, postedUpTo: feed2.changedAt, postedAt: Date.now(), postedSlots: 3, postedBuyers: 2 });
+      const feeds = W.feeds;
+      await refresh();
+      await page.waitForFunction(() => /The last list's files/.test(document.getElementById("s-master").innerText.replace(/\s+/g, " ")));
+      assert.equal(W.feeds, feeds, "the files it just posted, not built again");
+      let s = await secT();
+      assert.match(s, /The last list's files as posted today at .+ Minimize all Stellar 3 files · 3 profiles master-costco-profile-stellar\.json Profiles · [\d.]+ KB Copy Download master-costco-accounts-stellar\.csv Accounts \(email;password\) · \d+ B Copy Download master-costco-imap-stellar\.csv IMAP \(host;email;password;name;status\) · \d+ B Copy Download Hayha 2 files · 3 profiles master-costco-profile-hayha\.Hayha Profiles · [\d.]+ KB Copy Download master-costco-logins\.txt Logins \(email:::password:::imap email:::app password\) · \d+ B Copy Download/);
+      assert.match(s, /Changes since the last list with the list posted today at .+ · take these in and out of your bots by hand Copy Download Pulled · take out of your bots \(2\) @alex\.sample alex\.sample - Alex A1 alex\.a1@example\.com @sam_sample sam_sample - Sam C3 sam\.c3@example\.com New · add to your bots \(2\) @alex\.sample alex\.sample - Alex A1 alex\.a1@example\.com @sam_sample sam_sample - Sam C4 sam\.c4@example\.com The same list goes to your Discord channel/);
+      // Stellar minimized: the keyboard's focus stays on its header.
+      await page.focus('#s-master [data-act="master-fold"][data-id="stellar"]');
+      await page.keyboard.press("Enter");
+      await page.waitForFunction(() => /Stellar 3 files · 3 profiles · minimized/.test(document.getElementById("s-master").innerText.replace(/\s+/g, " ")));
+      assert.deepEqual(await ev(() => [document.activeElement.dataset.act, document.activeElement.dataset.id, document.activeElement.getAttribute("aria-expanded"), document.activeElement.getAttribute("aria-label")]),
+        ["master-fold", "stellar", "false", "Maximize Stellar"]);
+      assert.equal(await page.locator("#mst-stellar").count(), 0); assert.equal(await page.locator("#mst-hayha").count(), 1);
+      assert.deepEqual(await ev(() => window.__t.S.settings.masterMin), { stellar: true });
+      await page.click('#s-master [data-act="master-fold-all"]');
+      s = await secT();
+      assert.match(s, /Maximize all Stellar 3 files · 3 profiles · minimized Hayha 2 files · 3 profiles · minimized Changes since the last list/);
+      // Kept across a minute's refresh, and only on this device (never in what syncs).
+      await refresh();
+      assert.match(await secT(), /Hayha 2 files · 3 profiles · minimized/);
+      assert.equal(await ev(() => document.activeElement.dataset.act), "master-fold-all", "focus kept through the refresh");
+      assert.equal(await ev(() => window.__t.LOCAL_SETTINGS.includes("masterMin")), true, "this device's own setting");
+      await page.click('#s-master [data-act="master-fold-all"]');
+      assert.match(await secT(), /Minimize all Stellar 3 files · 3 profiles master-costco-profile-stellar/);
+      // Copy and Download give exactly what was posted.
+      const posted = W.posts.at(-1).files;
+      await ctx.grantPermissions(["clipboard-read", "clipboard-write"], { origin: "https://app.fafoaco.com" });
+      await page.click('#s-master [data-act="master-copy"][data-id="master-costco-logins.txt"]');
+      await page.waitForFunction(() => /Copied master-costco-logins\.txt/.test([...document.querySelectorAll("#toasts .toast")].map((e) => e.textContent).join(" ")));
+      assert.equal(await ev(() => navigator.clipboard.readText()), posted.find((f) => f.name === "master-costco-logins.txt").text);
+      for (const name of ["master-costco-profile-hayha.Hayha", "master-costco-changes.txt"]) {
+        const [dl] = await Promise.all([page.waitForEvent("download"), page.click(`#s-master [data-act="master-dl"][data-id="${name}"]`)]);
+        assert.equal(dl.suggestedFilename(), name);
+        assert.equal(readFileSync(await dl.path(), "utf8"), posted.find((f) => f.name === name).text);
+      }
+    });
+
+    await test("built again from the feed (a reload, or another device posted): the list as posted with that post's changes; with changes since, the list now against it", async () => {
+      await ev(() => { window.__t.MASTER.view = null; });
+      await refresh();
+      await page.waitForFunction(() => /The last list's files/.test(document.getElementById("s-master").innerText.replace(/\s+/g, " ")));
+      assert.match(await secT(), /with the list posted .+ Pulled · take out of your bots \(2\) .+ New · add to your bots \(2\)/);
+      // Sam's C4 pulled since: not posted yet.
+      W.feed = Object.assign({}, feed2, { changedAt: feed2.changedAt + MIN, pulls: feed2.pulls.concat({ bid: BID_SAM, h: await hashOf(BID_SAM, "Sam C4"), b: "b5", at: 5000 }) });
+      W.st = statusOf({ pub, now: Date.now(), changedAt: W.feed.changedAt, postedUpTo: feed2.changedAt, postedAt: Date.now() - 2 * MIN, postedSlots: 3, postedBuyers: 2 });
+      await refresh();
+      await page.waitForFunction(() => /as it is now, not posted yet/.test(document.getElementById("s-master").innerText.replace(/\s+/g, " ")));
+      const s = await secT();
+      assert.match(s, /The list's files as it is now, not posted yet .+ Stellar 3 files · 2 profiles/);
+      assert.match(s, /Changes since the last list since the last list · these go with the next one Copy Download Pulled · take out of your bots \(1\) @sam_sample sam_sample - Sam C4 sam\.c4@example\.com New · add to your bots \(0\) None/);
+      // A record for another key (or none): every profile listed as new, and why.
+      W.snap = await seal({ kind: "master-snap", v: 1, at: 1, rows: [] }, ownerPub);
+      W.st = Object.assign({}, W.st, { changedAt: W.st.changedAt + 1 });
+      await refresh();
+      await page.waitForFunction(() => /couldn't be opened with this FAFO's key/.test(document.getElementById("s-master").innerText.replace(/\s+/g, " ")));
+      assert.match(await secT(), /The last list's record couldn't be opened with this FAFO's key, so every profile is listed as new\. Pulled · take out of your bots \(0\) None New · add to your bots \(2\)/);
+      W.feed = feed2; W.snap = W.posts.at(-1).snap;
+    });
+
+    await test("opening Settings builds the files by itself; one that couldn't be built says so and is tried again a minute later", async () => {
+      await page.click('#side [data-id="orders"]');
+      await page.waitForFunction(() => !window.__t.MASTER.viewing);
+      W.st = statusOf({ pub, changedAt: feed2.changedAt, postedUpTo: feed2.changedAt, postedAt: Date.now(), postedSlots: 3, postedBuyers: 2 });
+      await refresh();
+      await ev(() => { window.__t.MASTER.view = null; });
+      W.feedFail = 1;
+      await page.click('#side [data-id="settings-view"]');
+      await page.waitForFunction(() => /Couldn't reach the license server to open the list\./.test(document.getElementById("s-master").innerText));
+      // Not again within the minute (a refresh, Settings drawn again), then again.
+      const n = W.feeds;
+      await refresh(); await page.click('#side [data-id="orders"]'); await page.click('#side [data-id="settings-view"]');
+      await page.waitForTimeout(300);
+      assert.equal(W.feeds, n, "not again within the minute");
+      await ev(() => { window.__t.MASTER.viewErrAt = 0; });
+      await page.click('#side [data-id="orders"]'); await page.click('#side [data-id="settings-view"]');
+      await page.waitForFunction(() => /The last list's files/.test(document.getElementById("s-master").innerText));
+    });
+
+    await test("posted with no record (another device's list too big for one, or a FAFO before this): says what changed isn't known", async () => {
+      const keep = W.snap;
+      W.snap = null;
+      W.st = Object.assign({}, W.st, { postedUpTo: W.st.postedUpTo + 1, changedAt: W.st.postedUpTo + 1 });
+      await refresh();
+      await page.waitForFunction(() => /FAFO has no record of the list before this one/.test(document.getElementById("s-master").innerText));
+      assert.match(await secT(), /The last list's files as posted today at .+ Changes since the last list with the list posted .+ FAFO has no record of the list before this one, so what changed with it isn't known\. The next list's changes are counted from this one\./);
+      W.snap = keep;
+    });
+
+    await test("a post that starts while the files are being built shows what it posted, not the build from before it", async () => {
+      W.st = Object.assign({}, W.st, { changedAt: W.st.changedAt + 1 });   // a change since: not posted
+      W.feedDelay = 1500;
+      await refresh();
+      await page.waitForFunction(() => !!window.__t.MASTER.viewing);
+      W.feedDelay = 0;
+      const n = W.posts.length;
+      await page.click('#s-master [data-act="master-post"]');
+      await page.waitForFunction((n) => !window.__t.MASTER.busy && !window.__t.MASTER.viewing, n);
+      assert.equal(W.posts.length, n + 1);
+      const v = await ev(() => { const v = window.__t.MASTER.view; return v && { posted: v.posted, logins: v.files.find((f) => f.name === "master-costco-logins.txt").text }; });
+      assert.deepEqual(v, { posted: true, logins: W.posts[n].files.find((f) => f.name === "master-costco-logins.txt").text });
+      assert.match(await secT(), /The last list's files as posted/);
+    });
+
+    await test("a phone: the files and changes fit, with nothing wider than the screen", async () => {
+      await page.setViewportSize({ width: 375, height: 800 });
+      W.st = Object.assign({}, W.st, { changedAt: feed2.changedAt, postedUpTo: feed2.changedAt });
+      await refresh();
+      await page.waitForFunction(() => /The last list's files/.test(document.getElementById("s-master").innerText.replace(/\s+/g, " ")));
+      const wide = await ev(() => [...document.querySelectorAll("#s-master *")].filter((e) => e.getBoundingClientRect().right > document.documentElement.clientWidth + 0.5).map((e) => e.className || e.tagName).slice(0, 5));
+      assert.deepEqual(wide, []);
+      assert.equal(await ev(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth), true);
+      await page.setViewportSize({ width: 1280, height: 900 });
+    });
+
+    await test("locking forgets the files; locking while a post is out says nothing over the lock screen", async () => {
+      assert.ok(await ev(() => !!window.__t.MASTER.view));
+      W.postDelay = 1200;
+      const n = W.posts.length;
+      await ev(() => { window.__t.masterPostNow(true); });
+      await page.waitForFunction(() => true);
+      for (let i = 0; i < 40 && W.posts.length === n; i++) await page.waitForTimeout(50);
+      await ev(() => window.__t.lock());
+      await page.waitForTimeout(1600);
+      W.postDelay = 0;
+      assert.equal(W.posts.length, n + 1);
+      assert.doesNotMatch(await lastToast(), /Cannot read|Couldn't post/);
+      assert.deepEqual(errors, []);
+      assert.equal(await ev(() => window.__t.MASTER.view), null);
+      await page.waitForSelector("#pw1");
+      await page.fill("#pw1", "sample-pass-171"); await page.click("#lock-go");
+      await page.waitForSelector('#side [data-id="orders"]', { state: "attached", timeout: 30000 });
+      await page.click('#side [data-id="settings-view"]');
+      await refresh();
+    });
+  }
 
   await test("Turn off and Turn on", async () => {
     W.st = statusOf({ pub });

@@ -7266,7 +7266,10 @@ async function keyHash(key) {
 // changed for 5 minutes fetches GET /master/feed, opens the items, drops pulled slots and posts the files with POST
 // /master/post, which claims `posted_upto` first so two of the owner's devices post once.
 const MASTER_FILES = new Map([["master-costco-profile-stellar.json", "application/json"], ["master-costco-profile-hayha.Hayha", "application/octet-stream"],
-  ["master-costco-logins.txt", "text/plain"], ["master-costco-accounts-stellar.csv", "text/csv"], ["master-costco-imap-stellar.csv", "text/csv"]]);
+  ["master-costco-logins.txt", "text/plain"], ["master-costco-accounts-stellar.csv", "text/csv"], ["master-costco-imap-stellar.csv", "text/csv"],
+  // What to take out of the bots and add since the list before (the owner, 2026-12-13): FAFO compares the list it posts with
+  // the last one's record (posted_snap below).
+  ["master-costco-changes.txt", "text/plain"]]);
 const MASTER_FILE_MAX = 3000000, MASTER_SEALED_MAX = 1900000, MASTER_KEEP_MS = 365 * 86400000, MASTER_BACKFILLS_PER_DAY = 40;
 const MASTER_SEALED_RE = /^PVSUB1\.[A-Za-z0-9_-]{80,100}\.[A-Za-z0-9_-]{16}\.[A-Za-z0-9_-]{24,}$/;
 const masterNorm = (s) => String(s || "").normalize("NFC").replace(/\s+/g, " ").trim().toLowerCase();
@@ -7274,8 +7277,10 @@ const masterBid = (hash) => String(hash).slice(0, 16);
 const masterPullHash = (hash, profile) => sha256Hex(masterBid(hash) + "|" + masterNorm(profile));
 const isCostcoKey = (key, name) => [String(key || "").replace(/^other:/, ""), name].some((x) => String(x || "").trim().toLowerCase() === "costco");
 const masterLabel = (lic, name) => sentBy(lic.username, name || "", lic.last4).bold || `license …${lic.last4}`;
+// The last list's record (posted_snap: its slots by buyer and profile, sealed for the owner's key, up to 1.9 MB) is read only
+// by the feed, never by every status.
 async function masterState(env) {
-  const { results } = await env.DB.prepare("SELECT k, v FROM master_state").all();
+  const { results } = await env.DB.prepare("SELECT k, v FROM master_state WHERE k <> 'posted_snap'").all();
   return Object.fromEntries(results.map((r) => [r.k, r.v]));
 }
 const masterSet = (env, k, v) => env.DB.prepare("INSERT INTO master_state (k, v) VALUES (?, ?) ON CONFLICT (k) DO UPDATE SET v = excluded.v").bind(k, String(v));
@@ -7435,11 +7440,14 @@ async function masterFeedGet(request, env) {
   await masterDropStale(env, now);
   await env.DB.batch([env.DB.prepare("DELETE FROM master_items WHERE kind = 'batch' AND created_at < ?").bind(now - MASTER_KEEP_MS),
     env.DB.prepare("DELETE FROM master_pulls WHERE at < ?").bind(now - MASTER_KEEP_MS), env.DB.prepare("DELETE FROM master_events WHERE at < ?").bind(now - MASTER_KEEP_MS)]);
-  const [items, pulls, ch] = await env.DB.batch([
+  const [items, pulls, ch, snap] = await env.DB.batch([
     env.DB.prepare("SELECT id, kind, key_hash, label, sealed, created_at FROM master_items WHERE key_pub = ? AND (ok = 1 OR kind = 'backfill') ORDER BY created_at").bind(m.key.pub),
     env.DB.prepare("SELECT key_hash, h, batch, at FROM master_pulls"),
     env.DB.prepare("SELECT MAX(at) AS at FROM master_events WHERE kind <> 'heard'"),
+    env.DB.prepare("SELECT v FROM master_state WHERE k = 'posted_snap'"),
   ]);
+  // The last list's record, only when it was sealed for this key (one for an old key can't be opened).
+  const snapV = snap.results[0] && snap.results[0].v;
   const bfHashes = [...new Set(items.results.filter((i) => i.kind === "backfill").map((i) => i.key_hash))];
   const lim = new Map();
   if (bfHashes.length) {
@@ -7451,6 +7459,7 @@ async function masterFeedGet(request, env) {
     for (const r of own.results) lim.set(r.key_hash, r.slot_limit);
   }
   return json({ on: true, pub: m.key.pub, changedAt: Number(ch.results[0].at || 0),
+    snap: snapV && m.st.posted_snap_pub === m.key.pub ? snapV : null,
     items: items.results.map((i) => ({ id: i.id, kind: i.kind, bid: masterBid(i.key_hash), label: i.label, at: i.created_at, sealed: i.sealed,
       ...(i.kind === "backfill" ? { max: lim.get(i.key_hash) || slotDefault(env) } : {}) })),
     pulls: pulls.results.map((p) => ({ bid: masterBid(p.key_hash), h: p.h, b: p.batch || "", at: p.at })) });
@@ -7468,7 +7477,7 @@ async function masterPost(request, env) {
   if (!env.DISCORD_WEBHOOK_URL) return json({ error: "the Discord channel isn't set up" }, 503);
   const m = await masterOn(env);
   if (!m.on) return json({ error: "off" }, 409);
-  const b = await masterRead(request, MASTER_FILE_MAX * MASTER_FILES.size + 20000);
+  const b = await masterRead(request, MASTER_FILE_MAX * MASTER_FILES.size + MASTER_SEALED_MAX + 20000);
   if (!b) return json({ error: "too large" }, 413);
   const files = Array.isArray(b.files) ? b.files : [];
   const names = new Set();
@@ -7477,6 +7486,13 @@ async function masterPost(request, env) {
   const int = (v, max) => Number.isInteger(v) && v >= 0 && v <= max ? v : null;
   const upTo = int(b.upTo, 8.64e15), slots = int(b.slots, 100000), buyers = int(b.buyers, 100000), force = b.force === true;
   if (upTo === null || slots === null || buyers === null) return json({ error: "counts" }, 400);
+  // The list's record for the next one to compare with, sealed in the owner's FAFO, and its changes (page 1.9.171+).
+  const snapIn = b.snap == null ? null : typeof b.snap === "string" && b.snap.length <= MASTER_SEALED_MAX && MASTER_SEALED_RE.test(b.snap) ? b.snap : false;
+  const chg = b.chg && typeof b.chg === "object" && !Array.isArray(b.chg)
+    ? { out: int(b.chg.out, 100000), add: int(b.chg.add, 100000), left: b.chg.left == null ? 0 : int(b.chg.left, 100000), first: b.chg.first === true, bad: b.chg.bad === true } : null;
+  if (snapIn === false || (b.chg != null && (!chg || chg.out === null || chg.add === null || chg.left === null))) return json({ error: "snap" }, 400);
+  // A record sealed for another key than the one confirmed now (it changed while the owner's FAFO built the list) isn't kept.
+  const snapKeep = snapIn && b.pub === m.key.pub ? snapIn : null;
   const prev = Number(m.st.posted_upto || 0), now = Date.now(), okUpTo = Number(m.st.posted_ok || 0);
   if (!force && upTo <= prev) return json({ ok: true, already: true });
   // Claimed before posting, so a second device (or a second tab) with the same changes posts nothing.
@@ -7490,6 +7506,9 @@ async function masterPost(request, env) {
   const waiting = await masterWaiting(env, m.st.since, o.lic.hash, m.key.pub);
   let content = `📋 **Master list** · **${masterCount(slots, "approved slot", "approved slots")}** from **${masterCount(buyers, "buyer", "buyers")}**\nCostco ${slots}`
     + (since ? `\n-# Since the last list: ${since}` : "")
+    + (chg ? `\n-# ${chg.first ? `Changes for your bots: ${chg.bad ? "the last list's record couldn't be opened" : "no list before this one to compare with"}, so all ${masterCount(chg.add, "profile is", "profiles are")} ${chg.bad ? "listed as " : ""}new`
+      : chg.out || chg.add ? `Changes for your bots: ${chg.out} pulled (take out), ${chg.add} new (add)` : "No changes for your bots since the last list"}`
+      + (chg.left ? `; ${masterCount(chg.left, "slot", "slots")} left the list without a pull (leave ${chg.left === 1 ? "it" : "them"} in)` : "") + `, in master-costco-changes.txt.` : "")
     + (waiting.length ? `\n-# Still waiting on ${waiting.slice(0, 8).map((x) => `**${md(x)}**`).join(", ")}${waiting.length > 8 ? ` and ${waiting.length - 8} more` : ""}: their slots from before join once they open FAFO.` : "")
     + `\n-# Costco's profiles for Stellar (.json) and Hayha (.Hayha), Stellar's account and IMAP lists (.csv), and Hayha's logins (email:::password:::imap email:::app password, .txt), in the same order. Each profile is named after its buyer: "name - profile".`;
   if (content.length > 1900) content = content.slice(0, 1890) + "…";
@@ -7506,7 +7525,15 @@ async function masterPost(request, env) {
   await env.DB.batch([masterSet(env, "posted_at", now), masterSet(env, "posted_slots", slots), masterSet(env, "posted_buyers", buyers),
     env.DB.prepare(`INSERT INTO master_state (k, v) VALUES ('posted_ok', ?) ON CONFLICT (k) DO UPDATE SET v = excluded.v
       WHERE CAST(master_state.v AS INTEGER) < CAST(excluded.v AS INTEGER)`).bind(String(upTo)),
-    ...(force ? [env.DB.prepare(`UPDATE master_state SET v = ? WHERE k = 'posted_upto' AND CAST(v AS INTEGER) < ?`).bind(String(upTo), upTo)] : [])]);
+    ...(force ? [env.DB.prepare(`UPDATE master_state SET v = ? WHERE k = 'posted_upto' AND CAST(v AS INTEGER) < ?`).bind(String(upTo), upTo)] : []),
+    // The record goes with the newest list posted (posted_ok is this post's now), never with an older one that posted later,
+    // nor once the list was turned off meanwhile (off forgets it). A list too big for one (page 1.9.171 sends the counts and
+    // no record) forgets the last one, so the next list isn't compared with one from before it.
+    ...(snapKeep ? [`posted_snap`, `posted_snap_pub`].map((k, j) => env.DB.prepare(`INSERT INTO master_state (k, v) SELECT ?1, ?2
+      WHERE (SELECT CAST(v AS INTEGER) FROM master_state WHERE k = 'posted_ok') <= ?3 AND NOT EXISTS (SELECT 1 FROM master_state WHERE k = 'off' AND v = '1')
+      ON CONFLICT (k) DO UPDATE SET v = excluded.v`).bind(k, j ? m.key.pub : snapKeep, upTo))
+      : chg && snapIn === null ? [env.DB.prepare(`DELETE FROM master_state WHERE k IN ('posted_snap', 'posted_snap_pub')
+      AND (SELECT CAST(v AS INTEGER) FROM master_state WHERE k = 'posted_ok') <= ?`).bind(upTo)] : [])]);
   return json({ ok: true, posted: true });
 }
 async function masterOnPost(request, env) {
@@ -7518,7 +7545,8 @@ async function masterOnPost(request, env) {
   // On again after off: everything kept was deleted, so it starts again (buyers' FAFOs send their slots from before again).
   if (b.on) await env.DB.batch([masterSet(env, "off", "0"), ...(st.since && st.off !== "1" ? [] : [masterSet(env, "since", Date.now()), masterSet(env, "since_pub", "")])]);
   // Off: nothing is kept for it any more (buyers' FAFOs send theirs again once it's back on).
-  else await env.DB.batch([masterSet(env, "off", "1"), env.DB.prepare("DELETE FROM master_items")]);
+  else await env.DB.batch([masterSet(env, "off", "1"), env.DB.prepare("DELETE FROM master_items"),
+    env.DB.prepare("DELETE FROM master_state WHERE k IN ('posted_snap', 'posted_snap_pub')")]);
   return json({ ok: true, on: b.on });
 }
 // A buyer's FAFO: whether the list is on, the owner's key, which of this license's batches the list already has, and the

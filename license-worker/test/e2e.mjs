@@ -6091,10 +6091,63 @@ try {
     assert.match(webhookPosts.at(-1).content, /\*\*@mia\*\* pulled 1/);
     assert.equal((await mkStatus()).postedUpTo, st.changedAt);
   });
+  await test("master list: the changes file and the list's record: kept with a post that went, served by the feed for this key only, never with a refused or older post", async () => {
+    const chgFile = { name: "master-costco-changes.txt", text: "Master list changes · Dec 13, 2026, 9:18 PM\r\n\r\nNothing to take out or add since the last list." };
+    const change = async () => { await slots("/pull", miaKey, { keyId: "CSV", name: "Sam Sample", batch: "mpull" + rid(), slots: [{ store: "Costco", storeKey: "costco", profile: "Sam C" + rid() }] }); return mkStatus(); };
+    const was = (await mkFeed()).snap;
+    let st = await change();
+    const base = { upTo: st.changedAt, slots: 2, buyers: 1, files: [...mkFiles(), chgFile], pub: mkPub };
+    const status = (b) => slots("/master/post", bobKey, b).then((r) => r.status);
+    assert.equal(await status({ ...base, snap: "PVSUB1.nope" }), 400, "a record that isn't a sealed code");
+    assert.equal(await status({ ...base, snap: 5 }), 400);
+    assert.equal(await status({ ...base, chg: { out: -1, add: 0 } }), 400);
+    assert.equal(await status({ ...base, chg: "3" }), 400);
+    const snapA = await mkSeal({ kind: "master-snap", v: 1, rows: [{ i: "a", c: "b", b: "@mia", n: "mia - Sam C1", e: "sam.c1@example.com" }] });
+    // Discord refuses: nothing kept.
+    webhookFail.push(500);
+    assert.equal(await status({ ...base, snap: snapA, chg: { out: 1, add: 2, first: false } }), 502);
+    assert.equal((await mkFeed()).snap, was, "a refused post keeps no record");
+    const before = webhookPosts.length;
+    assert.equal((await (await slots("/master/post", bobKey, { ...base, snap: snapA, chg: { out: 1, add: 2, first: false } })).json()).posted, true);
+    const m = webhookPosts.at(-1);
+    assert.equal(webhookPosts.length, before + 1);
+    assert.deepEqual(m.files.map((f) => f.name), ["master-costco-profile-stellar.json", "master-costco-profile-hayha.Hayha", "master-costco-logins.txt",
+      "master-costco-accounts-stellar.csv", "master-costco-imap-stellar.csv", "master-costco-changes.txt"], "the changes last");
+    assert.match(m.files[5].type, /^text\/plain/); assert.equal(m.files[5].text, chgFile.text);
+    assert.match(m.content, /\n-# Changes for your bots: 1 pulled \(take out\), 2 new \(add\), in master-costco-changes\.txt\.\n/);
+    assert.equal((await mkFeed()).snap, snapA, "kept, and served by the feed");
+    assert.ok(!JSON.stringify(await mkStatus()).includes(snapA.slice(10, 40)), "never in a status");
+    // An older list posted later (Post now from a device behind): posted, but the record stays the newest list's.
+    const snapB = await mkSeal({ kind: "master-snap", v: 1, rows: [] });
+    assert.equal((await (await slots("/master/post", bobKey, { ...base, upTo: st.changedAt - 1, force: true, snap: snapB, chg: { out: 0, add: 0, first: false } })).json()).posted, true);
+    assert.match(webhookPosts.at(-1).content, /\n-# No changes for your bots since the last list, in master-costco-changes\.txt\./);
+    assert.equal((await mkFeed()).snap, snapA, "not the older list's record");
+    // The same list posted again (Post now): its record replaces the last one. The first list, and an older FAFO that sends none.
+    const snapC = await mkSeal({ kind: "master-snap", v: 1, rows: [], first: true });
+    assert.equal((await (await slots("/master/post", bobKey, { ...base, force: true, snap: snapC, chg: { out: 0, add: 3, first: true } })).json()).posted, true);
+    assert.match(webhookPosts.at(-1).content, /\n-# Changes for your bots: no list before this one to compare with, so all 3 profiles are new, in master-costco-changes\.txt\./);
+    assert.equal((await mkFeed()).snap, snapC);
+    assert.equal((await (await slots("/master/post", bobKey, { ...base, force: true, files: mkFiles(), pub: undefined })).json()).posted, true);
+    assert.ok(!/for your bots/.test(webhookPosts.at(-1).content), "no line without the changes' counts");
+    assert.equal((await mkFeed()).snap, snapC, "a post with no record and no counts (an older page) keeps the last one");
+    // A record sealed for another key than the one confirmed now (it changed meanwhile) isn't kept.
+    assert.equal((await (await slots("/master/post", bobKey, { ...base, force: true, snap: snapA, pub: "C" + mkPub.slice(1), chg: { out: 0, add: 0 } })).json()).posted, true);
+    assert.equal((await mkFeed()).snap, snapC, "not another key's");
+    // The record that couldn't be opened, and slots that left without a pull.
+    assert.equal((await (await slots("/master/post", bobKey, { ...base, force: true, snap: snapA, chg: { out: 0, add: 4, first: true, bad: true } })).json()).posted, true);
+    assert.match(webhookPosts.at(-1).content, /\n-# Changes for your bots: the last list's record couldn't be opened, so all 4 profiles are listed as new, in master-costco-changes\.txt\./);
+    assert.equal((await (await slots("/master/post", bobKey, { ...base, force: true, snap: snapA, chg: { out: 1, add: 0, left: 2 } })).json()).posted, true);
+    assert.match(webhookPosts.at(-1).content, /\n-# Changes for your bots: 1 pulled \(take out\), 0 new \(add\); 2 slots left the list without a pull \(leave them in\), in master-costco-changes\.txt\./);
+    assert.equal(await status({ ...base, snap: snapA, chg: { out: 0, add: 0, left: -1 } }), 400);
+    // A list too big for a record (the counts, no record): the last one is forgotten, so the next isn't compared with it.
+    assert.equal((await (await slots("/master/post", bobKey, { ...base, force: true, chg: { out: 0, add: 0 } })).json()).posted, true);
+    assert.equal((await mkFeed()).snap, null, "forgotten");
+  });
   await test("master list: off keeps nothing (the sealed rows go) and stops keeping batches; on again starts over", async () => {
     assert.equal((await slots("/master/on", bobKey, { on: "no" })).status, 400);
     assert.deepEqual(await (await slots("/master/on", bobKey, { on: false })).json(), { ok: true, on: false });
     assert.deepEqual(mkRows(), [], "nothing kept");
+    assert.deepEqual(dbRows("SELECT k FROM master_state WHERE k LIKE 'posted_snap%'"), [], "nor the last list's record");
     const st = await mkStatus();
     assert.deepEqual([st.on, st.off, st.waiting], [false, true, []]);
     assert.deepEqual(await mkFeed(), { on: false, items: [], pulls: [], changedAt: 0 });
@@ -6119,6 +6172,10 @@ try {
     await approvePost(approveLink(s.posts[0].content), "approve");
     assert.ok((await mkFeed()).items.some((x) => x.id === s.d.id));
     const since1 = (await mkStatus()).since;
+    const snapOld = await mkSeal({ kind: "master-snap", v: 1, rows: [] });
+    const st0 = await mkStatus();
+    assert.equal((await (await slots("/master/post", bobKey, { upTo: st0.changedAt, slots: 0, buyers: 0, force: true, files: mkFiles(), snap: snapOld, pub: mkPub, chg: { out: 0, add: 0 } })).json()).posted, true);
+    assert.equal((await mkFeed()).snap, snapOld);
     await new Promise((ok) => setTimeout(ok, 5));
     const nk = await newCollectKey();
     const before = webhookPosts.length;
@@ -6127,6 +6184,7 @@ try {
     const f = await mkFeed();
     assert.equal(f.pub, nk.pub);
     assert.ok(!f.items.some((x) => x.id === s.d.id), "made for the old key");
+    assert.equal(f.snap, null, "nor a list's record sealed for it");
     const st = await mkStatus();
     assert.ok(st.since > since1, "it starts again for the new key");
     assert.ok(st.waiting.includes("@mia"), "so buyers are waited on until their FAFO sends theirs for it: " + JSON.stringify(st.waiting));

@@ -1493,6 +1493,32 @@ button.p-kpi.p-kpi-bad[aria-pressed="true"]{border-color:var(--danger);box-shado
 .set-lead{margin:0 0 16px;color:var(--ink-2)}
 .set-sub{margin:22px 0 8px;font-size:calc(16px*var(--fs));font-weight:800}
 .set-note{margin:0 0 10px;font-size:calc(14px*var(--fs));color:var(--ink-2)}
+/* The master list's files, by bot, and what changed since the last list (1.9.171) */
+.mst{margin:14px 0 4px}
+.mst-head{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.mst-h{font-weight:700;color:var(--ink)}
+.mst-sub{color:var(--ink-2);font-size:calc(13px*var(--fs))}
+.mst-sp{flex:1}
+.mst-cat{border:1px solid var(--line);border-radius:12px;margin-top:12px;overflow:hidden}
+.mst-fold{all:unset;box-sizing:border-box;width:100%;display:flex;align-items:center;gap:10px;padding:12px 14px;cursor:pointer;background:var(--sheet-2)}
+.mst-fold:focus-visible{outline:2px solid var(--info);outline-offset:-2px}
+.mst-fold svg{flex:none;color:var(--ink-2)}
+.mst-fold[aria-expanded="true"] svg{transform:rotate(90deg)}
+.mst-cat-t{font-weight:700;color:var(--ink);font-size:calc(15px*var(--fs))}
+.mst-body{padding:4px 14px 14px}
+.mst-file{display:flex;align-items:center;gap:10px;padding:10px 12px;border:1px solid var(--line);border-radius:10px;background:var(--sheet-2);margin-top:8px}
+.mst-fn{flex:1;min-width:0}
+.mst-fn b{display:block;color:var(--ink);overflow-wrap:anywhere}
+.mst-fn span{font-size:calc(12.5px*var(--fs));color:var(--ink-2)}
+.mst-file .btn{flex:none}
+.mst-chg{border:1px solid var(--line);border-radius:12px;margin-top:12px;padding:12px 14px}
+.mst-chg .ppill{margin-top:12px}
+.mst-row{display:grid;grid-template-columns:minmax(0,150px) minmax(0,1fr) minmax(0,1fr);gap:10px;padding:7px 0;border-top:1px solid var(--line);font-size:calc(13.5px*var(--fs))}
+.mst-row:first-of-type{margin-top:8px}
+.mst-row span{color:var(--ink-2);overflow-wrap:anywhere}
+.mst-row b{color:var(--ink);overflow-wrap:anywhere}
+.mst-none{margin:10px 0 0;color:var(--ink-2);font-size:calc(13.5px*var(--fs))}
+@media (max-width:600px){.mst-row{grid-template-columns:1fr;gap:2px}.mst-file{flex-wrap:wrap}.mst-fn{flex-basis:100%}}
 .set-empty{color:var(--ink-3);font-size:calc(14px*var(--fs))}
 .set-actions{display:flex;flex-wrap:wrap;gap:8px}
 .how{margin:0 0 4px;padding-left:20px;display:flex;flex-direction:column;gap:10px;font-size:calc(14px*var(--fs))}
@@ -4517,6 +4543,7 @@ function lock(msg){
   guideReset();   // the setup guide's question, highlight and open step (1.9.145)
   INBOX_TESTING.clear();   // inbox tests from the web version (1.9.149): a run that outlives the lock notes nothing
   ORDER_ADDR_MEMO.clear(); ORDER_GROUPS = [];   // the Dashboard's addresses, by building (1.9.165), stay unlocked only
+  MASTER.view = null; MASTER.viewErr = ""; MASTER.viewErrKey = ""; MASTER.gen++;   // the master list's files and changes (1.9.171): card numbers and passwords, unlocked only
   raffleReset();   // Target Raffle (1.9.167): its checks, timers and the Discord state stay unlocked only; a run under way writes nothing more
   renderLock(msg || "Locked.");
   setTimeout(webReloadOnLock, 400);   // the web version, with a newer release out (1.9.108)
@@ -16350,7 +16377,7 @@ const SYNC_LISTS = ["groups","cardGroups","addresses","cards","profiles","logins
 const SYNC_MAPS = ["settings","caps","subs","deletedOrders"];
 const SYNC_SETS = ["slots"];
 const SYNC_VALUES = ["lastBatch","submitTo","submitName","share"];
-const LOCAL_SETTINGS = ["autoLockMin","slotAllow","server","phone","autoClean","rescueSpam","orderPeriod","orderSort","keepEmails","autoAdd","cleanSpamAll","alertsSince","alerts","_sampleRemoved","_linkedByEmail","_seeded","_storeSplitSeen","raffleView","raffleMin"];
+const LOCAL_SETTINGS = ["autoLockMin","slotAllow","server","phone","autoClean","rescueSpam","orderPeriod","orderSort","keepEmails","autoAdd","cleanSpamAll","alertsSince","alerts","_sampleRemoved","_linkedByEmail","_seeded","_storeSplitSeen","raffleView","raffleMin","masterMin"];
 // What a device's email sync writes on an inbox about its own progress (syncOneInbox).
 // From 1.9.157 also this desktop's own last check of the inbox, its last Test that couldn't tell, and when its last sync
 // failed (its light: inboxLight); the check every device sees (chk) syncs. From 1.9.167 its last Target Raffle check that went
@@ -23437,8 +23464,12 @@ async function askBillingList(btn){
    once nothing has changed for 5 minutes (MASTER_QUIET_MS, by the worker's clock) it fetches /master/feed, opens each item
    (openSubmissionAny), drops the slots pulled since (a hash of the buyer and the profile's name, masterHash), and posts
    five files with /master/post: Stellar's profiles, accounts and IMAP lists, and Hayha's profiles and logins, each
-   profile named "<buyer> - <profile>". The worker claims the changes first, so two of the owner's devices post once. */
-const MASTER = {st:null, at:0, busy:false, err:"", timer:0, n:0, offered:"", last:null, wAt:0};
+   profile named "<buyer> - <profile>". The worker claims the changes first, so two of the owner's devices post once.
+   The owner, 2026-12-13: a sixth file, master-costco-changes.txt, says what was pulled (take out of the bots) and what's
+   new (add) since the last list, by comparing the list with the last one's record (sealed here for this key, kept by the
+   worker with the post that went, masterChanges); and Settings shows the list's files under Stellar and Hayha, each
+   minimized on its own or all at once (masterMin, this device's), with Copy and Download, and the same changes. */
+const MASTER = {st:null, at:0, busy:false, err:"", timer:0, n:0, offered:"", last:null, wAt:0, view:null, viewErr:"", viewErrKey:"", viewErrAt:0, viewing:null, gen:0};
 const MASTERB = {on:false, at:0, busy:false};
 const MASTER_QUIET_MS = 5 * 60 * 1000;
 const masterNorm = (s) => String(s || "").normalize("NFC").replace(/\s+/g, " ").trim().toLowerCase();
@@ -23450,6 +23481,7 @@ const masterOwnerHere = () => !!(S && MODE === "vault" && sellerLic() && isPremi
 const masterKeyOk = (st) => !!(st && st.pub && S && S.share && S.share.pub === st.pub);
 function scheduleMaster(){
   clearInterval(MASTER.timer); MASTER.n = 0; MASTER.wAt = 0; MASTER.st = null; MASTER.err = ""; MASTER.last = null; MASTER.offered = ""; MASTERB.on = false;
+  MASTER.view = null; MASTER.viewErr = ""; MASTER.viewErrKey = ""; MASTER.viewing = null; MASTER.gen++;
   const vault = S;
   setTimeout(() => { if (S === vault){ masterRefresh(); masterBackfill(); } }, 15000);
   // Every minute for the owner's FAFO; a buyer's FAFO sends its slots from before every 10 minutes (nothing when unchanged).
@@ -23469,10 +23501,18 @@ async function masterRefresh(){
   if (masterKeyOk(st)) MASTER.offered = "";
   masterPaint();
   if (st.on && masterKeyOk(st) && st.changedAt > st.postedUpTo && (st.now || Date.now()) - st.changedAt >= MASTER_QUIET_MS && !MASTER.busy) masterPostNow(false);
+  else masterViewSoon();
 }
+// Drawn again in place: the keyboard's focus stays on the button it was on (a minute's refresh, a section minimized).
 function masterPaint(){
   const sec = document.getElementById("s-master");
-  if (sec && UI.view === "settings-view") sec.innerHTML = masterSectionHTML();
+  if (!sec || UI.view !== "settings-view") return;
+  const a = document.activeElement, was = a && sec.contains(a) && a.dataset && a.dataset.act ? [a.dataset.act, a.dataset.id || ""] : null;
+  sec.innerHTML = masterSectionHTML();
+  if (was){
+    const b = [...sec.querySelectorAll("[data-act]")].find((x) => x.dataset.act === was[0] && (x.dataset.id || "") === was[1]);
+    if (b) b.focus({preventScroll:true});
+  }
 }
 // One slot as a flat profile, from its row of the slots CSV and the page's own AYCD entry for it (1.9.87+), as the license
 // worker's stellarFromCsv and hayhaFromCsv read them: the card's own name, type and Only one checkout from that entry, else
@@ -23519,14 +23559,14 @@ async function masterBuild(feed){
   // Each buyer under one name: their newest batch's (a backfill's only when they have none).
   for (const it of feed.items || []){
     const l = String(it.label || "").replace(/^@/, "").trim(), had = labels.get(it.bid);
-    if (l && (!had || (it.kind === "batch" && (had.kind !== "batch" || it.at >= had.at)) || (had.kind !== "batch" && it.at >= had.at))) labels.set(it.bid, {l, kind:it.kind, at:it.at});
+    if (l && (!had || (it.kind === "batch" && (had.kind !== "batch" || it.at >= had.at)) || (had.kind !== "batch" && it.at >= had.at))) labels.set(it.bid, {l, raw:String(it.label).trim(), kind:it.kind, at:it.at});
     if (it.kind === "backfill") max.set(it.bid, +it.max || 0);
   }
   for (const it of feed.items || []){
     let pl = null;
     try { pl = await openSubmissionAny(it.sealed); } catch(e){ unread++; continue; }
     if (!pl || pl.kind !== it.kind) { unread++; continue; }
-    const label = (labels.get(it.bid) || {}).l || "buyer";
+    const label = (labels.get(it.bid) || {}).l || "buyer", who = (labels.get(it.bid) || {}).raw || label;
     for (const g of Array.isArray(pl.groups) ? pl.groups : []){
       if (!masterCostco(g)) continue;
       const rows = parseCSV(String(g.csv || "")), head = (rows.shift() || []).map((h) => String(h).trim());
@@ -23542,7 +23582,7 @@ async function masterBuild(feed){
         if ((byTime.get(it.bid + "|" + h) || 0) > it.at) continue;
         const key = it.bid + "|" + masterNorm(name), prev = slots.get(key);
         if (prev && prev.at > it.at) continue;
-        slots.set(key, {bid:it.bid, label, at:it.at, i:seq++, name, o, a:aycd ? aycd[i] : null, login:lines[i] || "", bf:it.kind === "backfill"});
+        slots.set(key, {bid:it.bid, label, who, at:it.at, i:seq++, name, h, bt:bat, o, a:aycd ? aycd[i] : null, login:lines[i] || "", bf:it.kind === "backfill"});
       }
     }
   }
@@ -23567,18 +23607,142 @@ async function masterBuild(feed){
     const app = /gmail\.com$|googlemail\.com$/i.test(x.imap) && /^[a-z]{16}$/i.test(x.app) ? x.app.match(/.{4}/g).join(" ") : x.app;
     imap.push([host, x.imap, app, x.imap, "Ready"].map(masterCell).join(";"));
   });
+  const stellar = toStellar(flat), logins = list.map((s, i) => masterLine(s.login) ? s.login : `${parsed[i].email}:::::::::`);
+  // Each slot for the next list to compare with (masterChanges): who it is (`i`: the buyer and the profile's name), what it is
+  // (`c`: its Stellar profile, its name as the bots have it included, and its logins line), how a pull names its copy (`h`,
+  // `bt`, `at`, as above), and the buyer, the profile as the bots name it and its account.
+  const rows = list.map((s, i) => ({i:syncHash(s.bid + "|" + masterNorm(s.name)), c:syncHash(JSON.stringify(stellar[i]) + "\n" + logins[i]),
+    b:s.who, n:flat[i].name, e:parsed[i].email, bid:s.bid, h:s.h, bt:s.bt, at:s.at}));
+  // Hayha's ids from each profile's record (and one group for the owner's key), not new ones each time: so the files built
+  // again in Settings are the ones posted, and a profile keeps its id from one list to the next while it doesn't change.
+  const group = masterUuid("group|" + (feed.pub || ""));
+  const hayha = toHayha(flat).map((x, i) => Object.assign(x, {groupId:group, id:masterUuid("profile|" + rows[i].i + "|" + rows[i].c)}));
   const files = [
-    {name:"master-costco-profile-stellar.json", text:exJSON(toStellar(flat))},
-    {name:"master-costco-profile-hayha.Hayha", text:exJSON(toHayha(flat))},
-    {name:"master-costco-logins.txt", text:list.map((s, i) => masterLine(s.login) ? s.login : `${parsed[i].email}:::::::::`).join("\r\n")},
+    {name:"master-costco-profile-stellar.json", text:exJSON(stellar)},
+    {name:"master-costco-profile-hayha.Hayha", text:exJSON(hayha)},
+    {name:"master-costco-logins.txt", text:logins.join("\r\n")},
     {name:"master-costco-accounts-stellar.csv", text:["email;password"].concat(parsed.map((x) => masterCell(x.email) + ";" + masterCell(x.password))).join("\r\n")},
     {name:"master-costco-imap-stellar.csv", text:["host;email;password;name;status"].concat(imap).join("\r\n")},
   ];
-  return {files, slots:list.length, buyers:new Set(list.map((s) => s.bid)).size, unread, noHost, over};
+  return {files, rows, slots:list.length, buyers:new Set(list.map((s) => s.bid)).size, unread, noHost, over};
+}
+// A v4-shaped UUID from a string (FNV-1a, four ways): the same string, the same id.
+function masterUuid(seed){
+  let hex = "";
+  for (let k = 0; k < 4; k++){
+    let h = (0x811c9dc5 ^ (k * 0x9e3779b9)) >>> 0;
+    const t = k + "|" + seed;
+    for (let i = 0; i < t.length; i++){ h ^= t.charCodeAt(i); h = Math.imul(h, 16777619) >>> 0; }
+    hex += h.toString(16).padStart(8, "0");
+  }
+  hex = hex.slice(0, 12) + "4" + hex.slice(13, 16) + "89ab"[parseInt(hex[16], 16) & 3] + hex.slice(17);
+  return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20, 32)}`;
+}
+// What to take out of the bots and what to add (the owner, 2026-12-13: "a separate list indicating which profile has been
+// pulled/submit by buyer so I can manually take it out from the bot"): the list against the last one's record, a slot by
+// its buyer and profile name. Pulled: a slot of the last list that a pull names (as masterBuild drops one) and isn't in this
+// one; one sent again with changes, or renamed (the buyer's name is in the bots' name), is both: its old self out, its new
+// self in. A slot that left the list without a pull (its buyer's FAFO not opened for 14 days, a batch this key can't open,
+// over the buyer's Costco slot limit) isn't pulled: it's kept in the record (`held`, so it isn't new when it comes back) and
+// said once, as "left".
+function masterPulledFn(pulls){
+  const byBatch = new Set(), byTime = new Map();
+  (pulls || []).forEach((p) => {
+    if (p.b) byBatch.add(p.bid + "|" + p.b + "|" + p.h);
+    else { const k = p.bid + "|" + p.h; byTime.set(k, Math.max(byTime.get(k) || 0, +p.at || 0)); }
+  });
+  return (r) => !!(r && r.h && r.bid && ((r.bt && byBatch.has(r.bid + "|" + r.bt + "|" + r.h)) || (byTime.get(r.bid + "|" + r.h) || 0) > (+r.at || 0)));
+}
+const MASTER_HOLD_MS = 400 * 86400000, MASTER_HOLD_MAX = 3000;
+function masterChanges(rows, prev, pulls){
+  const pulled = masterPulledFn(pulls), now = new Map(rows.map((r) => [r.i, r])), was = new Map(), inRows = new Set();
+  ((prev && prev.held) || []).forEach((r) => { if (r && r.i) was.set(r.i, r); });
+  ((prev && prev.rows) || []).forEach((r) => { if (r && r.i){ was.set(r.i, r); inRows.add(r.i); } });
+  const pick = (r) => ({b:String(r.b || ""), n:String(r.n || ""), e:String(r.e || "")});
+  const ord = (x, y) => natural(x.b, y.b) || natural(x.n, y.n);
+  const gone = [...was.values()].filter((r) => !now.has(r.i));
+  // Held for 400 days from when its batch came (a batch is kept a year), the newest 3000 at most, so the record can't grow for good.
+  const keepFrom = Math.max(0, ...rows.map((r) => +r.at || 0), ...[...was.values()].map((r) => +r.at || 0)) - MASTER_HOLD_MS;
+  const held = gone.filter((r) => !pulled(r) && (+r.at || 0) >= keepFrom).sort((x, y) => (+y.at || 0) - (+x.at || 0)).slice(0, MASTER_HOLD_MAX);
+  const out = [...was.values()].filter((r) => now.has(r.i) ? now.get(r.i).c !== r.c : pulled(r)).map(pick).sort(ord);
+  const add = rows.filter((r) => !was.has(r.i) || was.get(r.i).c !== r.c).map(pick).sort(ord);
+  return {out, add, left:held.filter((r) => inRows.has(r.i)).map(pick).sort(ord), held, first:!prev};
+}
+const masterStamp = (ms) => new Date(ms).toLocaleString(undefined, {month:"short", day:"numeric", year:"numeric", hour:"numeric", minute:"2-digit"});
+const masterOne = (s) => String(s).replace(/[\r\n]+/g, " ").trim();
+const MASTER_LEFT_WHY = "Not pulled: their buyer's FAFO hasn't been opened for 14 days, a batch couldn't be opened with this FAFO's key, or they're over the buyer's Costco slot limit.";
+function masterChangesText(ch, at, since, bad){
+  const line = (r) => [r.b, r.n, r.e].map(masterOne).filter(Boolean).join(" · ");
+  const head = [`Master list changes · ${masterStamp(at)}` + (since ? ` (since ${masterStamp(since)})` : "")];
+  if (ch.norec) return head.concat("", "FAFO has no record of the list before this one, so what changed with it isn't known. The next list's changes are counted from this one.").join("\r\n");
+  if (ch.first) head.push(bad ? "The last list's record couldn't be opened with this FAFO's key, so every profile in this list is listed as new."
+    : "No list before this one to compare with, so every profile in it is listed as new.");
+  const left = ch.left || [];
+  const tail = left.length ? ["", `NOT IN THIS LIST, NOT PULLED · leave these in your bots for now (${left.length})`, MASTER_LEFT_WHY, ...left.map(line)] : [];
+  if (!ch.out.length && !ch.add.length) return head.concat("", "Nothing to take out or add since the last list.", ...tail).join("\r\n");
+  return head.concat("", `PULLED · take these out of your bots (${ch.out.length})`, ...(ch.out.length ? ch.out.map(line) : ["None"]),
+    "", `NEW · add these to your bots (${ch.add.length})`, ...(ch.add.length ? ch.add.map(line) : ["None"]), ...tail).join("\r\n");
+}
+// The previous list's record, from the feed: sealed by this FAFO for its own key (null when there's none, or it can't be opened).
+async function masterPrev(feed){
+  if (!feed.snap) return {prev:null, bad:false};
+  try { const x = await openSubmissionAny(feed.snap); if (x && x.kind === "master-snap" && Array.isArray(x.rows)) return {prev:x, bad:false}; } catch(e){}
+  return {prev:null, bad:true};
+}
+const masterSame = (a, b) => a.length === b.length && (() => { const m = new Map(a.map((r) => [r.i, r.c])); return b.every((r) => m.get(r.i) === r.c); })();
+// The files as Settings shows them: after this FAFO posts, what it posted; otherwise built again from the feed when Settings
+// shows (after a reload, or another device posted): the list as posted, with that post's changes, when the status says
+// nothing changed since and it's the record's list, else (changes since) the list now against the record.
+const masterViewKey = (st) => st ? [st.changedAt, st.postedUpTo, st.postedAt, st.since, st.pub, S && S.share ? S.share.pub : ""].join("|") : "";
+const MASTER_VIEW_RETRY_MS = 60000;
+function masterViewSoon(){
+  const st = MASTER.st;
+  if (UI.view !== "settings-view" || !masterOwnerHere() || !st || !st.on || st.off || !masterKeyOk(st) || MASTER.busy || MASTER.viewing) return;
+  const k = masterViewKey(st);
+  if (MASTER.view && MASTER.view.key === k) return;
+  // One that couldn't be built is tried again a minute later.
+  if (MASTER.viewErrKey === k && Date.now() - MASTER.viewErrAt < MASTER_VIEW_RETRY_MS) return;
+  // Just posted here: kept until the status has caught up with that post, then it's the list the status names (nothing changed
+  // since it was built, and the same start).
+  const v = MASTER.view;
+  if (v && v.upTo){
+    if ((st.postedUpTo || 0) < v.upTo) return;
+    if ((st.changedAt || 0) <= v.ck && st.since === v.since0){ v.key = k; return; }
+  }
+  const run = masterView(k, st);
+  MASTER.viewing = run;
+  run.finally(() => { if (MASTER.viewing === run) MASTER.viewing = null; });
+}
+async function masterView(k, st){
+  const vault = S, gen = MASTER.gen;
+  try {
+    const r = await alertApi("/master/feed");
+    if (!r.ok) throw new Error("Couldn't reach the license server to open the list.");
+    const feed = await r.json();
+    if (S !== vault) return;
+    // Off, or another key, since the status: tried again with the next status (or in a minute), not at once.
+    if (!feed || !feed.on || !masterKeyOk(feed)) { MASTER.viewErrKey = k; MASTER.viewErrAt = Date.now(); return; }
+    const out = await masterBuild(feed), {prev, bad} = await masterPrev(feed);
+    // A post that started meanwhile shows what it posted.
+    if (S !== vault || MASTER.gen !== gen) return;
+    // Nothing changed since the last post that went (the status, and the feed read after it).
+    const quiet = Math.max(st.changedAt || 0, feed.changedAt || 0) <= (st.postedUpTo || 0) && !!st.postedAt;
+    let v;
+    if (quiet && prev && masterSame(prev.rows, out.rows))
+      v = {posted:true, at:prev.at, since:prev.since, ch:{out:prev.out || [], add:prev.add || [], left:prev.left || [], first:!!prev.first}, bad:!!prev.bad};
+    else if (quiet && !prev && !bad) v = {posted:true, at:st.postedAt - ((st.now || Date.now()) - Date.now()), since:0, ch:{out:[], add:[], left:[], first:false, norec:true}, bad:false};
+    else { const ch = masterChanges(out.rows, prev, feed.pulls); v = {posted:false, at:Date.now(), since:prev ? prev.at : 0, ch, bad}; }
+    const files = out.files.concat({name:"master-costco-changes.txt", text:masterChangesText(v.ch, v.at, v.since, v.bad)});
+    MASTER.view = Object.assign(v, {key:k, files, slots:out.slots});
+    MASTER.viewErr = ""; MASTER.viewErrKey = "";
+  } catch(e){
+    if (S === vault && MASTER.gen === gen){ MASTER.view = null; MASTER.viewErr = e && e.message || "Couldn't open the list."; MASTER.viewErrKey = k; MASTER.viewErrAt = Date.now(); }
+  }
+  if (S === vault) masterPaint();
 }
 async function masterPostNow(force){
   if (MASTER.busy || !masterOwnerHere()) return;
-  MASTER.busy = true; MASTER.err = ""; masterPaint();
+  MASTER.busy = true; MASTER.err = ""; MASTER.gen++; masterPaint();
   const vault = S;
   try {
     const r = await alertApi("/master/feed");
@@ -23587,12 +23751,26 @@ async function masterPostNow(force){
     if (!feed.on) throw new Error("The master list is off.");
     if (!S || S !== vault) return;
     if (!masterKeyOk(feed)) throw new Error("The license server keeps the batches for another collecting key. Send this FAFO's key to Discord below.");
-    const out = await masterBuild(feed);
+    const out = await masterBuild(feed), {prev, bad} = await masterPrev(feed);
     if (S !== vault) return;
-    const p = await alertApi("/master/post", {method:"POST", body:JSON.stringify({upTo:feed.changedAt || 0, force:!!force, slots:out.slots, buyers:out.buyers, files:out.files})});
+    // The changes since the last list, as their own file, and this list's record for the next one (sealed for this key; left
+    // out past what the license server keeps, which then forgets the last one, so the next list lists everything as new).
+    const at = Date.now(), ch = masterChanges(out.rows, prev, feed.pulls), since = prev ? prev.at : 0;
+    const files = out.files.concat({name:"master-costco-changes.txt", text:masterChangesText(ch, at, since, bad)});
+    const rec = {kind:"master-snap", v:1, at, since, rows:out.rows, held:ch.held, out:ch.out, add:ch.add, left:ch.left, first:ch.first, bad};
+    let snap = await sealSubmission(S.share.pub, rec);
+    if (snap.length > 1900000) snap = await sealSubmission(S.share.pub, Object.assign(rec, {held:[], out:[], add:[], left:[]}));
+    if (snap.length > 1900000) snap = null;
+    if (S !== vault) return;
+    const p = await alertApi("/master/post", {method:"POST", body:JSON.stringify({upTo:feed.changedAt || 0, force:!!force, slots:out.slots, buyers:out.buyers, files,
+      snap, pub:S.share.pub, chg:{out:ch.out.length, add:ch.add.length, left:ch.left.length, first:ch.first, bad}})});
     const j = await p.json().catch(() => ({}));
+    if (S !== vault) return;   // locked meanwhile: what went stays in Discord, nothing is kept here
     if (!p.ok) throw new Error(p.status === 503 ? "The Discord channel isn't set up on the license server yet." : p.status === 413 ? "The master list is too big to post." : "Couldn't post the master list. FAFO tries again in a minute.");
     MASTER.last = {unread:out.unread, noHost:out.noHost, over:out.over, at:Date.now()};
+    // What Settings shows is what went (another device's post of the same changes is built again from the feed).
+    const st = MASTER.st || {}, ck = feed.changedAt || 0, upto = Math.max(ck, st.postedUpTo || 0);
+    MASTER.view = j.posted ? {key:"posted", ck, upTo:upto, since0:st.since, posted:true, at, since, files, ch, bad, slots:out.slots} : null;
     if (force) toast(j.already ? "Nothing new to post." : `Posted the master list: ${plural(out.slots, "Costco slot")} from ${plural(out.buyers, "buyer")}`);
   } catch(e){
     MASTER.err = e && e.message || "Couldn't post the master list.";
@@ -23604,6 +23782,8 @@ async function masterPostNow(force){
 }
 async function masterSwitch(on){
   if (!masterOwnerHere()) return;
+  // Off forgets what the license server kept, on starts again: the files shown go either way.
+  MASTER.view = null; MASTER.viewErrKey = ""; MASTER.gen++;
   try {
     const r = await alertApi("/master/on", {method:"POST", body:JSON.stringify({on})});
     if (!r.ok) throw new Error();
@@ -23628,7 +23808,7 @@ const masterWhen = (ms) => { const d = new Date(ms), t = d.toLocaleTimeString(un
 function masterSectionHTML(){
   const st = MASTER.st, keyOk = masterKeyOk(st);
   const lead = `<div class="set-eyebrow">Selling</div><h2 class="set-title">Master list</h2>
-    <p class="set-lead">Every buyer's approved Costco slots that are still out, in one set of files posted to your Discord channel: Stellar's profiles, accounts and IMAP lists, and Hayha's profiles and logins. This FAFO builds it and posts it 5 minutes after an approval or a pull, once things go quiet, while it's open and unlocked.</p>`;
+    <p class="set-lead">Every buyer's approved Costco slots that are still out, in one set of files posted to your Discord channel: Stellar's profiles, accounts and IMAP lists, Hayha's profiles and logins, and what to take out of your bots or add since the last list. This FAFO builds it and posts it 5 minutes after an approval or a pull, once things go quiet, while it's open and unlocked.</p>`;
   const foot = `<p class="set-note" style="margin-top:10px">The license server keeps each approved batch locked with your collecting key, which only your FAFO can open, and drops a slot when it's pulled. Slots from before come from each buyer's own FAFO, which knows which you approved and which they've pulled.</p>`;
   if (!st) return lead + `<p class="set-note">Checking…</p>`;
   if (!keyOk){
@@ -23649,8 +23829,63 @@ function masterSectionHTML(){
     MASTER.last && MASTER.last.unread ? `<p class="set-note">${plural(MASTER.last.unread, "batch", "batches")} couldn't be opened with this FAFO's key and ${MASTER.last.unread === 1 ? "isn't" : "aren't"} in the list.</p>` : "",
     MASTER.last && MASTER.last.noHost ? `<p class="set-note">${plural(MASTER.last.noHost, "inbox", "inboxes")} on a mail server FAFO doesn't know ${MASTER.last.noHost === 1 ? "isn't" : "aren't"} in Stellar's IMAP list (${MASTER.last.noHost === 1 ? "it's" : "they're"} in Hayha's logins).</p>` : "",
     MASTER.last && MASTER.last.over ? `<p class="set-note">${plural(MASTER.last.over, "slot")} a buyer's FAFO sent from before ${MASTER.last.over === 1 ? "was" : "were"} over their Costco slot limit and left out.</p>` : ""].join("");
-  return lead + `<p class="set-note"><span style="color:var(--ok)">●</span> On · ${posted}</p>${due ? `<p class="set-note">${due}</p>` : ""}${before}${notes}
+  return lead + `<p class="set-note"><span style="color:var(--ok)">●</span> On · ${posted}</p>${due ? `<p class="set-note">${due}</p>` : ""}${before}${notes}${masterFilesHTML()}
     <div class="set-actions"><button class="btn btn-primary" data-act="master-post" ${MASTER.busy ? "disabled" : ""}>${MASTER.busy ? "Posting…" : "Post now"}</button><button class="btn" data-act="master-off">Turn off</button></div>` + foot;
+}
+// The list's files by bot, each minimized or not (masterMin, this device's), and the changes (the owner, 2026-12-13: "Create
+// a category for each bot, stellar and Hayha for now and put the list under each of the category. Allow the category to be
+// minimize to avoid clutter").
+const MASTER_BOTS = [
+  {id:"stellar", name:"Stellar", files:[["master-costco-profile-stellar.json", "Profiles"], ["master-costco-accounts-stellar.csv", "Accounts (email;password)"],
+    ["master-costco-imap-stellar.csv", "IMAP (host;email;password;name;status)"]]},
+  {id:"hayha", name:"Hayha", files:[["master-costco-profile-hayha.Hayha", "Profiles"], ["master-costco-logins.txt", "Logins (email:::password:::imap email:::app password)"]]},
+];
+const MASTER_ROWS_SHOWN = 50;
+const masterMin = () => { const m = S && S.settings && S.settings.masterMin; return m && typeof m === "object" ? m : {}; };
+function masterSize(t){
+  const n = enc.encode(t).length;
+  return n < 1024 ? `${n} B` : n < 1048576 ? `${(n / 1024).toFixed(1)} KB` : `${(n / 1048576).toFixed(1)} MB`;
+}
+const MASTER_ARROW = `<svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><path d="M9 6l6 6-6 6" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
+function masterFilesHTML(){
+  setTimeout(masterViewSoon, 0);   // drawn with Settings: built (again) when it's missing or out of date
+  const v = MASTER.view;
+  if (!v) return `<div class="mst"><p class="set-note">${MASTER.viewErr ? esc(MASTER.viewErr) : "Opening the list's files…"}</p></div>`;
+  const by = new Map(v.files.map((f) => [f.name, f.text])), min = masterMin(), allMin = MASTER_BOTS.every((b) => min[b.id]);
+  const file = (name, what) => by.has(name) ? `<div class="mst-file"><div class="mst-fn"><b>${esc(name)}</b><span>${esc(what)} · ${masterSize(by.get(name))}</span></div>
+    <button class="btn btn-sm" data-act="master-copy" data-id="${esc(name)}" aria-label="Copy ${esc(name)}">Copy</button><button class="btn btn-sm" data-act="master-dl" data-id="${esc(name)}" aria-label="Download ${esc(name)}">Download</button></div>` : "";
+  const cats = MASTER_BOTS.map((b) => { const open = !min[b.id], n = b.files.filter(([f]) => by.has(f)).length;
+    return `<div class="mst-cat"><button class="mst-fold" data-act="master-fold" data-id="${b.id}" aria-expanded="${open}" aria-controls="mst-${b.id}" aria-label="${open ? "Minimize" : "Maximize"} ${b.name}">${MASTER_ARROW}<span class="mst-cat-t">${b.name}</span>
+      <span class="mst-sub">${plural(n, "file")} · ${plural(v.slots, "profile")}${open ? "" : " · minimized"}</span></button>
+      ${open ? `<div class="mst-body" id="mst-${b.id}">${b.files.map(([f, w]) => file(f, w)).join("")}</div>` : ""}</div>`; }).join("");
+  const ch = v.ch, row = (r) => `<div class="mst-row"><span>${esc(r.b)}</span><b>${esc(r.n)}</b><span>${esc(r.e)}</span></div>`;
+  const rows = (list) => list.slice(0, MASTER_ROWS_SHOWN).map(row).join("") + (list.length > MASTER_ROWS_SHOWN ? `<p class="mst-none">And ${list.length - MASTER_ROWS_SHOWN} more in the file.</p>` : "");
+  const when = esc(masterWhen(v.at));
+  const sub = v.posted ? `with the list posted ${when} · take these in and out of your bots by hand` : "since the last list · these go with the next one";
+  const firstNote = ch.first ? `<p class="mst-none">${v.bad ? "The last list's record couldn't be opened with this FAFO's key, so every profile is listed as new." : "No list before this one to compare with, so every profile is listed as new."}</p>` : "";
+  const left = ch.left || [];
+  const leftHTML = left.length ? `<div></div><span class="ppill ppill-warn">Not in this list, not pulled · leave in your bots (${left.length})</span><p class="mst-none">${esc(MASTER_LEFT_WHY)}</p>${rows(left)}` : "";
+  const body = ch.norec ? `<p class="mst-none">FAFO has no record of the list before this one, so what changed with it isn't known. The next list's changes are counted from this one.</p>`
+    : !ch.out.length && !ch.add.length ? `<p class="mst-none">Nothing to take out or add since the last list.</p>${leftHTML}`
+    : `<span class="ppill ppill-bad">Pulled · take out of your bots (${ch.out.length})</span>${ch.out.length ? rows(ch.out) : `<p class="mst-none">None</p>`}
+      <div></div><span class="ppill ppill-ok">New · add to your bots (${ch.add.length})</span>${ch.add.length ? rows(ch.add) : `<p class="mst-none">None</p>`}${leftHTML}`;
+  const changes = `<div class="mst-chg"><div class="mst-head"><span class="mst-h">Changes since the last list</span><span class="mst-sub">${sub}</span><span class="mst-sp"></span>
+      <button class="btn btn-sm" data-act="master-copy" data-id="master-costco-changes.txt" aria-label="Copy the changes">Copy</button><button class="btn btn-sm" data-act="master-dl" data-id="master-costco-changes.txt" aria-label="Download the changes">Download</button></div>
+    ${firstNote}${body}
+    <p class="set-note" style="margin:10px 0 0">The same list goes to your Discord channel with each master list, as master-costco-changes.txt. A profile its buyer sent again with changes, or renamed, shows under both.</p></div>`;
+  return `<div class="mst"><div class="mst-head"><span class="mst-h">${v.posted ? "The last list's files" : "The list's files"}</span><span class="mst-sub">${v.posted ? `as posted ${when}` : "as it is now, not posted yet"}</span><span class="mst-sp"></span>
+    <button class="btn btn-sm" data-act="master-fold-all">${allMin ? "Maximize all" : "Minimize all"}</button></div>${cats}${changes}</div>`;
+}
+function masterAct(act, id){
+  if (!S) return;
+  if (act === "master-fold" || act === "master-fold-all"){
+    const m = Object.assign({}, masterMin()), all = MASTER_BOTS.every((b) => m[b.id]);
+    if (act === "master-fold") m[id] = !m[id]; else MASTER_BOTS.forEach((b) => { m[b.id] = !all; });
+    S.settings.masterMin = m; persist(); masterPaint(); return;
+  }
+  const f = MASTER.view && MASTER.view.files.find((x) => x.name === id);
+  if (!f) return;
+  if (act === "master-copy") copyText(f.text, id); else saveFile(id, f.text);
 }
 // A buyer's FAFO (every FAFO with a license): its approved Costco slots still out from batches the list doesn't have, sealed
 // for the owner's key, sent again only when they change (sig), and empty when there are none, so the owner's FAFO knows
@@ -25178,6 +25413,7 @@ document.addEventListener("click", async (e) => {
     case "master-on": masterSwitch(true); break;
     case "master-off": masterSwitch(false); break;
     case "master-key": masterOfferKey(); break;
+    case "master-fold": case "master-fold-all": case "master-copy": case "master-dl": masterAct(act, id); break;
     case "bill-open": billOpen(); break;
     case "bill-refresh": refreshBilling(true); renderMain(); break;
     case "bill-pay": openStripe("pay"); break;
