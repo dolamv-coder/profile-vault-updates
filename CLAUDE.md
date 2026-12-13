@@ -271,8 +271,8 @@ The release feed for installed copies of Orbit. It is not the full source tree.
     `master-costco-changes.txt`, made in the owner's FAFO (below). To compare, the FAFO sends with each post the list's record,
     `snap` (a PVSUB1 code for the owner's key, 1.9 MB at most), which the worker keeps in `master_state` (`posted_snap`, with
     `posted_snap_pub`) only with a post that went, only while `posted_ok` is that post's (one statement after it in the batch),
-    so an older list posted later never replaces the newest's, only while the list isn't off (a post that finishes after Turn
-    off writes none back), and only for the key confirmed now (the post's `pub`: a record sealed for a key replaced meanwhile
+    so an older list posted later never replaces the newest's, only while the list isn't off and hasn't started again since the
+    post read it (`since`: a post that finishes after Turn off, or off and on, writes none back), and only for the key confirmed now (the post's `pub`: a record sealed for a key replaced meanwhile
     isn't kept). A post with the counts and no record (a list whose record is over 1.9 MB) forgets the last one, so the next
     isn't compared with one from before it; an older page's post (no counts) leaves it. `masterState` never reads it (every
     status would), only the feed does, and serves it for the current key only.
@@ -4134,8 +4134,8 @@ the channel (the owner, 2026-12-12; the worker section above has its side). Buil
   changes · <when> (since <the last list>)", "No list before this one to compare with…" (or that its record couldn't be
   opened), then "PULLED · take these out of your bots (N)" and "NEW · add these to your bots (N)" with "<buyer> · <buyer> -
   <profile> · <account email>" lines ("None" when empty), or "Nothing to take out or add since the last list.", then the left
-  ones, CRLF. Each post sends the record (`kind:"master-snap"`: rows, held, its changes, sealed for this key; past 1.9 MB without
-  what's held and the changes, then none), `pub` and the counts. Hayha's ids come from each profile's record (`masterUuid`, FNV-1a: `profile|i|c`, one `groupId`
+  ones, CRLF. Each post sends the record (`kind:"master-snap"`: rows, held, its changes, sealed for this key; past 1.9 MB the oldest held go
+  first, then the changes, marked `compact`, so Settings says they weren't kept, then the record), `pub` and the counts. Hayha's ids come from each profile's record (`masterUuid`, FNV-1a: `profile|i|c`, one `groupId`
   for the owner's key), so a list built again has the same file, and a profile keeps its id while it doesn't change.
 - **Settings shows the list's files** (the owner: "Create a category for each bot, stellar and Hayha for now and put the list
   under each of the category. Allow the category to be minimize to avoid clutter"; shown a mockup, "yes build it as shown"):
@@ -4149,11 +4149,13 @@ the channel (the owner, 2026-12-12; the worker section above has its side). Buil
   again from the feed (`masterViewSoon` whenever the section is drawn and from each refresh, `masterView`, by `masterViewKey`:
   once per change, its `postedAt` included, so another device's post that finishes shows; and a minute after one that couldn't be
   built, `MASTER_VIEW_RETRY_MS`): with nothing changed since the last post that went (the status and the feed's `changedAt`), the
-  list as posted with that post's changes when its slots are the record's (`masterSame`); with no record at all, "FAFO has no
+  list as posted with that post's changes when its slots are the record's (`masterSame`), only for a post since the list began
+  again (`postedAt` from `since` on); with no record at all and as many slots as that post had, "FAFO has no
   record of the list before this one…" (`norec`: another device's list too big for one, or the list posted before this);
   otherwise (changes since, or slots that changed with no event, such as a buyer's slot limit) the list now against the record.
   A build a post overtook (`MASTER.gen`) is dropped, and Turn off and on drop the files shown. Locked while a post is out, it
-  keeps nothing and says nothing. Only in memory: locking forgets them.
+  keeps nothing and says nothing. Its own post's files stay for the status that caught up with it, not for another device's
+  post after it (a new `postedAt`). Only in memory: locking forgets them.
 - **A buyer's FAFO** (`masterBackfill`, 15 seconds after unlock, then every 10 minutes, only from a copy that has caught up):
   its Costco slots at Success (`subState` "ok") whose batch the list doesn't have (`have`), as Submit's files make them
   (`slotsFiles`; each group's logins by position), with the batch each went out in (`bats`), sealed for the owner's key

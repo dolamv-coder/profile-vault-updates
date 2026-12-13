@@ -23674,7 +23674,7 @@ const MASTER_LEFT_WHY = "Not pulled: their buyer's FAFO hasn't been opened for 1
 function masterChangesText(ch, at, since, bad){
   const line = (r) => [r.b, r.n, r.e].map(masterOne).filter(Boolean).join(" · ");
   const head = [`Master list changes · ${masterStamp(at)}` + (since ? ` (since ${masterStamp(since)})` : "")];
-  if (ch.norec) return head.concat("", "FAFO has no record of the list before this one, so what changed with it isn't known. The next list's changes are counted from this one.").join("\r\n");
+  if (ch.norec) return head.concat("", ch.big ? "This list was too big to keep its changes with it: they're in the file posted to your Discord channel." : "FAFO has no record of the list before this one, so what changed with it isn't known. The next list's changes are counted from this one.").join("\r\n");
   if (ch.first) head.push(bad ? "The last list's record couldn't be opened with this FAFO's key, so every profile in this list is listed as new."
     : "No list before this one to compare with, so every profile in it is listed as new.");
   const left = ch.left || [];
@@ -23707,7 +23707,8 @@ function masterViewSoon(){
   const v = MASTER.view;
   if (v && v.upTo){
     if ((st.postedUpTo || 0) < v.upTo) return;
-    if ((st.changedAt || 0) <= v.ck && st.since === v.since0){ v.key = k; return; }
+    // (and only for the post it caught up with: another device's post after it, a new postedAt, is built again)
+    if ((st.changedAt || 0) <= v.ck && st.since === v.since0 && (v.pa == null || v.pa === st.postedAt)){ v.pa = st.postedAt; v.key = k; return; }
   }
   const run = masterView(k, st);
   MASTER.viewing = run;
@@ -23726,11 +23727,13 @@ async function masterView(k, st){
     // A post that started meanwhile shows what it posted.
     if (S !== vault || MASTER.gen !== gen) return;
     // Nothing changed since the last post that went (the status, and the feed read after it).
-    const quiet = Math.max(st.changedAt || 0, feed.changedAt || 0) <= (st.postedUpTo || 0) && !!st.postedAt;
+    // (and that post since the list began again: Turn off and on, or another key, start it again)
+    const quiet = Math.max(st.changedAt || 0, feed.changedAt || 0) <= (st.postedUpTo || 0) && !!st.postedAt && st.postedAt >= (st.since || 0);
     let v;
     if (quiet && prev && masterSame(prev.rows, out.rows))
-      v = {posted:true, at:prev.at, since:prev.since, ch:{out:prev.out || [], add:prev.add || [], left:prev.left || [], first:!!prev.first}, bad:!!prev.bad};
-    else if (quiet && !prev && !bad) v = {posted:true, at:st.postedAt - ((st.now || Date.now()) - Date.now()), since:0, ch:{out:[], add:[], left:[], first:false, norec:true}, bad:false};
+      v = {posted:true, at:prev.at, since:prev.since, ch:prev.compact ? {out:[], add:[], left:[], first:false, norec:true, big:true}
+        : {out:prev.out || [], add:prev.add || [], left:prev.left || [], first:!!prev.first}, bad:!!prev.bad};
+    else if (quiet && !prev && !bad && out.slots === st.postedSlots) v = {posted:true, at:st.postedAt - ((st.now || Date.now()) - Date.now()), since:0, ch:{out:[], add:[], left:[], first:false, norec:true}, bad:false};
     else { const ch = masterChanges(out.rows, prev, feed.pulls); v = {posted:false, at:Date.now(), since:prev ? prev.at : 0, ch, bad}; }
     const files = out.files.concat({name:"master-costco-changes.txt", text:masterChangesText(v.ch, v.at, v.since, v.bad)});
     MASTER.view = Object.assign(v, {key:k, files, slots:out.slots});
@@ -23758,8 +23761,15 @@ async function masterPostNow(force){
     const at = Date.now(), ch = masterChanges(out.rows, prev, feed.pulls), since = prev ? prev.at : 0;
     const files = out.files.concat({name:"master-costco-changes.txt", text:masterChangesText(ch, at, since, bad)});
     const rec = {kind:"master-snap", v:1, at, since, rows:out.rows, held:ch.held, out:ch.out, add:ch.add, left:ch.left, first:ch.first, bad};
+    // Too big for the license server: the oldest held slots go first, then this list's changes (marked, so Settings says they
+    // weren't kept), then the record.
     let snap = await sealSubmission(S.share.pub, rec);
-    if (snap.length > 1900000) snap = await sealSubmission(S.share.pub, Object.assign(rec, {held:[], out:[], add:[], left:[]}));
+    while (snap.length > 1900000 && rec.held.length && S === vault){
+      rec.held = rec.held.slice(0, Math.floor(rec.held.length / 2));
+      snap = await sealSubmission(S.share.pub, rec);
+    }
+    if (snap.length > 1900000 && S === vault) snap = await sealSubmission(S.share.pub, Object.assign(rec, {out:[], add:[], left:[], compact:true}));
+    if (S !== vault) return;
     if (snap.length > 1900000) snap = null;
     if (S !== vault) return;
     const p = await alertApi("/master/post", {method:"POST", body:JSON.stringify({upTo:feed.changedAt || 0, force:!!force, slots:out.slots, buyers:out.buyers, files,
@@ -23773,6 +23783,7 @@ async function masterPostNow(force){
     MASTER.view = j.posted ? {key:"posted", ck, upTo:upto, since0:st.since, posted:true, at, since, files, ch, bad, slots:out.slots} : null;
     if (force) toast(j.already ? "Nothing new to post." : `Posted the master list: ${plural(out.slots, "Costco slot")} from ${plural(out.buyers, "buyer")}`);
   } catch(e){
+    if (S !== vault) return;   // locked meanwhile: nothing said over the lock screen
     MASTER.err = e && e.message || "Couldn't post the master list.";
     if (force) toast(MASTER.err, "err");
   } finally {
@@ -23865,7 +23876,7 @@ function masterFilesHTML(){
   const firstNote = ch.first ? `<p class="mst-none">${v.bad ? "The last list's record couldn't be opened with this FAFO's key, so every profile is listed as new." : "No list before this one to compare with, so every profile is listed as new."}</p>` : "";
   const left = ch.left || [];
   const leftHTML = left.length ? `<div></div><span class="ppill ppill-warn">Not in this list, not pulled · leave in your bots (${left.length})</span><p class="mst-none">${esc(MASTER_LEFT_WHY)}</p>${rows(left)}` : "";
-  const body = ch.norec ? `<p class="mst-none">FAFO has no record of the list before this one, so what changed with it isn't known. The next list's changes are counted from this one.</p>`
+  const body = ch.norec ? `<p class="mst-none">${ch.big ? "This list was too big to keep its changes with it: they're in the file posted to your Discord channel." : "FAFO has no record of the list before this one, so what changed with it isn't known. The next list's changes are counted from this one."}</p>`
     : !ch.out.length && !ch.add.length ? `<p class="mst-none">Nothing to take out or add since the last list.</p>${leftHTML}`
     : `<span class="ppill ppill-bad">Pulled · take out of your bots (${ch.out.length})</span>${ch.out.length ? rows(ch.out) : `<p class="mst-none">None</p>`}
       <div></div><span class="ppill ppill-ok">New · add to your bots (${ch.add.length})</span>${ch.add.length ? rows(ch.add) : `<p class="mst-none">None</p>`}${leftHTML}`;

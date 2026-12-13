@@ -511,6 +511,23 @@ try {
       W.snap = keep;
     });
 
+    await test("a list too big to keep its changes says so; after Turn off and on (or a new key) nothing is called posted until a list is", async () => {
+      const keep = W.snap;
+      const rows = (await ev((f) => window.__t.masterBuild(f), W.feed)).rows;
+      W.snap = await seal({ kind: "master-snap", v: 1, at: Date.now(), rows, held: [], out: [], add: [], left: [], compact: true });
+      W.st = Object.assign({}, W.st, { postedUpTo: W.st.postedUpTo + 1, changedAt: W.st.postedUpTo + 1 });
+      await refresh();
+      await page.waitForFunction(() => /too big to keep its changes/.test(document.getElementById("s-master").innerText));
+      assert.match(await secT(), /The last list's files as posted .+ This list was too big to keep its changes with it: they're in the file posted to your Discord channel\./);
+      // Started again after that post (off and on): no record, so the list now, every profile new.
+      W.snap = null;
+      W.st = Object.assign({}, W.st, { since: W.st.postedAt + 1, changedAt: W.st.changedAt + 1, postedUpTo: W.st.changedAt + 1 });
+      await refresh();
+      await page.waitForFunction(() => /as it is now, not posted yet/.test(document.getElementById("s-master").innerText.replace(/\s+/g, " ")));
+      assert.match(await secT(), /No list before this one to compare with, so every profile is listed as new\./);
+      W.snap = keep; W.st = Object.assign({}, W.st, { since: SINCE });
+    });
+
     await test("a post that starts while the files are being built shows what it posted, not the build from before it", async () => {
       W.st = Object.assign({}, W.st, { changedAt: W.st.changedAt + 1 });   // a change since: not posted
       W.feedDelay = 1500;
@@ -539,6 +556,7 @@ try {
 
     await test("locking forgets the files; locking while a post is out says nothing over the lock screen", async () => {
       assert.ok(await ev(() => !!window.__t.MASTER.view));
+      await ev(() => document.querySelectorAll("#toasts .toast").forEach((e) => e.remove()));
       W.postDelay = 1200;
       const n = W.posts.length;
       await ev(() => { window.__t.masterPostNow(true); });

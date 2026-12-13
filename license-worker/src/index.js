@@ -7527,11 +7527,12 @@ async function masterPost(request, env) {
       WHERE CAST(master_state.v AS INTEGER) < CAST(excluded.v AS INTEGER)`).bind(String(upTo)),
     ...(force ? [env.DB.prepare(`UPDATE master_state SET v = ? WHERE k = 'posted_upto' AND CAST(v AS INTEGER) < ?`).bind(String(upTo), upTo)] : []),
     // The record goes with the newest list posted (posted_ok is this post's now), never with an older one that posted later,
-    // nor once the list was turned off meanwhile (off forgets it). A list too big for one (page 1.9.171 sends the counts and
+    // nor once the list was turned off meanwhile (off forgets it), or off and on again (it started again: `since`). A list too big for one (page 1.9.171 sends the counts and
     // no record) forgets the last one, so the next list isn't compared with one from before it.
     ...(snapKeep ? [`posted_snap`, `posted_snap_pub`].map((k, j) => env.DB.prepare(`INSERT INTO master_state (k, v) SELECT ?1, ?2
       WHERE (SELECT CAST(v AS INTEGER) FROM master_state WHERE k = 'posted_ok') <= ?3 AND NOT EXISTS (SELECT 1 FROM master_state WHERE k = 'off' AND v = '1')
-      ON CONFLICT (k) DO UPDATE SET v = excluded.v`).bind(k, j ? m.key.pub : snapKeep, upTo))
+        AND COALESCE((SELECT v FROM master_state WHERE k = 'since'), '') = ?4
+      ON CONFLICT (k) DO UPDATE SET v = excluded.v`).bind(k, j ? m.key.pub : snapKeep, upTo, String(m.st.since || "")))
       : chg && snapIn === null ? [env.DB.prepare(`DELETE FROM master_state WHERE k IN ('posted_snap', 'posted_snap_pub')
       AND (SELECT CAST(v AS INTEGER) FROM master_state WHERE k = 'posted_ok') <= ?`).bind(upTo)] : [])]);
   return json({ ok: true, posted: true });
