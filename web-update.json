@@ -1,10 +1,10 @@
 {
-  "version": "1.9.170",
-  "url": "index-1.9.170.html",
-  "sha256": "50264ff386f3ded86ac4630dbb30b9d5a87c193a9c49577ce8b82e5767cd361a",
-  "signature": "Wz7kt3yV7iwhEW+SSOnWLON40ObG++hbCdtIGgoFvkFoOqAgd7hMGws+sDt79D9wwBi/cFrimzsrmcytMgVUBQ==",
+  "version": "1.9.171",
+  "url": "index-1.9.171.html",
+  "sha256": "ed620d54aec3b8bcdd216476dd8e11cf37564d27e7664a464f898748252fba3b",
+  "signature": "tmD8xt0xYfOmlX2PWi6PDF1NjVG69na14RI6RIWsZ7NQZIYuOs9WK7Gi+5sayD6R/3SsU/mXbWagf1k/iS0BDA==",
   "minAppVersion": "0",
-  "notes": "Your slots now reach your seller under your Discord name, and Submit shows it, so they always know whose slots they are. Import profiles also reads Stellar and Hayha profile files, and Import accounts reads Costco's logins lines (email:::password:::imap email:::app password).",
+  "notes": "Your seller can now keep a master list of the Costco slots they've approved. FAFO sends them a locked copy of your approved Costco slots that are still out, which only their FAFO can open, and takes a slot off it when you pull it.",
   "installerUrl": "",
-  "publishedAt": "2026-12-12T14:39:28.819Z"
+  "publishedAt": "2026-12-13T03:53:13.945Z"
 }
