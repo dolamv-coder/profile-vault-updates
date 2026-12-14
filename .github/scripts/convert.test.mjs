@@ -33,7 +33,7 @@ if (!/function convRead\(/.test(HTML)) {
 }
 const END = "\ntry { if (window.pvDesktop && window.pvDesktop.appReady) window.pvDesktop.appReady(); } catch(e){}\n})();";
 assert.equal(HTML.split(END).length, 2, "couldn't find the end of the app's code");
-const PAGE = HTML.replace(END, "\nwindow.__t = {get S(){ return S; }, persist, render, lock, flatProfile, EXPORT_FORMATS, convRead, premiumHash, closeAllLayers};" + END);
+const PAGE = HTML.replace(END, "\nwindow.__t = {get S(){ return S; }, persist, render, lock, flatProfile, EXPORT_FORMATS, convRead, premiumHash, premiumApply, csvToFlat, jsonToFlat, closeAllLayers, setPremium(v){ premiumMem = v; try { localStorage.setItem(PREMIUM_STORE, JSON.stringify(v)); } catch(e){} }};" + END);
 let chromium;
 try { ({ chromium } = createRequire(import.meta.url)("playwright")); }
 catch (e) { console.error("This test needs Playwright: npm install --no-save playwright, then npx playwright install chromium"); process.exit(1); }
@@ -207,6 +207,21 @@ try {
     assert.equal(r.bare, "json"); assert.equal(r.wrapped, "json");
     assert.equal(r.plain.src, ""); assert.equal(r.plain.label, "Hidden AIO or AYCD");
   });
+  await test("Valor's own layout only: a FAFO-shaped row with phoneNumber stays FAFO JSON; a Valor file with a null entry still reads", async () => {
+    const r = await ev((V) => {
+      const T = window.__t, fafo = [{ name: "A", phoneNumber: "x", quickTask: true, shipping: { firstName: "S", lastName: "T", address1: "1 Main St", city: "Austin", state: "TX", zip: "78701", country: "US" },
+        card: { number: "4111111111111111", expMonth: "7", expYear: "31", cvv: "1" } }];
+      const f = T.jsonToFlat(JSON.stringify(fafo)), v = JSON.parse(V); v.zz = null;
+      const g = T.jsonToFlat(JSON.stringify(v));
+      return { fmt: f.format, line1: f[0].shipping.address1, vfmt: g.format, vn: g.length };
+    }, BOT_FILES.valor);
+    assert.deepEqual(r, { fmt: "FAFO JSON", line1: "1 Main St", vfmt: "Valor file", vn: 1 });
+  });
+  await test("Size and Only One Checkout columns are read, and counted as used, not under Columns not used", async () => {
+    const r = await ev(() => { const f = window.__t.csvToFlat("Profile Name,Address 1,City,State,Zip,Card Number,Size,Only One Checkout\r\nA,1 Main St,Austin,TX,78701,4111111111111111,10,TRUE");
+      return { size: f[0].size, once: f[0].onlyCheckoutOnce, ignored: f.ignored, used: f.used.includes("Size") && f.used.includes("Only One Checkout") }; });
+    assert.deepEqual(r, { size: "10", once: true, ignored: [], used: true });
+  });
   await test("a file it can't read says why", async () => {
     const r = await ev(() => { const T = window.__t, m = (t) => { try { T.convRead(t, "x"); return "read"; } catch (e) { return e.message; } };
       return [m(""), m("{nope"), m("PVSUB1.abc"), m("a,b\r\n1,2"), m("[]")]; });
@@ -285,6 +300,16 @@ try {
     await page.waitForSelector("#cv-dz.dz-drop");
     assert.equal(await page.evaluate(() => document.activeElement && document.activeElement.id), "cv-dz", "the focus goes to the empty box");
   });
+  await test("a file picked while Settings draws itself again (a sync round) is still read", async () => {
+    await page.click('[data-act="conv-clear"]').catch(() => {});
+    await page.waitForSelector("#cv-dz.dz-drop");
+    const [fc] = await Promise.all([page.waitForEvent("filechooser"), page.click("#cv-dz")]);
+    const gone = await ev(() => { const a = document.getElementById("cv-file"); window.__t.render(); const b = document.getElementById("cv-file"); return a !== b && !a.isConnected; });
+    assert.ok(gone, "the input was replaced while the picker was open");
+    await fc.setFiles({ name: "stellar-export.json", mimeType: "application/json", buffer: Buffer.from(stellarText) });
+    await page.waitForSelector(".cv-fread");
+    assert.match(await text(".cv-fread"), /^Read as StellarAIO · 4 profiles/);
+  });
   await test("locking forgets the file read and the picks", async () => {
     await page.setInputFiles("#cv-file", { name: "stellar-export.json", mimeType: "application/json", buffer: Buffer.from(stellarText) });
     await page.waitForSelector(".cv-fread");
@@ -296,6 +321,7 @@ try {
   });
   await test("on a phone the section fits: no sideways scroll, every format can be ticked", async () => {
     await page.setViewportSize({ width: 375, height: 740 });
+    await page.waitForTimeout(500);   // the page draws itself again at a phone's width
     await page.setInputFiles("#cv-file", { name: "stellar-export.json", mimeType: "application/json", buffer: Buffer.from(stellarText) });
     await page.waitForSelector(".cv-fread");
     assert.ok(await ev(() => document.documentElement.scrollWidth <= window.innerWidth + 1), "no sideways scroll");
@@ -309,9 +335,17 @@ try {
     await page.click('#side [data-id="profiles"]');
     assert.ok(!(await page.$('#side [data-id="generate"]'))); assert.ok(!(await page.$(".ptabs")));
   });
+  await test("premium coming in while Profiles shows draws the tabs, and going away takes them off", async () => {
+    // The answer coming in (refreshPremium, another tab) goes through premiumApply, with no render() of its own.
+    await ev((KEY) => { const T = window.__t; T.S._local = T.S._local || {}; T.S._local.lic = KEY;
+      T.setPremium({ h: T.premiumHash(KEY), p: true, o: false, at: Date.now() }); T.persist(); T.premiumApply(); }, KEY);
+    await page.waitForSelector(".ptabs");
+    await ev((KEY) => { const T = window.__t; T.setPremium({ h: T.premiumHash(KEY), p: false, o: false, at: Date.now() }); T.premiumApply(); }, KEY);
+    await page.waitForSelector(".ptabs", { state: "detached" });
+  });
   await test("with premium: the Profiles and Generate tabs, no Generate in the sidebar or the phone's tabs", async () => {
     await ev((KEY) => { const T = window.__t; T.S._local = T.S._local || {}; T.S._local.lic = KEY;
-      localStorage.setItem("orbit-premium", JSON.stringify({ h: T.premiumHash(KEY), p: true, o: false, at: Date.now() })); T.persist(); T.render(); }, KEY);
+      T.setPremium({ h: T.premiumHash(KEY), p: true, o: false, at: Date.now() }); T.persist(); T.render(); }, KEY);
     await page.waitForSelector(".ptabs");
     assert.deepEqual(await page.$$eval(".ptab", (a) => a.map((b) => [b.dataset.id, b.getAttribute("aria-selected"), b.textContent.replace(/\s+/g, " ").trim()])),
       [["profiles", "true", "Profiles4"], ["generate", "false", "Generate0"]]);

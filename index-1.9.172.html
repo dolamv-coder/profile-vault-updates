@@ -7259,7 +7259,7 @@ function convNorm(f){
 // Which of Export profiles' formats the file is (greyed out as "this file's format"). AYCD's layout is written by Hidden AIO
 // too: a list with FAFO's AYCD fields (size, profileGroup) is AYCD, one with notes and none of those is Hidden AIO.
 function convRead(text, name){
-  const t = String(text || "").replace(/^﻿/, "").trim();
+  const t = String(text || "").replace(/^\uFEFF/, "").trim();
   if (!t) throw new Error("This file is empty.");
   if (/^PVSUB1\./.test(t)) throw new Error("That's a code someone sent you: open it with Import profiles on Profiles.");
   let raw, src = "";
@@ -7389,8 +7389,16 @@ document.addEventListener("drop", (e) => {
   if (f) convFile(f);
 });
 document.addEventListener("keydown", (e) => {
-  if ((e.key === "Enter" || e.key === " ") && e.target && e.target.id === "cv-dz"){ e.preventDefault(); const i = document.getElementById("cv-file"); if (i) i.click(); }
+  if ((e.key === "Enter" || e.key === " ") && e.target && e.target.id === "cv-dz"){ e.preventDefault(); convChoose(); }
 });
+// Opens the file picker. The input's own handler is set first, as Settings may draw itself again (a sync round, a resize)
+// while the picker is open, replacing the input: an event on one no longer in the page never reaches the document.
+function convChoose(){
+  const i = document.getElementById("cv-file");
+  if (!i) return;
+  i.onchange = (e) => { e.stopPropagation(); const f = i.files && i.files[0]; i.value = ""; if (S) convFile(f); };
+  i.click();
+}
 
 /* ================= BULK ACCOUNTS ================= */
 const isEmailish = (s) => /^[^\s@:,]+@[^\s@:,]+\.[^\s@:,]+$/.test(String(s || "").trim());
@@ -7633,7 +7641,7 @@ function hayhaToFlat(list){
 // every format Export profiles writes), laid out as toValor and toRefract write them. Valor's is an object keyed by each
 // profile's id; its card number in fours and its expiry MM/YY. Refract's billing to the shipping address has no address.
 // FAFO's own export has card and billingSameAsShipping too, so a Valor row is told by what only Valor writes.
-const isValorRow = (x) => !!(x && typeof x === "object" && !Array.isArray(x) && x.card && typeof x.card === "object" && ("expiration" in x.card || "quickTask" in x || "phoneNumber" in x
+const isValorRow = (x) => !!(x && typeof x === "object" && !Array.isArray(x) && (x.card && typeof x.card === "object" && "expiration" in x.card
   || (x.shipping && typeof x.shipping === "object" && "addressLine1" in x.shipping)));
 const isRefractRow = (x) => !!(x && typeof x === "object" && !Array.isArray(x) && (x.payment && typeof x.payment === "object" && "num" in x.payment || "oneTimeUse" in x));
 function valorAddr(a){
@@ -7933,10 +7941,10 @@ function csvToFlat(text){
       logins:logins(r)
     };
   });
-  flat.used = headRaw.filter((h, i) => maps[i] || /_account_email$|_account_password$|_account_label$|_imap_\w+$|_store$/.test(head[i])).map(h => h.trim());
+  const iOnce = head.findIndex(h => /^only[ _]?one[ _]?checkout$/.test(h)), iSize = head.findIndex(h => /^size( \(optional\))?$/.test(h));
+  flat.used = headRaw.filter((h, i) => maps[i] || i === iOnce || i === iSize || /_account_email$|_account_password$|_account_label$|_imap_\w+$|_store$/.test(head[i])).map(h => h.trim());
   flat.ignored = headRaw.filter((h, i) => !maps[i] && !flat.used.includes(h.trim()) && h.trim()).map(h => h.trim());
   // Only one checkout and the size, from AYCD's Google Sheet (1.9.172, for the converter; Import keeps them too).
-  const iOnce = head.findIndex(h => /^only[ _]?one[ _]?checkout$/.test(h)), iSize = head.findIndex(h => /^size( \(optional\))?$/.test(h));
   if (iOnce >= 0 || iSize >= 0) rows.slice(1).forEach((r, i) => { if (iOnce >= 0) flat[i].onlyCheckoutOnce = /^(true|yes|y|1)$/i.test((r[iOnce] || "").trim()); if (iSize >= 0) flat[i].size = (r[iSize] || "").trim(); });
   // Shikari's CSV (the slots CSV's columns, 1.9.172) and AYCD's Google Sheet are named for the converter.
   const sameCols = (cols) => cols.length === head.length && cols.every((c, i) => c.toLowerCase() === head[i]);
@@ -7947,7 +7955,7 @@ function jsonToFlat(text){
   let data; try { data = JSON.parse(text); } catch(e){ throw new Error("This isn't valid JSON."); }
   if (data && data.format === "profile-vault-backup") throw new Error("This is an encrypted backup. Restore it from Settings instead.");
   let list = Array.isArray(data) ? data : data && Array.isArray(data.profiles) ? data.profiles : null;
-  if (!list && data && typeof data === "object"){ const vals = Object.values(data); if (vals.length && vals.every(isValorRow)){ const r = valorToFlat(vals); r.format = "Valor file"; return r; } }
+  if (!list && data && typeof data === "object"){ const vals = Object.values(data); if (vals.length && vals.every(v => !v || typeof v !== "object" || isValorRow(v)) && vals.some(isValorRow)){ const r = valorToFlat(vals); r.format = "Valor file"; return r; } }
   if (!list && data && typeof data === "object"){ const vals = Object.values(data); if (vals.length && vals.every(v => v && typeof v === "object" && (v.paymentDetails || v.shippingAddress || v.billingAddress))) list = vals; }
   if (!list) throw new Error("Expected AYCD, Stellar, Hayha, Valor or Refract profiles, or a FAFO export.");
   if (list.some(x => x && typeof x === "object" && (x.paymentDetails || x.shippingAddress || x.billingAddress))){ const r = aycdToFlat(list); r.format = "AYCD JSON"; return r; }
@@ -21930,7 +21938,8 @@ function premiumApply(){
   renderSide();
   // Settings gains or loses Premium buyers, and Settings and Store logins the words on the seller getting a buyer's
   // inbox access (imapOwnFafo); not while something typed there is unsaved.
-  if ((UI.view === "settings-view" || UI.view === "logins") && !typedUnsaved()) renderMain();
+  // and Profiles gains or loses its Generate tab (1.9.172).
+  if ((UI.view === "settings-view" || UI.view === "logins" || UI.view === "profiles") && !typedUnsaved()) renderMain();
 }
 window.addEventListener("storage", (e) => {
   if (e.key !== PREMIUM_STORE) return;
@@ -25610,7 +25619,7 @@ document.addEventListener("click", async (e) => {
     case "watcher-guide": openWatcherGuide(); break;
     case "set-jump": { const el = document.getElementById(id); if (el){ el.scrollIntoView({behavior:"smooth", block:"start"}); $$(".set-link").forEach(x => x.setAttribute("aria-current", x.dataset.id === id)); } break; }
     case "new-inbox-only": openInboxEditor({id:uid(), createdAt:Date.now(), email:"", provider:"", host:"", port:"993", password:"", _new:true}); break;
-    case "conv-pick": { const i = document.getElementById("cv-file"); if (i) i.click(); break; }
+    case "conv-pick": convChoose(); break;
     case "conv-clear": { CONV = null; paintConv("cv-dz"); break; }
     case "conv-paste": convPaste(); break;
     case "conv-dl": convDownload(); break;
