@@ -285,6 +285,43 @@ The release feed for installed copies of Orbit. It is not the full source tree.
     later, another key's not kept, one too big forgetting the last, the first list's, no changes', an unopened record's and the
     left slots' lines, none from an older page, never in a status), off and on (starting again, the
     record gone), and a new key (starting again, its record not served).
+  Since 2026-12-14 (the owner: "Create a master list for Pokémon center and target"; their choices: "For now just stellar and
+  Valor", a slot on Use Assigned Account with "The one they have now", and "A post per store"; shown mockups, "Yes") the worker
+  keeps **Target's and Pokémon Center's** lists too, each its own (page 1.9.173 below). Costco's keys, kinds, hashes and message
+  are as they were, so pages 1.9.171 and 1.9.172 keep working:
+  - **Stores** (`MASTER_LIST_STORES`: costco, target, pokemoncenter; `masterStoreOf(key, name)`). Costco's state keys and event
+    kinds keep their names; the others' carry the store (`masterK`: `posted_upto:target`…; `masterKind`: `approve:target`,
+    `pull:target`, `backfill:target`, `reassign:target`; `masterKindsSql`). `since_stores` in `master_state` marks when their
+    lists began (set with `since`, and when missing).
+  - **Kept:** `masterKeepBatch` keeps each Costco, Target and Pokémon Center group of a batch, with Target's and Pokémon Center's
+    inbox access file (`imap`) and which rows were on Use Assigned Account (`asg`, [first row, how many], from `assignAccounts`'
+    `f.masterAsg`: the rows after those with a store login), and each store's count in D1 `master_item_stores` (new: `id`,
+    `store`, `slots`) in the same batch. Each approval writes an event per store (`masterApproveEvents`: `approve:<store>:<id>`,
+    or `approve:<id>` for an item with no store rows, as before), from `masterDecided` and `masterCatchUp` too.
+  - **Pulls** (`masterPulled`): each store's own event, and a Target or Pokémon Center slot's hash is of the license's first 16
+    hex, the store and the name (`masterPullHash(hash, profile, store)`; Costco's as before).
+  - **Status** adds `stores: {costco, target, pokemoncenter: {changedAt, postedUpTo, postedAt, postedSlots, postedBuyers}}`
+    (Costco's still at the top); `waiting` names buyers with Target's or Pokémon Center's approved batches from before
+    `since_stores` whose FAFO hasn't sent a backfill with store rows.
+  - **Feed** `?store=` (400 for another; none is Costco's): only the items with slots at that store (one with no store rows is
+    Costco's), that store's `changedAt` and record (`posted_snap:<store>`), each backfill's `max` at that store and `maxs`
+    (every store's), and for Target and Pokémon Center `assigned` [{bid, p, e, pw}]: the account each slot on Use Assigned
+    Account has now, from `accounts` at that store (given and sent, by profile, the newest last; `pw` only at Target), so a
+    Reassign shows in the next list. A Reassign writes `reassign:<store>` events (`masterReassigned`, from `do-reassign`), so
+    the lists post again; Give it back and Edit don't.
+  - **Post** takes `store` (`MASTER_STORE_FILES`: Target's `master-target-profile-stellar.json`, `-profile-valor.json`,
+    `-accounts-stellar.csv`, `-imap-stellar.csv` and `-changes.txt`; Pokémon Center's profile Stellar and Valor and changes;
+    Costco's six as before): its own claim, record and message, "📋 **Target master list** · **N approved slots** from **B
+    buyers**", with that store's events ("reassigned" too) and its changes file.
+  - **Backfills** take `stores: {costco, target, pokemoncenter}` (whole numbers that add up to `slots`, else 400; GET answers
+    `stores: true` for page 1.9.173 to send them) and write each store's row and event (`backfill:<store>`) for the stores that
+    changed; one with no `stores` (a page before 1.9.173) for a vault whose row has store rows answers `{ok, same}` and changes
+    nothing, so an older device can't take a newer one's Target slots away. A backfill that goes (`masterDropStale`) writes each
+    store's event (`masterGoneEvents`). Off deletes `master_item_stores` and every `posted_snap%`.
+  - `e2e.mjs`: a Target and Pokémon Center batch kept with its counts, `asg`, inbox access and logins; approved as their change,
+    not Costco's; each store's feed and `assigned`; a Target pull's hash; Target's post (files, message, claim, record, already)
+    and Pokémon Center's; a Reassign's event and the new account in the feed; a backfill's counts (400s, the store rows, the
+    feeds) and an older page's not replacing it.
   On 2026-11-19 the owner also asked for a master list of every buyer's Costco accounts, new and old, in Hayha's account
   export (`imapUsername, imapPassword, imapProvider, username, password, groupId, id, site, status, cookies`), with each Costco
   batch; it needs this worker to keep every account's password and app password, which the owner declined ("Only the rename
@@ -4229,6 +4266,30 @@ up there"; shown mockups of both, "yes build both as shown"). The owner's files 
   Valor's layout and its null entries, and the used columns. `import-bots.test.mjs` reads either wording of Import's window, and
   `raffle.test.mjs` finds Target Raffle after Backups with Convert bot files between them.
 - Nothing gains a field.
+
+From 1.9.173 the owner's FAFO keeps **a master list per store**: Target's and Pokémon Center's beside Costco's (the owner,
+2026-12-14; the worker section above). Costco's files, words and tests are as they were.
+- **The lists** (`MASTER_LISTS`, `masterList`, `masterPs`: each store's view, last result and errors; `MASTER.view` and the rest
+  stay Costco's through accessors): Costco's Stellar and Hayha; Target's **Stellar** (profiles, `master-target-accounts-stellar.csv`
+  and `-imap-stellar.csv`) and **Valor** (`-profile-valor.json`); Pokémon Center's Stellar and Valor profiles; each with its
+  changes file (`master-<store>-changes.txt`, headed "Target master list changes").
+- **`masterBuild(feed, store)`** takes that store's groups (`masterStoreKey`), its pulls by `masterHash(bid, name, store)`, a
+  backfill's limit there (`maxs`), and gives a slot on Use Assigned Account (its place in `asg`) the account it has now
+  (`feed.assigned`, by buyer and profile), else the one it went out with. Stellar's profiles as `toStellar` writes them (the
+  worker's `stellarFromCsv`), Valor's as `toValor` with ids from each profile's record (`masterUuid("valor|…")`), Target's account
+  list (a line per profile: its store login, or the account it has now) and IMAP list (each inbox once from the groups' `imap`,
+  a Gmail app password in fours). `masterPrev(feed, store)` uses only that store's record (`store` in it; none is Costco's).
+- **Settings → Master list**: a switch (`.seg.mst-stores`, `master-store`, "Costco · N | Target · N | Pokémon Center · N",
+  only when the worker keeps the stores' lists), then "Target's list: N approved slots from B buyers, posted …", when the next
+  one posts, **Post Target's list now**, "Target's files" by bot (minimized as `target:stellar`… in `masterMin`) and "Changes
+  since Target's last list". Each store posts on its own once its slots are quiet (`masterRefresh`: one that just failed goes
+  after the others), `masterPostNow(force, store)` sends `store`, and its errors show under its own switch.
+- **A buyer's FAFO** sends its approved Target and Pokémon Center slots from before too when the worker says `stores` (with each
+  group's `asg` and `imap`, and `stores` counts), and its Submit note says "the slots they've approved".
+- **Tests:** `master-list.test.mjs` (Target's files against the worker's `stellarFromCsv`, Valor's, the account list with an
+  assigned slot's account now, the IMAP list, pulls by store, Pokémon Center's limit, the switch, Post Target's list now, a store
+  posting on its own, a worker from before, a buyer's backfill with its counts; still passes on 1.9.172).
+- Nothing synced gains a field; `masterMin` (this device's) gains the stores' keys.
 
 From 1.9.65, Settings → Web version & sync keeps a vault in step across the
 desktop app, the web version and other computers. The license worker stores

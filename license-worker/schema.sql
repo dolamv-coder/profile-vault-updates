@@ -813,8 +813,18 @@ CREATE TABLE IF NOT EXISTS master_events (
   n        INTEGER NOT NULL
 );
 CREATE INDEX IF NOT EXISTS master_events_at ON master_events (at);
+-- A kept item's slots by store (2026-12-14: Target and Pokémon Center have master lists of their own): a batch's or a
+-- backfill's count at each of costco, target and pokemoncenter. An item from before has none, and counts as Costco's.
+CREATE TABLE IF NOT EXISTS master_item_stores (
+  id    TEXT NOT NULL,
+  store TEXT NOT NULL,
+  slots INTEGER NOT NULL,
+  PRIMARY KEY (id, store)
+);
 -- off ('1' when the owner turned it off), since, since_pub, posted_upto (claimed), posted_ok (posted), posted_at, posted_slots,
 -- posted_buyers.
+-- Costco's keys are these; Target's and Pokémon Center's are the same with ':target' or ':pokemoncenter' after them
+-- (posted_upto:target…, posted_snap:target, posted_snap_pub:target), and since_stores is when their lists began.
 CREATE TABLE IF NOT EXISTS master_state (
   k TEXT PRIMARY KEY,
   v TEXT NOT NULL
