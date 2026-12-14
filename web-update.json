@@ -1,10 +1,10 @@
 {
-  "version": "1.9.172",
-  "url": "index-1.9.172.html",
-  "sha256": "baf67b1c2f03b3d52deb6f369fdb1b802d00e4c6eb903024d4efc8ee4ef27997",
-  "signature": "FIZQP2R3MPXA8wQ/isl7+c+eFofRxZhCQq4mWOfBJLUIY1khSfjF+2mV/LH5H1AWmZzQHk+x5nur0TgSHRudAA==",
+  "version": "1.9.173",
+  "url": "index-1.9.173.html",
+  "sha256": "5f90b225f0f747e7ccae53bdbf6c8d0c9950e088181787e53e684826d1bcfb46",
+  "signature": "jHxRfp7m1OfOhnGprf4LSzaLuD0sOBnX7JKRGONFQ9msa3QTndVRwY+JciCYBmTc8D8UONN/I84Mw6Q1+le6AA==",
   "minAppVersion": "0",
-  "notes": "New in Settings: Convert bot files. Drop in a profile file from StellarAIO, HayhaAIO, Valor, Refract, Hidden AIO, AYCD or Shikari and download it in any of the others, several at once. Nothing is saved to FAFO, and the files hold full card numbers, so delete them once they're in your bot. Import profiles now reads Valor and Refract files too. For premium buyers, Generate has moved to a tab at the top of Profiles.",
+  "notes": "Your seller's master list now covers Target and Pokémon Center too, not just Costco. FAFO sends them a locked copy of your approved slots that are still out at those stores, which only their FAFO can open, and takes a slot off it when you pull it.",
   "installerUrl": "",
-  "publishedAt": "2026-12-14T07:15:34.456Z"
+  "publishedAt": "2026-12-14T22:41:11.470Z"
 }
