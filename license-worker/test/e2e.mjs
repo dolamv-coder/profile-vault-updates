@@ -6149,6 +6149,12 @@ try {
   });
 
   await test("master list: Target's and Pokémon Center's batches (2026-12-14): kept with each store's count, the rows on Use Assigned Account and the inbox access; their own feed, events, pulls and post", async () => {
+    // Requests here come after slow database checks: sent again when an idle connection was closed under them.
+    const slots = (path, key, body) => fetchOnce(BASE + path, { method: body ? "POST" : "GET", headers: { ...(key ? { authorization: "Bearer " + key } : {}), "content-type": "application/json" }, body: body && JSON.stringify(body) });
+    const getAuth = (path, key) => fetchOnce(BASE + path, { headers: { authorization: "Bearer " + key }, cache: "no-store" });
+    const mkStatus = async (key = bobKey, w = true) => { const r = await getAuth("/master/status" + (w ? "?w=1" : ""), key); return r.ok ? r.json() : r.status; };
+    const mkFeed = async (key = bobKey) => { const r = await getAuth("/master/feed", key); return r.ok ? r.json() : r.status; };
+    const approvePost = (link, action = "approve") => fetchOnce(link.split("?")[0], { method: "POST", body: new URLSearchParams({ t: new URL(link).searchParams.get("t"), action }) });
     sqlRun(`INSERT INTO accounts (store, email, email_norm, password, added_at, offer_id) VALUES ('*', 'mk.given1@example.com', 'mk.given1@example.com', 'Mk-Given-1', 1, 'x'), ('*', 'mk.given2@example.com', 'mk.given2@example.com', 'Mk-Given-2', 1, 'x')`);
     const st0 = await mkStatus();
     assert.deepEqual(Object.keys(st0.stores), ["costco", "target", "pokemoncenter"]);
