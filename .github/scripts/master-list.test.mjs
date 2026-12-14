@@ -202,8 +202,7 @@ try {
     await refresh();
     const s = await sec();
     assert.match(s, STORES ? /● On.*Costco's list: nothing posted yet\./ : /● On · nothing posted yet/);
-    assert.match(s, STORES ? /From before the master list ?Waiting on 2 buyers who haven't opened FAFO since: @yuri and @ned\.sample_x\. Their approved slots join the lists the next time they open FAFO\./
-      : /From before the master list ?Waiting on 2 buyers who haven't opened FAFO since: @yuri and @ned\.sample_x\. Their approved Costco slots join the list the next time they open FAFO\./);
+    assert.match(s, /From before the master list ?Waiting on 2 buyers who haven't opened FAFO since: @yuri and @ned\.sample_x\. Their approved Costco slots join the list the next time they open FAFO\./);
     assert.match(s, /Post now.*Turn off/);
     const now = Date.now();
     W.st = statusOf({ pub, now, changedAt: now - 2 * MIN, postedUpTo: now - 30 * MIN, postedAt: now - 29 * MIN, postedSlots: 12, postedBuyers: 3 });
@@ -623,6 +622,14 @@ try {
       assert.equal(F["master-target-accounts-stellar.csv"], "email;password\r\nsam.t1@example.com;Target-Pw-1\r\ngiven.new@example.com;New-Pw\r\ngiven.three@example.com;Three-Pw",
         "a line per profile: its store login, or the seller's account it has now");
       assert.equal(F["master-target-imap-stellar.csv"], "host;email;password;name;status\r\nimap.gmail.com:993;sam.inbox@gmail.com;abcd efgh ijkl mnop;sam.inbox@gmail.com;Ready", "each inbox once");
+      // An inbox at a slot's own address goes only while that slot is in the list.
+      const own = { on: true, pub, store: "target", changedAt: 1, assigned: [], items: [
+        { id: "tb2", kind: "batch", bid: BID_ALEX, label: "@alex.sample", at: 1, sealed: await seal({ v: 1, kind: "batch", groups: [
+          tgt(["t1", "t3"], { logins: "alex.t1@gmail.com:Pw-1\r\nalex.t3@gmail.com:Pw-3", asg: [2, 0], imap: "alex.t1@gmail.com:aaaabbbbccccdddd\r\nalex.t3@gmail.com:eeeeffffgggghhhh" })] }) }] };
+      const imapOf = (o) => o.files.find((f) => f.name === "master-target-imap-stellar.csv").text.split("\r\n").slice(1).map((l) => l.split(";")[1]);
+      assert.deepEqual(imapOf(await ev((f) => window.__t.masterBuild(f, "target"), Object.assign({}, own, { pulls: [] }))), ["alex.t1@gmail.com", "alex.t3@gmail.com"]);
+      const h1 = await ev(([b, n]) => window.__t.masterHash(b, n, "target"), [BID_ALEX, "Sam T1"]);
+      assert.deepEqual(imapOf(await ev((f) => window.__t.masterBuild(f, "target"), Object.assign({}, own, { pulls: [{ bid: BID_ALEX, h: h1, b: "tb2", at: 2 }] }))), ["alex.t3@gmail.com"], "a pulled slot's inbox left out");
       // Built again: the same files (Valor's ids from each profile's record).
       const again = await ev((f) => window.__t.masterBuild(f, "target"), tfeed);
       assert.deepEqual(again.files, out.files);
@@ -653,7 +660,8 @@ try {
       W.st = statusOf({ pub, now, changedAt: now - 30 * MIN, postedUpTo: now - 30 * MIN, postedAt: now - 29 * MIN, postedSlots: 3, postedBuyers: 2,
         stores: { costco: { changedAt: now - 30 * MIN, postedUpTo: now - 30 * MIN, postedAt: now - 29 * MIN, postedSlots: 3, postedBuyers: 2 },
           target: { changedAt: now - 2 * MIN, postedUpTo: 0, postedAt: 0, postedSlots: 0, postedBuyers: 0 },
-          pokemoncenter: { changedAt: 0, postedUpTo: 0, postedAt: 0, postedSlots: 0, postedBuyers: 0 } } });
+          pokemoncenter: { changedAt: 0, postedUpTo: 0, postedAt: 0, postedSlots: 0, postedBuyers: 0 } },
+        waiting: ["@yuri"], waitingBy: { costco: ["@yuri"], target: ["@tina"], pokemoncenter: [] } });
       await ev(() => { window.__t.MASTER.store = "costco"; });
       await refresh();
       const seg = await page.$$eval('#s-master [data-act="master-store"]', (els) => els.map((e) => [e.textContent.trim(), e.getAttribute("aria-pressed")]));
@@ -665,6 +673,8 @@ try {
       assert.match(s, /Target's list: nothing posted yet\. Changes since: posts at .* if nothing else changes\. Post Target's list now/);
       assert.match(s, /Target's files as it is now, not posted yet .*Stellar 3 files · 3 profiles master-target-profile-stellar\.json Profiles .*master-target-accounts-stellar\.csv .*master-target-imap-stellar\.csv .*Valor 1 file · 3 profiles master-target-profile-valor\.json Profiles/);
       assert.match(s, /Changes since Target's last list since the last list · these go with the next one/);
+      assert.match(s, /Waiting on 1 buyer who hasn't opened FAFO since: @tina\. Their approved Target slots join the list the next time they open FAFO\./, "Target's own waiting");
+      assert.doesNotMatch(s, /@yuri/);
       assert.equal(await page.$eval('#s-master [data-act="master-store"][data-id="target"]', (e) => e.getAttribute("aria-pressed")), "true");
       // Minimized on its own: Costco's sections stay as they were.
       await page.click('#s-master [data-act="master-fold"][data-id="target:valor"]');
@@ -796,12 +806,15 @@ try {
       persist();
     });
     const n = W.bfPosts.length;
-    W.bf = { on: true, pub: ownerPub, keyId: "ABCD-1234", have: ["batch1"], sig: "", stores: true };
+    // batch2 is in Costco's list (kept before Target's lists began, Costco's slots only), not Target's: Target's T1 goes.
+    W.bf = { on: true, pub: ownerPub, keyId: "ABCD-1234", have: ["batch1", "batch2"], haveBy: { costco: ["batch1", "batch2"], target: ["batch1"], pokemoncenter: [] }, sig: "", stores: true };
     await ev(() => window.__t.masterBackfill());
     await page.waitForFunction(() => !window.__t.MASTERB.busy);
     assert.equal(W.bfPosts.length, n + 1);
     const b = W.bfPosts[n];
     assert.deepEqual([b.slots, b.stores], [2, { costco: 0, target: 2, pokemoncenter: 0 }]);
+    assert.deepEqual(Object.keys(b.sigs), ["costco", "target", "pokemoncenter"]);
+    assert.ok(Object.values(b.sigs).every((x) => /^[a-z0-9]{1,24}$/.test(x)));
     const open = await openSealed(b.sealed);
     assert.equal(open.groups.length, 1);
     const g = open.groups[0];
@@ -812,7 +825,27 @@ try {
     assert.equal(g.logins, "sam.t1@example.com:Pw-T1");
     assert.equal(g.imap, "sam.inbox@gmail.com:abcdefghijklmnop");
     assert.ok(!JSON.stringify(b).includes("abcdefghijklmnop"), "sealed");
-    await ev(() => { const { S, persist } = window.__t; S.slots = S.slots.filter((k) => k !== "pT2@target"); delete S.subs["pT2@target"]; S.profiles = S.profiles.filter((p) => p.id !== "pT2"); persist(); });
+    // The same slots with an older FAFO's list (no stores) in the worker: the signature says each store's counts go now.
+    // A Pokémon Center twin with the same name (Duplicate for another store) keeps its own batch.
+    await ev(() => {
+      const { S, persist } = window.__t;
+      const t2 = S.profiles.find((p) => p.id === "pT2");
+      S.profiles.push(Object.assign({}, t2, { id: "pT2.pc", stores: [{ store: "pokemoncenter", storeName: "", mode: "seller", loginId: null, email: "", verified: false }] }));
+      S.slots = S.slots.concat("pT2.pc@pokemoncenter");
+      S.subs["pT2.pc@pokemoncenter"] = { at: Date.now() - 86400000, to: "CSV", batch: "batch6", okAt: Date.now() - 86400000 };
+      persist();
+    });
+    W.bf.sig = b.sig;
+    await ev(() => window.__t.masterBackfill());
+    await page.waitForFunction(() => !window.__t.MASTERB.busy);
+    assert.equal(W.bfPosts.length, n + 2);
+    const b2 = W.bfPosts[n + 1];
+    assert.deepEqual(b2.stores, { costco: 0, target: 2, pokemoncenter: 1 });
+    assert.equal(b2.sigs.target, b.sigs.target, "Target's slots didn't change: its signature is the same");
+    assert.notEqual(b2.sigs.pokemoncenter, b.sigs.pokemoncenter);
+    const g2 = (await openSealed(b2.sealed)).groups;
+    assert.deepEqual(Object.fromEntries(g2.map((x) => [x.storeKey, x.bats])), { target: ["batch2", "batch5"], pokemoncenter: ["batch6"] }, "each its own batch, though the names are the same");
+    await ev(() => { const { S, persist } = window.__t; S.slots = S.slots.filter((k) => k !== "pT2@target" && k !== "pT2.pc@pokemoncenter"); delete S.subs["pT2@target"]; delete S.subs["pT2.pc@pokemoncenter"]; S.profiles = S.profiles.filter((p) => p.id !== "pT2" && p.id !== "pT2.pc"); persist(); });
     W.bf = { on: true, pub: ownerPub, keyId: "ABCD-1234", have: ["batch1"], sig: "" };
   });
 

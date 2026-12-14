@@ -819,6 +819,7 @@ CREATE TABLE IF NOT EXISTS master_item_stores (
   id    TEXT NOT NULL,
   store TEXT NOT NULL,
   slots INTEGER NOT NULL,
+  sig   TEXT NOT NULL DEFAULT '',   -- a backfill's: that store's slots' signature, as its page made it ('' for a batch)
   PRIMARY KEY (id, store)
 );
 -- off ('1' when the owner turned it off), since, since_pub, posted_upto (claimed), posted_ok (posted), posted_at, posted_slots,

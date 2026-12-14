@@ -301,8 +301,9 @@ The release feed for installed copies of Orbit. It is not the full source tree.
   - **Pulls** (`masterPulled`): each store's own event, and a Target or Pokémon Center slot's hash is of the license's first 16
     hex, the store and the name (`masterPullHash(hash, profile, store)`; Costco's as before).
   - **Status** adds `stores: {costco, target, pokemoncenter: {changedAt, postedUpTo, postedAt, postedSlots, postedBuyers}}`
-    (Costco's still at the top); `waiting` names buyers with Target's or Pokémon Center's approved batches from before
-    `since_stores` whose FAFO hasn't sent a backfill with store rows.
+    (Costco's still at the top) and, with `?w=1`, `waitingBy` (`masterWaiting(env, store, …)`, each list's own: Target's or
+    Pokémon Center's names buyers with that store's approved batches from before `since_stores` and no backfill with that
+    store's row); `waiting` stays Costco's alone, as pages 1.9.171 and 1.9.172 show it, and each store's post names its own.
   - **Feed** `?store=` (400 for another; none is Costco's): only the items with slots at that store (one with no store rows is
     Costco's), that store's `changedAt` and record (`posted_snap:<store>`), each backfill's `max` at that store and `maxs`
     (every store's), and for Target and Pokémon Center `assigned` [{bid, p, e, pw}]: the account each slot on Use Assigned
@@ -314,8 +315,11 @@ The release feed for installed copies of Orbit. It is not the full source tree.
     Costco's six as before): its own claim, record and message, "📋 **Target master list** · **N approved slots** from **B
     buyers**", with that store's events ("reassigned" too) and its changes file.
   - **Backfills** take `stores: {costco, target, pokemoncenter}` (whole numbers that add up to `slots`, else 400; GET answers
-    `stores: true` for page 1.9.173 to send them) and write each store's row and event (`backfill:<store>`) for the stores that
-    changed; one with no `stores` (a page before 1.9.173) for a vault whose row has store rows answers `{ok, same}` and changes
+    `stores: true` for page 1.9.173 to send them, and `haveBy`, the batches each store's list has: a batch kept before 2026-12-14
+    has no store rows and only its Costco slots kept, so it's in Costco's alone and its other stores' slots go as from before)
+    and `sigs` (each store's slots' signature, kept in the row's `sig`), and write each store's row and an event
+    (`backfill:<store>`) only for a store whose signature or count changed (with no signature before, any with slots now or
+    before). The 40 a day count requests (distinct times), not events; one with no `stores` (a page before 1.9.173) for a vault whose row has store rows answers `{ok, same}` and changes
     nothing, so an older device can't take a newer one's Target slots away. A backfill that goes (`masterDropStale`) writes each
     store's event (`masterGoneEvents`). Off deletes `master_item_stores` and every `posted_snap%`.
   - `e2e.mjs`: a Target and Pokémon Center batch kept with its counts, `asg`, inbox access and logins; approved as their change,
@@ -4285,7 +4289,13 @@ From 1.9.173 the owner's FAFO keeps **a master list per store**: Target's and Po
   since Target's last list". Each store posts on its own once its slots are quiet (`masterRefresh`: one that just failed goes
   after the others), `masterPostNow(force, store)` sends `store`, and its errors show under its own switch.
 - **A buyer's FAFO** sends its approved Target and Pokémon Center slots from before too when the worker says `stores` (with each
-  group's `asg` and `imap`, and `stores` counts), and its Submit note says "the slots they've approved".
+  group's `asg` and `imap`, `stores` counts and each store's `sigs`; a slot left out only when its batch is in that store's
+  `haveBy`; the batch each went out in by store and name, as a Target and a Pokémon Center profile can share a name; and the
+  signature takes in the counts, so a vault whose list is what its older FAFO sent still sends them once), and its Submit note
+  says "the slots they've approved".
+- **Target's IMAP list** has only the inboxes of slots still in the list: a group's line whose mailbox (`mailboxKey`) is a kept
+  slot's email or store login, or none of the group's slots' (an inbox at another address) while one of them is kept.
+- **Waiting:** Settings names the store's own (`waitingBy`; Costco's from `waiting` with a worker from before).
 - **Tests:** `master-list.test.mjs` (Target's files against the worker's `stellarFromCsv`, Valor's, the account list with an
   assigned slot's account now, the IMAP list, pulls by store, Pokémon Center's limit, the switch, Post Target's list now, a store
   posting on its own, a worker from before, a buyer's backfill with its counts; still passes on 1.9.172).
