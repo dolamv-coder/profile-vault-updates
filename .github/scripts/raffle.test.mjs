@@ -1376,10 +1376,11 @@ try {
     await ev(() => Object.assign(window.__t.RAFFLE_HOOK, { known: false, askedAt: 0 }));   // as at unlock: not asked yet
     await page.click('#side [data-id="settings-view"]');
     await page.waitForSelector("#s-raffle");
-    const links = await page.$$eval(".set-nav .set-link", (l) => l.map((b) => b.dataset.id || b.textContent));
+    // After Backups, or from 1.9.172 after Convert bot files, which follows Backups.
+    const links = (await page.$$eval(".set-nav .set-link", (l) => l.map((b) => b.dataset.id || b.textContent))).filter((x) => x !== "s-convert");
     assert.equal(links[links.indexOf("s-data") + 1], "s-raffle");
     assert.equal(await text('[data-act="set-jump"][data-id="s-raffle"]'), "Target Raffle");
-    const order = await page.$$eval(".set-body > section", (l) => l.map((s) => s.id));
+    const order = (await page.$$eval(".set-body > section", (l) => l.map((s) => s.id))).filter((x) => x !== "s-convert");
     assert.equal(order[order.indexOf("s-data") + 1], "s-raffle");
     assert.equal(await text("#s-raffle .rf-hook-state"), "Checking…");
     await until(async () => (await text("#s-raffle .rf-hook-state")) === "Off", "the answer");
