@@ -7488,7 +7488,7 @@ async function masterWaiting(env, store, since, owner, pub, since2) {
   const { results } = await env.DB.prepare(`SELECT s.key_hash, MAX(s.username) AS username, MAX(s.name) AS name, MAX(s.key_last4) AS key_last4
     FROM submission_reviews r JOIN submissions s ON s.id = r.id
     WHERE r.status = 'approved' AND r.key_hash <> ?2 AND ${sql}
-    GROUP BY s.key_hash LIMIT 50`).bind(Number(since), owner || "", pub || "", Number(since2 || since), "%" + (MASTER_STORE_NAMES[store] || store) + "%", store).all();
+    GROUP BY s.key_hash LIMIT 50`).bind(...[Number(since), owner || "", pub || ""].concat(store === "costco" ? [] : [Number(since2 || since), "%" + (MASTER_STORE_NAMES[store] || store) + "%", store])).all();
   return results.map((x) => sentBy(x.username, x.name, x.key_last4).bold || `license …${x.key_last4}`);
 }
 async function masterStatusGet(request, env) {
