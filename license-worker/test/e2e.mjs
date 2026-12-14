@@ -6247,6 +6247,8 @@ try {
     assert.ok(webhookPosts.at(-1).content.startsWith("📋 **Pokémon Center master list** · **1 approved slot** from **1 buyer**"), webhookPosts.at(-1).content);
     // A Reassign of an assigned Target account: Target's list changes, and its feed has the new account.
     await new Promise((ok) => setTimeout(ok, 5));
+    // The list's link again (a test above let it expire).
+    approvalSql(`UPDATE account_lists SET created_at = ${Date.now()} WHERE id = '${new URL(lsLink).pathname.split("/").pop()}'`);
     await reassignTo(given, { how: "list", old: "free" });
     const now = masterFor("Mia T2")[0];
     assert.notEqual(now.email_norm, given.email_norm);
