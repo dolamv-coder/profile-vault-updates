@@ -24219,8 +24219,8 @@ function masterSectionHTML(){
     last && last.unread ? `<p class="set-note">${plural(last.unread, "batch", "batches")} couldn't be opened with this FAFO's key and ${last.unread === 1 ? "isn't" : "aren't"} in the list.</p>` : "",
     last && last.noHost ? `<p class="set-note">${plural(last.noHost, "inbox", "inboxes")} on a mail server FAFO doesn't know ${last.noHost === 1 ? "isn't" : "aren't"} in Stellar's IMAP list${store === "costco" ? ` (${last.noHost === 1 ? "it's" : "they're"} in Hayha's logins)` : ""}.</p>` : "",
     last && last.over ? `<p class="set-note">${plural(last.over, "slot")} a buyer's FAFO sent from before ${last.over === 1 ? "was" : "were"} over their ${L.name} slot limit and left out.</p>` : ""].join("");
-  return lead + `<p class="set-note"><span style="color:var(--ok)">●</span> On</p>${before}${seg}
-    <p class="set-note" style="margin-top:6px">${posted}${due} <button class="link" data-act="master-post" data-id="${store}" ${MASTER.busy ? "disabled" : ""}>Post ${esc(L.name)}'s list now</button></p>${notes}${masterFilesHTML(store)}
+  return lead + `<p class="set-note"><span style="color:var(--ok)">●</span> On</p>${seg}
+    <p class="set-note" style="margin-top:6px">${posted}${due} <button class="link" data-act="master-post" data-id="${store}" ${MASTER.busy ? "disabled" : ""}>Post ${esc(L.name)}'s list now</button></p>${before}${notes}${masterFilesHTML(store)}
     <div class="set-actions"><button class="btn btn-primary" data-act="master-post" data-id="${store}" ${MASTER.busy ? "disabled" : ""}>${busyHere ? "Posting…" : "Post now"}</button><button class="btn" data-act="master-off">Turn off</button></div>` + foot;
 }
 // The list's files by bot, each minimized or not (masterMin, this device's; Costco's by "stellar" and "hayha", the others by
