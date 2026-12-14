@@ -205,7 +205,7 @@ try {
       assert.deepEqual(v, w, fmt);
     }
     const bad = await ev(() => { try { window.__t.jsonToFlat('{"x":1}'); return ""; } catch (e) { return e.message; } });
-    assert.equal(bad, "Expected AYCD, Stellar or Hayha profiles, or a FAFO export.");
+    assert.ok(["Expected AYCD, Stellar or Hayha profiles, or a FAFO export.", "Expected AYCD, Stellar, Hayha, Valor or Refract profiles, or a FAFO export."].includes(bad), bad);   // 1.9.172 names Valor and Refract
   });
 
   await test("the Import window: its words, a .Hayha file (with a byte order mark), Costco picked, linked to store logins by email", async () => {
@@ -217,10 +217,14 @@ try {
     });
     await page.waitForSelector("#layers .layer:not([inert]) #im-dz");
     const intro = await page.$eval("#layers .layer:not([inert]) .panel-body p", (e) => e.textContent.replace(/\s+/g, " ").trim());
-    assert.equal(intro, "CSV (Google Sheets export), AYCD, Stellar or Hayha files, a FAFO or Orbit export, or codes people sent you. Cards and logins you already have are reused; each profile gets addresses of its own.");
-    assert.equal(await text("#im-dz .dz-sub"), ".csv, .json and .Hayha (AYCD, Stellar, Hayha, FAFO or Orbit), or .txt codes people sent you");
+    // 1.9.172 names Valor, Refract, Hidden and Shikari too (the converter's readers), by the page's own wording.
+    const V172 = /Valor or Refract profiles/.test(HTML);
+    assert.equal(intro, V172 ? "CSV (Google Sheets or Shikari), AYCD, Hidden, Stellar, Hayha, Valor or Refract files, a FAFO or Orbit export, or codes people sent you. Cards and logins you already have are reused; each profile gets addresses of its own."
+      : "CSV (Google Sheets export), AYCD, Stellar or Hayha files, a FAFO or Orbit export, or codes people sent you. Cards and logins you already have are reused; each profile gets addresses of its own.");
+    assert.equal(await text("#im-dz .dz-sub"), V172 ? ".csv, .json and .Hayha (AYCD, Hidden, Stellar, Hayha, Valor, Refract, Shikari, FAFO or Orbit), or .txt codes people sent you"
+      : ".csv, .json and .Hayha (AYCD, Stellar, Hayha, FAFO or Orbit), or .txt codes people sent you");
     assert.ok((await page.$eval("#im-file", (e) => e.accept)).split(",").includes(".Hayha"));
-    assert.equal(await page.$eval("#im-text", (e) => e.placeholder), "PVSUB1.…, AYCD, Stellar or Hayha JSON, or CSV with a header row");
+    assert.equal(await page.$eval("#im-text", (e) => e.placeholder), V172 ? "PVSUB1.…, AYCD, Stellar, Hayha, Valor or Refract JSON, or CSV with a header row" : "PVSUB1.…, AYCD, Stellar or Hayha JSON, or CSV with a header row");
     const two = JSON.stringify(JSON.parse(src.hayha).filter((x) => x.name === "Sam Amex" || x.name === "Casey Canada"), null, 2);
     await page.setInputFiles("#im-file", { name: "sam_sample-costco-profile-hayha.Hayha", mimeType: "application/octet-stream", buffer: Buffer.from("\uFEFF" + two, "utf8") });
     await page.waitForFunction(() => /from Hayha file/.test(document.querySelector("#im-sum").textContent));

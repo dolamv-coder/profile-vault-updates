@@ -4181,6 +4181,55 @@ the channel (the owner, 2026-12-12; the worker section above has its side). Buil
 - `subs` entries gain `pn`, which 1.9.112 syncs as it is; settings gain `masterMin` (this device only); `MASTER` and `MASTERB` are
   in memory.
 
+From 1.9.172 Settings has **Convert bot files**, and **Generate is a tab of Profiles** (the owner, 2026-12-13, with an export from
+Hidden AIO, Refract, Shikari, StellarAIO and Valor and a screenshot of the sidebar's Generate: "learn all these bot format. 1 -
+create a format converter from one bot to another. for now put it in Settings 2 - move "generate" into Profiles, put it somewhere
+up there"; shown mockups of both, "yes build both as shown"). The owner's files hold a real person's details: never in this repo.
+- **What the files showed:** checked outside the repo, each of the five reads as the same profile (Shikari has no name on card)
+  and FAFO writes each back byte for byte (random ids and times aside), so 1.9.131's, 1.9.132's and 1.9.150's writers were already
+  right; FAFO only couldn't read Valor, Refract or Shikari, and took Hidden's for AYCD's.
+- **New readers** (beside `stellarToFlat`): `valorToFlat` (an object keyed by ids, or a list; `isValorRow` by what only Valor
+  writes, its card's `expiration` or its shipping's `addressLine1`, as FAFO's own export also has `card` and
+  `billingSameAsShipping`; null entries passed over; its card number in fours, its expiry MM/YY, its state written out) and `refractToFlat` (`isRefractRow`:
+  `payment.num` or `oneTimeUse`; billing to the shipping address has no address, `sameAsShipping`; the phone on the address).
+  `jsonToFlat` names them "Valor file" and "Refract file"; `csvToFlat` names a CSV with exactly Shikari's columns (`SLOT_COLS`)
+  "Shikari CSV" and AYCD's Google Sheet's (`GSHEET_COLS`) "Google Sheet CSV" (they were "FAFO CSV" and "CSV"), and reads Only one
+  checkout and the size from columns named so (counted as used, not under Import's Columns not used). `aycdToFlat` keeps `onlyCheckoutOnce` and FAFO's AYCD `size`. So Import profiles
+  reads all of them too, and its window names them ("CSV (Google Sheets or Shikari), AYCD, Hidden, Stellar, Hayha, Valor or
+  Refract files…", ".csv, .json and .Hayha (AYCD, Hidden, Stellar, Hayha, Valor, Refract, Shikari, FAFO or Orbit)…", "Expected
+  AYCD, Stellar, Hayha, Valor or Refract profiles, or a FAFO export.").
+- **Normalized as Import does:** `importAddr` and `importCard` (planImport's `readAddr` and `readCard`, now top level: country and
+  state codes, the card's digits, a 4-digit year, a 2-digit month), then `addrOut` and `cardOut`, as `flatProfile` gives Export
+  profiles (`convNorm`), so a converted file is byte for byte what FAFO's export of those profiles writes, but what the source
+  has no place for: the phone as typed (AYCD and FAFO CSV keep it; the others write digits), Only one checkout (none in Shikari
+  or FAFO CSV), the name on card (none in Shikari: the billing name), groups, sizes and store logins.
+- **The section** (`convSectionHTML`, `#s-convert`, after Backups, with "Convert bot files" in Settings' menu): a file box (drop,
+  click, Enter or Space; `#cv-file` takes .json, .csv, .txt and .Hayha; 20 MB at most, read by `readTextFile`), then "Read as
+  **StellarAIO** · 4 profiles: Sam T1, Alex T1, Casey C1 and 1 more" with Choose another file and Clear, or why it couldn't be read
+  (`convRead`: empty, not JSON, a code someone sent, no address or card columns, no profiles); Paste text instead (a window with a
+  box); Convert to, a box per format of Export profiles but FAFO backup (JSON), the file's own greyed as "this file's format" (AYCD's
+  layout is AYCD with FAFO's `size` or `profileGroup`, Hidden AIO with `notes`, else neither is greyed: "Hidden AIO or AYCD"); the
+  note (`convNote`: "2 files: HayhaAIO 2.0 and Valor. They hold full card numbers and CVVs…", then `exportNotes`' Valor, Stellar and
+  Excel lines); Copy (one format only) and Download or "Download N files", each `converted-<date>-…` (Export's names), one after
+  another as Export profiles saves them. `paintConv` draws only the section again, keeping the keyboard's focus. The file
+  picker (`convChoose`) sets the input's own `onchange` first, as Settings can draw itself again while the picker is open (a sync
+  round), and a replaced input's event never reaches the document. What was read
+  (`CONV`, with full card numbers) and the picks (`CONV_PICKS`) are in memory only, and `lock()` drops them.
+- **Generate** (still premium only, `canGenerate`): not in the sidebar or the phone's tabs any more; Profiles and Generate are tabs at
+  the top of both pages (`profTabsHTML`, `.ptabs`, with their counts; none without premium), and the sidebar's and phone's Profiles
+  are marked current while Generate shows. A premium answer that changes redraws Profiles too (`premiumApply`), so the tabs come
+  and go with it. The mockup's "Generate is for premium buyers only, as now" isn't on the page (buyers
+  would read it).
+- **Tests:** `convert.test.mjs` (in CI after the master list's; it fails if the newest page has no `convRead`) runs the page in
+  Chromium: every format Export profiles writes read back as itself and written as every other byte for byte but for what the source
+  can't hold, one profile in each bot's own layout (sample data, as the owner's files are laid out) read and written back as itself,
+  FAFO's JSON not taken for Valor, AYCD and Hidden told apart, the errors, the section (the file box, Read as, greyed source, picks,
+  note, Copy, Download 2 files' names and text, another file, Paste, a file it can't read, Clear and the focus, a lock, a phone), and
+  the Generate tabs with and without premium (and premium changing while Profiles shows), a file picked while Settings redraws,
+  Valor's layout and its null entries, and the used columns. `import-bots.test.mjs` reads either wording of Import's window, and
+  `raffle.test.mjs` finds Target Raffle after Backups with Convert bot files between them.
+- Nothing gains a field.
+
 From 1.9.65, Settings → Web version & sync keeps a vault in step across the
 desktop app, the web version and other computers. The license worker stores
 one copy per license (`/vault`, D1 `vaults` and `vault_chunks`), sealed in the
