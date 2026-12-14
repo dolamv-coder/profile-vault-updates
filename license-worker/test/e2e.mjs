@@ -6184,10 +6184,17 @@ try {
     const hb = (await (await getAuth("/master/backfill?v=vaultone1", miaKey)).json()).haveBy;
     assert.ok(hb.target.includes(id) && hb.pokemoncenter.includes(id) && !hb.costco.includes(id), JSON.stringify(hb));
     assert.ok(hb.costco.includes(mkBatchA) && !hb.target.includes(mkBatchA));
-    // Who each list waits on.
+    // Who each list waits on: with Target's and Pokémon Center's lists begun after this batch, mia (whose FAFO has sent only
+    // Costco-only lists from before) is waited on for those two, not Costco.
     const w = await mkStatus();
     assert.deepEqual(Object.keys(w.waitingBy), ["costco", "target", "pokemoncenter"]);
     assert.deepEqual(w.waiting, w.waitingBy.costco, "Costco's, as pages 1.9.171 and 1.9.172 read it");
+    const sinceStores = dbRows("SELECT v FROM master_state WHERE k = 'since_stores'")[0].v;
+    approvalSql(`UPDATE master_state SET v = '${Date.now() + 1000}' WHERE k = 'since_stores'`);
+    const w2 = await mkStatus();
+    assert.ok(w2.waitingBy.target.includes("@mia") && w2.waitingBy.pokemoncenter.includes("@mia"), JSON.stringify(w2.waitingBy));
+    assert.ok(!w2.waitingBy.costco.includes("@mia") && !w2.waiting.includes("@mia"), "not Costco's: her FAFO sent Costco's");
+    approvalSql(`UPDATE master_state SET v = '${sinceStores}' WHERE k = 'since_stores'`);
     assert.deepEqual(dbRows(`SELECT kind FROM master_events WHERE id IN ('approve:target:${id}', 'approve:pokemoncenter:${id}', 'approve:${id}') ORDER BY kind`).map((x) => x.kind), ["approve:pokemoncenter", "approve:target"]);
     // Each store's feed: only its own items; Target's with the account each slot on Use Assigned Account has now.
     const feedOf = async (st) => (await getAuth("/master/feed?store=" + st, bobKey)).json();
@@ -6224,7 +6231,7 @@ try {
     assert.equal(r.posted, true, JSON.stringify(r));
     const m = webhookPosts.slice(before).at(-1);
     assert.ok(m.content.startsWith("📋 **Target master list** · **1 approved slot** from **1 buyer**"), m.content);
-    assert.match(m.content, /\*\*@mia\*\* approved 2/); assert.match(m.content, /\*\*@mia\*\* pulled 1/);
+    assert.match(m.content, /\*\*@mia\*\* approved 2/); assert.match(m.content, /\*\*@mia\*\* pulled 2/, "Mia One's pull above and Mia T1's");
     assert.match(m.content, /master-target-changes\.txt/);
     assert.ok(!m.content.includes("Costco"), m.content);
     assert.deepEqual(m.files.map((f) => f.name), tfiles.map((f) => f.name), "in a fixed order");
@@ -6277,6 +6284,22 @@ try {
     const old = await (await slots("/master/backfill", miaKey, { ...bfBody, sig: "old1", slots: 0, sealed: await mkSeal({ v: 1, kind: "backfill", groups: [] }) })).json();
     assert.equal(old.same, true, "an older page's Costco-only list doesn't replace a newer page's");
     assert.equal(dbRows(`SELECT slots FROM master_item_stores WHERE id = '${bfId}' AND store = 'target'`)[0].slots, 1);
+    // A backfill with store rows ends the wait for those stores.
+    approvalSql(`UPDATE master_state SET v = '${Date.now() + 1000}' WHERE k = 'since_stores'`);
+    const w3 = await mkStatus();
+    assert.ok(!w3.waitingBy.target.includes("@mia") && !w3.waitingBy.pokemoncenter.includes("@mia"), JSON.stringify(w3.waitingBy));
+    approvalSql(`UPDATE master_state SET v = '${sinceStores}' WHERE k = 'since_stores'`);
+    // 40 requests a day, however many stores each changes (one writes an event per store, at one time).
+    const done = dbRows(`SELECT COUNT(DISTINCT at) AS n FROM master_events WHERE key_hash = '${miaHash}' AND (kind IN ('backfill', 'heard') OR kind LIKE 'backfill:%') AND at > ${Date.now() - 86400000}`)[0].n;
+    assert.ok(done < 40, "room left: " + done);
+    for (let i = done; i < 40; i++) {
+      await new Promise((ok) => setTimeout(ok, 3));
+      const r = await slots("/master/backfill", miaKey, { ...bfBody, sig: "lim" + i, slots: 3, stores: { costco: 1, target: 1, pokemoncenter: 1 }, sigs: { costco: "c" + i, target: "t" + i, pokemoncenter: "p" + i } });
+      assert.equal(r.status, 200, "request " + (i + 1));
+    }
+    await new Promise((ok) => setTimeout(ok, 3));
+    assert.equal((await slots("/master/backfill", miaKey, { ...bfBody, sig: "lim99", slots: 3, stores: { costco: 1, target: 1, pokemoncenter: 1 }, sigs: { costco: "c99", target: "t99", pokemoncenter: "p99" } })).status, 429);
+    assert.ok(evN("backfill:target") - t0 >= 40 - done, "three stores' events for each");
   });
   await test("master list: off keeps nothing (the sealed rows go) and stops keeping batches; on again starts over", async () => {
     assert.equal((await slots("/master/on", bobKey, { on: "no" })).status, 400);

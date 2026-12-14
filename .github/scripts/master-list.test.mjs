@@ -630,6 +630,19 @@ try {
       assert.deepEqual(imapOf(await ev((f) => window.__t.masterBuild(f, "target"), Object.assign({}, own, { pulls: [] }))), ["alex.t1@gmail.com", "alex.t3@gmail.com"]);
       const h1 = await ev(([b, n]) => window.__t.masterHash(b, n, "target"), [BID_ALEX, "Sam T1"]);
       assert.deepEqual(imapOf(await ev((f) => window.__t.masterBuild(f, "target"), Object.assign({}, own, { pulls: [{ bid: BID_ALEX, h: h1, b: "tb2", at: 2 }] }))), ["alex.t3@gmail.com"], "a pulled slot's inbox left out");
+      // An inbox at another address (none of the group's slots' own) goes while one of the group's slots is in the list.
+      const other = Object.assign({}, own, { items: [{ id: "tb3", kind: "batch", bid: BID_ALEX, label: "@alex.sample", at: 1, sealed: await seal({ v: 1, kind: "batch", groups: [
+        tgt(["t1", "t3"], { logins: "alex.t1@example.com:Pw-1\r\nalex.t3@example.com:Pw-3", asg: [2, 0], imap: "alex.shared@yahoo.com:yahooapppassword1" })] }) }] });
+      const ho = async (names) => Promise.all(names.map((n) => ev(([b, x]) => window.__t.masterHash(b, x, "target"), [BID_ALEX, n])));
+      const [hA, hB] = await ho(["Sam T1", "Sam T3"]);
+      assert.deepEqual(imapOf(await ev((f) => window.__t.masterBuild(f, "target"), Object.assign({}, other, { pulls: [{ bid: BID_ALEX, h: hA, b: "tb3", at: 2 }] }))), ["alex.shared@yahoo.com"], "one slot left");
+      assert.deepEqual(imapOf(await ev((f) => window.__t.masterBuild(f, "target"), Object.assign({}, other, { pulls: [{ bid: BID_ALEX, h: hA, b: "tb3", at: 2 }, { bid: BID_ALEX, h: hB, b: "tb3", at: 2 }] }))), [], "every slot pulled: none");
+      // A slot sent from before on Use Assigned Account, renamed since: its account by the name it went out under.
+      const renamed = await ev((f) => window.__t.masterBuild(f, "target"), { on: true, pub, store: "target", changedAt: 1, pulls: [], items: [
+        { id: "bf:r", kind: "backfill", bid: BID_ALEX, label: "@alex.sample", at: 1, maxs: { costco: 20, target: 20, pokemoncenter: 20 },
+          sealed: await seal({ v: 1, kind: "backfill", groups: [tgt(["t2"], { logins: "", asg: [0, 1], imap: "", pns: ["Sam T2 old name"] })] }) }],
+        assigned: [{ bid: BID_ALEX, p: "sam t2 old name", e: "given.alex@example.com", pw: "Alex-Given" }] });
+      assert.equal(renamed.files.find((f) => f.name === "master-target-accounts-stellar.csv").text, "email;password\r\ngiven.alex@example.com;Alex-Given");
       // Built again: the same files (Valor's ids from each profile's record).
       const again = await ev((f) => window.__t.masterBuild(f, "target"), tfeed);
       assert.deepEqual(again.files, out.files);
@@ -675,6 +688,14 @@ try {
       assert.match(s, /Changes since Target's last list since the last list · these go with the next one/);
       assert.match(s, /Waiting on 1 buyer who hasn't opened FAFO since: @tina\. Their approved Target slots join the list the next time they open FAFO\./, "Target's own waiting");
       assert.doesNotMatch(s, /@yuri/);
+      // A status without who's waiting (asked without ?w=1) keeps each store's from the last one that had them.
+      W.st = Object.assign({}, W.st); delete W.st.waiting; delete W.st.waitingBy;
+      await ev(() => { window.__t.MASTER.wAt = Date.now(); window.__t.UI.view = "x"; });
+      await refresh();
+      await ev(() => { window.__t.UI.view = "settings-view"; window.__t.renderMain(); });
+      await page.waitForSelector("#s-master");
+      assert.match(await page.$eval("#s-master", (e) => e.innerText.replace(/\s+/g, " ")), /Waiting on 1 buyer who hasn't opened FAFO since: @tina\./);
+      W.st.waiting = ["@yuri"]; W.st.waitingBy = { costco: ["@yuri"], target: ["@tina"], pokemoncenter: [] };
       assert.equal(await page.$eval('#s-master [data-act="master-store"][data-id="target"]', (e) => e.getAttribute("aria-pressed")), "true");
       // Minimized on its own: Costco's sections stay as they were.
       await page.click('#s-master [data-act="master-fold"][data-id="target:valor"]');
@@ -822,6 +843,7 @@ try {
     assert.deepEqual(g.csv.split("\r\n").slice(1).map((l) => l.split(",")[0]), ["Sam T1", "Sam T2"], "its own login first, then Use Assigned Account");
     assert.deepEqual(g.bats, ["batch2", "batch5"]);
     assert.deepEqual(g.asg, [1, 1], "the second row is on Use Assigned Account");
+    assert.deepEqual(g.pns, ["Sam T1", "Sam T2"], "the names they went out under");
     assert.equal(g.logins, "sam.t1@example.com:Pw-T1");
     assert.equal(g.imap, "sam.inbox@gmail.com:abcdefghijklmnop");
     assert.ok(!JSON.stringify(b).includes("abcdefghijklmnop"), "sealed");

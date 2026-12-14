@@ -23873,7 +23873,7 @@ async function masterBuild(feed, store){
       const rows = parseCSV(String(g.csv || "")), head = (rows.shift() || []).map((h) => String(h).trim());
       const lines = String(g.logins || "").split(/\r?\n/).filter((l) => l.trim());
       const aycd = Array.isArray(g.aycd) ? g.aycd : null, bats = Array.isArray(g.bats) ? g.bats : [];
-      const asg = Array.isArray(g.asg) && g.asg.length === 2 ? g.asg.map((x) => Math.max(0, +x || 0)) : [0, 0];
+      const asg = Array.isArray(g.asg) && g.asg.length === 2 ? g.asg.map((x) => Math.max(0, +x || 0)) : [0, 0], pns = Array.isArray(g.pns) ? g.pns : [];
       // Its inbox access, a line per inbox (no row number): kept with the group, and given to the list only for its slots
       // still there (below).
       const gi = imaps.length;
@@ -23893,7 +23893,9 @@ async function masterBuild(feed, store){
         const key = it.bid + "|" + masterNorm(name), prev = slots.get(key);
         if (prev && prev.at > it.at) continue;
         // On Use Assigned Account (its place among the rows): the account it has now, else the one it went out with.
-        const assigned = !co && i >= asg[0] && i < asg[0] + asg[1], now = assigned ? acct.get(it.bid + "|" + masterNorm(name)) : null;
+        // By the name it went out under (a backfill's renamed slot), else its name, as the worker keeps it (its first 80).
+        const ak = (n) => it.bid + "|" + masterNorm(String(n || "").slice(0, 80));
+        const assigned = !co && i >= asg[0] && i < asg[0] + asg[1], now = assigned ? (pns[i] && acct.get(ak(pns[i]))) || acct.get(ak(name)) || null : null;
         if (now) o.email = now.e;
         slots.set(key, {bid:it.bid, label, who, at:it.at, i:seq++, name, h, bt:bat, o, a:aycd ? aycd[i] : null, login:lines[i] || "", bf:it.kind === "backfill", assigned, now, gi, boxes});
       }
@@ -24340,14 +24342,18 @@ async function masterBackfill(){
     // The batch each slot went out in, by its profile's name: a pull of that copy drops it, whenever this copy reaches the list.
     // By store and name: a buyer's Target and Pokémon Center profiles can share one (Duplicate for another store keeps it).
     const sentIn = new Map(fresh.map(({g, r}) => [g.key + "|" + r.p.name, String(((S.subs || {})[slotKey(r.p.id, g.key)] || {}).batch || "")]));
+    const sentAs = new Map(fresh.map(({g, r}) => [g.key + "|" + r.p.name, String(((S.subs || {})[slotKey(r.p.id, g.key)] || {}).pn || "")]));
     const groups = files.filter((f) => f.kind === "profiles").map((f) => {
       const a = files.find((x) => x.kind === "aycd" && x.store === f.store && x.storeKey === f.storeKey);
       // Its logins: the logins file after it with its store's name, before that store's next profiles file.
       let l = null;
       for (let i = files.indexOf(f) + 1; i < files.length && !l; i++){ const x = files[i]; if (x.store !== f.store) continue; if (x.kind === "profiles") break; if (x.kind === "logins") l = x; }
-      const bats = parseCSV(f.text).slice(1).filter((row) => row.some((c) => String(c).trim())).map((row) => sentIn.get(f.storeKey + "|" + row[0]) || "");
+      const csvRows = parseCSV(f.text).slice(1).filter((row) => row.some((c) => String(c).trim()));
+      const bats = csvRows.map((row) => sentIn.get(f.storeKey + "|" + row[0]) || "");
       const g = {store:f.store, storeKey:f.storeKey, csv:f.text, aycd:a ? JSON.parse(a.text) : null, logins:l ? l.text : "", bats};
       if (masterStoreKey(g) !== "costco"){
+        // The name each slot went out under (renamed since: the seller's account was given to that name).
+        g.pns = csvRows.map((row) => sentAs.get(f.storeKey + "|" + row[0]) || "");
         // Target and Pokémon Center: the rows on Use Assigned Account (after those with a store login: the seller's list
         // gives them the account they have now) and the inbox access the slots went with.
         const im = files.find((x) => x.kind === "imap" && x.store === f.store && x.storeKey === f.storeKey);

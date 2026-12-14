@@ -7478,17 +7478,18 @@ async function masterOwner(request, env) {
 async function masterWaiting(env, store, since, owner, pub, since2) {
   if (!since) return [];
   // Costco's as before (pages 1.9.171 and 1.9.172 show it); Target's or Pokémon Center's: batches with that store's slots from
-  // before since_stores, and no backfill for this key that a page 1.9.173+ sent (its store rows, that store's among them).
+  // before since_stores (its own part of the review's stores line, "Target 3 (…) · Pokémon Center 1", never a note in another
+  // store's part such as "reused from Target"), and no backfill for this key that a page 1.9.173+ sent (its store rows, that store's among them).
   const sql = store === "costco"
     ? `r.stores LIKE '%Costco%' AND r.created_at < ?1
         AND NOT EXISTS (SELECT 1 FROM master_items i WHERE i.key_hash = r.key_hash AND i.kind = 'backfill' AND i.key_pub = ?3)`
-    : `r.stores LIKE ?5 AND r.created_at < ?4
+    : `(r.stores LIKE ?5 OR r.stores LIKE ?7) AND r.created_at < ?4
         AND NOT EXISTS (SELECT 1 FROM master_items i WHERE i.key_hash = r.key_hash AND i.kind = 'backfill' AND i.key_pub = ?3
           AND EXISTS (SELECT 1 FROM master_item_stores x WHERE x.id = i.id AND x.store = ?6))`;
   const { results } = await env.DB.prepare(`SELECT s.key_hash, MAX(s.username) AS username, MAX(s.name) AS name, MAX(s.key_last4) AS key_last4
     FROM submission_reviews r JOIN submissions s ON s.id = r.id
     WHERE r.status = 'approved' AND r.key_hash <> ?2 AND ${sql}
-    GROUP BY s.key_hash LIMIT 50`).bind(...[Number(since), owner || "", pub || ""].concat(store === "costco" ? [] : [Number(since2 || since), "%" + (MASTER_STORE_NAMES[store] || store) + "%", store])).all();
+    GROUP BY s.key_hash LIMIT 50`).bind(...[Number(since), owner || "", pub || ""].concat(store === "costco" ? [] : [Number(since2 || since), (MASTER_STORE_NAMES[store] || store) + " %", store, "% · " + (MASTER_STORE_NAMES[store] || store) + " %"])).all();
   return results.map((x) => sentBy(x.username, x.name, x.key_last4).bold || `license …${x.key_last4}`);
 }
 async function masterStatusGet(request, env) {
@@ -7624,7 +7625,8 @@ async function masterPost(request, env) {
     WHERE at > ? AND at <= ? AND kind IN ${masterKindsSql(store)} GROUP BY kind, key_hash ORDER BY first LIMIT 40`).bind(okUpTo, Math.max(upTo, prev)).all();
   const words = { approve: "approved", pull: "pulled", backfill: "sent from before", reassign: "reassigned" };
   const since = ev.filter((x) => x.n > 0).map((x) => `**${md(x.label)}** ${words[x.kind.split(":")[0]] || x.kind} ${x.n}`).join(" · ");
-  const waiting = await masterWaiting(env, store, m.st.since, o.lic.hash, m.key.pub, m.st.since_stores);
+  // Never fails the post: a failure here would leave the claim taken with nothing posted.
+  const waiting = await masterWaiting(env, store, m.st.since, o.lic.hash, m.key.pub, m.st.since_stores).catch((e) => { console.error("master waiting", e); return []; });
   const name = MASTER_STORE_NAMES[store], chFile = `master-${store}-changes.txt`;
   const what = store === "costco"
     ? `Costco's profiles for Stellar (.json) and Hayha (.Hayha), Stellar's account and IMAP lists (.csv), and Hayha's logins (email:::password:::imap email:::app password, .txt), in the same order. Each profile is named after its buyer: "name - profile".`
@@ -7793,7 +7795,7 @@ async function masterBackfillPost(request, env) {
   ]);
   const evicted = res[res.length - 1];
   // One that had slots going is a change too (a second later, so it isn't the same event).
-  if (evicted.results.length) await masterGoneEvents(env, evicted.results, now + 1);
+  if (evicted.results.length) await masterGoneEvents(env, evicted.results, now);   // at this request's time: one request in the day's count
   return json({ ok: true });
 }
 
