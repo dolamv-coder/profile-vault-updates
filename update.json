@@ -1,10 +1,10 @@
 {
-  "version": "1.9.171",
-  "url": "index-1.9.171.html",
-  "sha256": "ed620d54aec3b8bcdd216476dd8e11cf37564d27e7664a464f898748252fba3b",
-  "signature": "tmD8xt0xYfOmlX2PWi6PDF1NjVG69na14RI6RIWsZ7NQZIYuOs9WK7Gi+5sayD6R/3SsU/mXbWagf1k/iS0BDA==",
+  "version": "1.9.172",
+  "url": "index-1.9.172.html",
+  "sha256": "baf67b1c2f03b3d52deb6f369fdb1b802d00e4c6eb903024d4efc8ee4ef27997",
+  "signature": "FIZQP2R3MPXA8wQ/isl7+c+eFofRxZhCQq4mWOfBJLUIY1khSfjF+2mV/LH5H1AWmZzQHk+x5nur0TgSHRudAA==",
   "minAppVersion": "0",
-  "notes": "Your seller can now keep a master list of the Costco slots they've approved. FAFO sends them a locked copy of your approved Costco slots that are still out, which only their FAFO can open, and takes a slot off it when you pull it.",
+  "notes": "New in Settings: Convert bot files. Drop in a profile file from StellarAIO, HayhaAIO, Valor, Refract, Hidden AIO, AYCD or Shikari and download it in any of the others, several at once. Nothing is saved to FAFO, and the files hold full card numbers, so delete them once they're in your bot. Import profiles now reads Valor and Refract files too. For premium buyers, Generate has moved to a tab at the top of Profiles.",
   "installerUrl": "",
-  "publishedAt": "2026-12-13T03:53:13.945Z"
+  "publishedAt": "2026-12-14T07:15:34.456Z"
 }
