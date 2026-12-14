@@ -151,14 +151,21 @@
 //   POST /raffles/webhook/test {url?}: one sample win posted there (or to the saved link), 10 a UTC day: {ok, error?}
 //   POST /raffles/mine         {wins, passed?}: this license's own open wins, each posted once (a page 1.9.167's passed ids:
 //                              unknown)
-// The owner's master list (page 1.9.171, Costco; license Bearer; each Costco batch kept sealed for the confirmed collecting key):
+// The owner's master list (page 1.9.171, Costco; from 2026-12-14, page 1.9.173, Target's and Pokémon Center's too, a list
+// and a post per store; license Bearer; each batch kept sealed for the confirmed collecting key):
 //   GET  /master/status        the owner's FAFO only: {on, off, pub, keyId, since, now, changedAt, postedUpTo, postedAt,
-//                              postedSlots, postedBuyers, items, buyers, waiting:[buyers with approved Costco slots from before]}
-//   GET  /master/feed          the owner's FAFO only: {on, pub, changedAt, items:[{id, kind, bid, label, at, sealed}], pulls:[{bid, h, at}]}
-//   POST /master/post          the owner's FAFO only: {files (5, by name), upTo, slots, buyers, force?}: posted once per change
+//                              postedSlots, postedBuyers (Costco's, for pages 1.9.171–1.9.172), stores:{costco, target,
+//                              pokemoncenter: {changedAt, postedUpTo, postedAt, postedSlots, postedBuyers}}, items, buyers,
+//                              waiting:[buyers with approved slots from before]}
+//   GET  /master/feed?store=   the owner's FAFO only: {on, pub, store, changedAt, items:[{id, kind, bid, label, at, sealed, max,
+//                              maxs}], pulls:[{bid, h, b, at}], snap, assigned (Target, Pokémon Center: [{bid, p, e, pw}],
+//                              the account each slot on Use Assigned Account has now)}
+//   POST /master/post          the owner's FAFO only: {store?, files (by name, MASTER_STORE_FILES), upTo, slots, buyers, force?,
+//                              snap?, chg?, pub?}: posted once per change of that store's slots
 //   POST /master/on            the owner's FAFO only: {on}; off deletes everything kept for it
-//   GET  /master/backfill      any license: {on, pub, keyId, have:[its batches the list has], sig}
-//   POST /master/backfill      any license: {pub, sig, sealed, slots}: its approved Costco slots from before, sealed, replaced as they change
+//   GET  /master/backfill      any license: {on, pub, keyId, have:[its batches the list has], sig, stores:true}
+//   POST /master/backfill      any license: {pub, sig, sealed, slots, v, stores?:{costco, target, pokemoncenter}}: its approved
+//                              slots from before, sealed, replaced as they change (without stores: Costco's only, a page before 1.9.173)
 // Payments (Stripe; off until STRIPE_SECRET_KEY and STRIPE_WEBHOOK_SECRET are set; page 1.9.130+, license Bearer):
 //   GET  /billing              {on:false}, or {on, mode, exempt, family, plan, nextPlan, block, plans, prices, sub, lines,
 //                              owed, overdue, paid30, payments, report}: this license's plan and invoice (prices.checkout is
@@ -2429,6 +2436,8 @@ async function assignAccounts(env, lic, batch, files, now, moves, active) {
     const rows = parseCsv(f.text), col = (rows[0] || []).findIndex((h) => h.replace(/^\uFEFF/, "").trim() === "email");
     // The app puts these slots right after the ones with a login, so they start at row N + 1.
     const start = 1 + lines.length, asked = Math.min(f.assigned, Math.max(0, rows.length - start));
+    // For the owner's master list (2026-12-14): these rows, by their place among the slots, are on Use Assigned Account.
+    f.masterAsg = [lines.length, asked];
     // Sending the same batch again gets the same accounts, each for the same profile (a slot's row of an account from the
     // list goes by listAccount).
     const { results: had } = await env.DB.prepare(`SELECT email, password, profile FROM accounts WHERE key_hash = ? AND batch = ? AND store = ? AND ${OWN_ACCOUNT} ORDER BY assigned_at, rowid`)
@@ -3532,6 +3541,8 @@ async function accountListPage(request, env, url, id) {
         if (want && why !== "taken") stayFree.push(want);
       }
       if (stayFree.length) notes.push(`${few(stayFree)} ${stayFree.length === 1 ? "stays" : "stay"} on your list, free.`);
+      // The owner's master lists for Target and Pokémon Center show each slot's account as it is now: a reassign changes them.
+      if (swapped.length) await masterReassigned(env, swapped, now).catch((e) => console.error("master", e));
       if (swapped.length || wants) await stockCheck(env, MASTER, accountStoreName(MASTER), swapped.length > 0);
       const target = swapped.some((x) => x.us.some((u) => u.store === "target"));
       const gone = (k) => oldWay === "free" ? `${k === 1 ? "is" : "are"} free on your list again` : isAside(oldWay) ? `went on ${asideList(oldWay)}` : "came off your list";
@@ -7270,17 +7281,44 @@ const MASTER_FILES = new Map([["master-costco-profile-stellar.json", "applicatio
   // What to take out of the bots and add since the list before (the owner, 2026-12-13): FAFO compares the list it posts with
   // the last one's record (posted_snap below).
   ["master-costco-changes.txt", "text/plain"]]);
+// Target's and Pokémon Center's lists (2026-12-14): Stellar's profiles and Valor's, Target's Stellar account and IMAP lists,
+// and each one's changes, posted in this order.
+const MASTER_STORE_FILES = {
+  costco: MASTER_FILES,
+  target: new Map([["master-target-profile-stellar.json", "application/json"], ["master-target-profile-valor.json", "application/json"],
+    ["master-target-accounts-stellar.csv", "text/csv"], ["master-target-imap-stellar.csv", "text/csv"], ["master-target-changes.txt", "text/plain"]]),
+  pokemoncenter: new Map([["master-pokemoncenter-profile-stellar.json", "application/json"], ["master-pokemoncenter-profile-valor.json", "application/json"],
+    ["master-pokemoncenter-changes.txt", "text/plain"]]),
+};
 const MASTER_FILE_MAX = 3000000, MASTER_SEALED_MAX = 1900000, MASTER_KEEP_MS = 365 * 86400000, MASTER_BACKFILLS_PER_DAY = 40;
 const MASTER_SEALED_RE = /^PVSUB1\.[A-Za-z0-9_-]{80,100}\.[A-Za-z0-9_-]{16}\.[A-Za-z0-9_-]{24,}$/;
 const masterNorm = (s) => String(s || "").normalize("NFC").replace(/\s+/g, " ").trim().toLowerCase();
 const masterBid = (hash) => String(hash).slice(0, 16);
-const masterPullHash = (hash, profile) => sha256Hex(masterBid(hash) + "|" + masterNorm(profile));
 const isCostcoKey = (key, name) => [String(key || "").replace(/^other:/, ""), name].some((x) => String(x || "").trim().toLowerCase() === "costco");
+// Target and Pokémon Center have master lists of their own (2026-12-14, the owner: "Create a master list for Pokémon center
+// and target"; their choices: Stellar and Valor files, a slot on Use Assigned Account with the account it has now, and a post
+// per store). Costco's keys, kinds and hashes are as they were; the other stores' carry their key.
+const MASTER_LIST_STORES = ["costco", "target", "pokemoncenter"];
+const MASTER_STORE_NAMES = { costco: "Costco", target: "Target", pokemoncenter: "Pokémon Center" };
+function masterStoreOf(key, name) {
+  if (isCostcoKey(key, name)) return "costco";
+  const k = String(key || "").trim().toLowerCase(), n = String(name || "").trim().toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "");
+  if (k === "target" || (!k && n === "target")) return "target";
+  if (k === "pokemoncenter" || (!k && n === "pokemon center")) return "pokemoncenter";
+  return "";
+}
+const masterKind = (base, store) => store === "costco" ? base : base + ":" + store;
+// The kinds of a store's events, for SQL (from the constants above only).
+const masterKindsSql = (store) => "(" + ["approve", "pull", "backfill", "reassign"].map((b) => `'${masterKind(b, store)}'`).join(", ") + ")";
+const masterK = (store, k) => store === "costco" ? k : k + ":" + store;
+// A pull's hash: the buyer's first 16 hex and the profile's name, and for Target and Pokémon Center the store's key too (a
+// person's Target and Pokémon Center profiles share a name).
+const masterPullHash = (hash, profile, store = "costco") => sha256Hex(masterBid(hash) + "|" + (store === "costco" ? "" : store + "|") + masterNorm(profile));
 const masterLabel = (lic, name) => sentBy(lic.username, name || "", lic.last4).bold || `license …${lic.last4}`;
 // The last list's record (posted_snap: its slots by buyer and profile, sealed for the owner's key, up to 1.9 MB) is read only
 // by the feed, never by every status.
 async function masterState(env) {
-  const { results } = await env.DB.prepare("SELECT k, v FROM master_state WHERE k <> 'posted_snap'").all();
+  const { results } = await env.DB.prepare("SELECT k, v FROM master_state WHERE k <> 'posted_snap' AND k NOT LIKE 'posted_snap:%'").all();
   return Object.fromEntries(results.map((r) => [r.k, r.v]));
 }
 const masterSet = (env, k, v) => env.DB.prepare("INSERT INTO master_state (k, v) VALUES (?, ?) ON CONFLICT (k) DO UPDATE SET v = excluded.v").bind(k, String(v));
@@ -7310,50 +7348,70 @@ async function sealForOwner(pubB64u, payload) {
 }
 const masterEvent = (env, kind, hash, label, n, at) => env.DB.prepare("INSERT INTO master_events (id, at, kind, key_hash, label, n) VALUES (?, ?, ?, ?, ?, ?)")
   .bind(randomId(12), at, kind, hash, label, n);
-// A batch's Costco groups, sealed for the owner, once its message is recorded: each group's slots CSV as posted, the page's
-// own AYCD list for those rows (1.9.87+) and its logins with their inbox access, the lines Kim-costco-logins.txt has.
+// A batch's Costco, Target and Pokémon Center groups, sealed for the owner, once its message is recorded: each group's slots
+// CSV as posted, the page's own AYCD list for those rows (1.9.87+), its logins (Costco's with their inbox access, the lines
+// Kim-costco-logins.txt has; Target's email:password), Target's and Pokémon Center's inbox access file (email:app password, a
+// line per inbox) and which rows were on Use Assigned Account (`asg`, [first row, how many]: the owner's FAFO shows those
+// with the account they have now).
 async function masterKeepBatch(env, s, lic, files, label) {
   if (!files) return;
-  const groups = files.filter((f) => f.kind === "profiles" && isCostcoFile(f, files));
+  const groups = files.filter((f) => f.kind === "profiles" && masterStoreOf(f.storeKey, f.store) && (masterStoreOf(f.storeKey, f.store) !== "costco" || isCostcoFile(f, files)));
   if (!groups.length) return;
   const m = await masterOn(env);
   if (!m.on) return;
+  const counts = {};
   const out = groups.map((f) => {
+    const st = masterStoreOf(f.storeKey, f.store);
     const a = files.find((x) => x.kind === "aycd" && x.store === f.store && x.storeKey === f.storeKey);
-    return { store: f.store, storeKey: f.storeKey || "", csv: f.text, aycd: a && a.app ? a.list : null, logins: masterLoginsOf(f, files) };
+    const im = st === "costco" ? null : files.find((x) => x.kind === "imap" && x.store === f.store && (x.storeKey || "") === (f.storeKey || ""));
+    const g = { store: f.store, storeKey: f.storeKey || "", csv: f.text, aycd: a && a.app ? a.list : null, logins: masterLoginsOf(f, files),
+      ...(im ? { imap: String(im.text || "") } : {}), ...(Array.isArray(f.masterAsg) ? { asg: f.masterAsg } : {}) };
+    counts[st] = (counts[st] || 0) + parseCsv(g.csv).slice(1).filter((r) => r.some((c) => String(c).trim())).length;
+    return g;
   });
-  const slots = out.reduce((n, g) => n + parseCsv(g.csv).slice(1).filter((r) => r.some((c) => String(c).trim())).length, 0);
+  const slots = Object.values(counts).reduce((n, x) => n + x, 0);
   const sealed = await sealForOwner(m.key.pub, { v: 1, kind: "batch", groups: out });
   if (sealed.length > MASTER_SEALED_MAX) { console.error("master: batch too large to keep", s.id); return; }
   // Its Approve link went out with its first message, so the owner may have decided already: the review's status is read in
-  // the same statement as the row is written (a declined batch isn't kept, an approved one is kept approved, with its event),
+  // the same statement as the row is written (a declined batch isn't kept, an approved one is kept approved, with its events),
   // and a decision after it finds the row (masterDecided).
   const now = Date.now();
   await env.DB.batch([
     env.DB.prepare(`INSERT OR REPLACE INTO master_items (id, kind, key_hash, label, key_pub, sealed, slots, sig, ok, created_at)
       SELECT ?, 'batch', ?, ?, ?, ?, ?, '', CASE WHEN r.status = 'approved' THEN 1 ELSE 0 END, ? FROM submission_reviews r WHERE r.id = ? AND r.status <> 'declined'`)
       .bind(s.id, lic.hash, label, m.key.pub, sealed, slots, now, s.id),
-    env.DB.prepare(`INSERT OR IGNORE INTO master_events (id, at, kind, key_hash, label, n) SELECT ?, ?, 'approve', key_hash, label, slots FROM master_items
-      WHERE id = ? AND kind = 'batch' AND ok = 1 AND slots > 0`).bind("approve:" + s.id, now, s.id),
+    env.DB.prepare("DELETE FROM master_item_stores WHERE id = ?").bind(s.id),
+    ...Object.entries(counts).map(([st, n]) => env.DB.prepare(`INSERT INTO master_item_stores (id, store, slots) SELECT ?, ?, ? WHERE EXISTS (SELECT 1 FROM master_items WHERE id = ?)`)
+      .bind(s.id, st, n, s.id)),
+    ...masterApproveEvents(env, s.id, now),
   ]);
 }
-// A Costco profiles file's logins: the logins file after it with its store's name, before that store's next profiles file
-// (logins follow their store's profiles), as Costco's logins go to the channel (costcoLogins).
+// An approved batch's events, one per store with slots ('approve' for Costco, 'approve:target'…), each written once; one
+// kept before 2026-12-14 has no store rows and is Costco's.
+const masterApproveEvents = (env, id, at) => [
+  env.DB.prepare(`INSERT OR IGNORE INTO master_events (id, at, kind, key_hash, label, n)
+    SELECT 'approve:' || CASE WHEN s.store = 'costco' THEN '' ELSE s.store || ':' END || i.id, ?2, CASE WHEN s.store = 'costco' THEN 'approve' ELSE 'approve:' || s.store END,
+      i.key_hash, i.label, s.slots FROM master_items i JOIN master_item_stores s ON s.id = i.id WHERE i.id = ?1 AND i.kind = 'batch' AND i.ok = 1 AND s.slots > 0`).bind(id, at),
+  env.DB.prepare(`INSERT OR IGNORE INTO master_events (id, at, kind, key_hash, label, n) SELECT 'approve:' || i.id, ?2, 'approve', i.key_hash, i.label, i.slots FROM master_items i
+    WHERE i.id = ?1 AND i.kind = 'batch' AND i.ok = 1 AND i.slots > 0 AND NOT EXISTS (SELECT 1 FROM master_item_stores s WHERE s.id = i.id)`).bind(id, at),
+];
+// A profiles file's logins: the logins file after it with its store's name, before that store's next profiles file (logins
+// follow their store's profiles); Costco's as they go to the channel (costcoLogins).
 function masterLoginsOf(f, files) {
   for (let i = files.indexOf(f) + 1; i < files.length; i++) {
     const x = files[i];
     if (x.store !== f.store) continue;
     if (x.kind === "profiles") break;
-    if (x.kind === "logins") return costcoLogins(x, files);
+    if (x.kind === "logins") return isCostcoFile(f, files) ? costcoLogins(x, files) : String(x.text || "");
   }
   return "";
 }
 // The owner's decision on a batch: approved, it's in the list from now (an event, so the list posts); declined, it goes.
 async function masterDecided(env, r, status, now) {
-  if (status !== "approved") { await env.DB.prepare("DELETE FROM master_items WHERE id = ? AND kind = 'batch'").bind(r.id).run(); return; }
+  if (status !== "approved") { await env.DB.batch([env.DB.prepare("DELETE FROM master_items WHERE id = ? AND kind = 'batch'").bind(r.id),
+    env.DB.prepare("DELETE FROM master_item_stores WHERE id = ? AND NOT EXISTS (SELECT 1 FROM master_items WHERE id = ?)").bind(r.id, r.id)]); return; }
   const it = await env.DB.prepare("UPDATE master_items SET ok = 1 WHERE id = ? AND kind = 'batch' AND ok = 0 RETURNING key_hash, label, slots").bind(r.id).first();
-  if (it && it.slots > 0) await env.DB.prepare("INSERT OR IGNORE INTO master_events (id, at, kind, key_hash, label, n) VALUES (?, ?, 'approve', ?, ?, ?)")
-    .bind("approve:" + r.id, now, it.key_hash, it.label, it.slots).run();
+  if (it && it.slots > 0) await env.DB.batch(masterApproveEvents(env, r.id, now));
 }
 // The owner's decisions that masterDecided didn't write (it runs once, and a D1 error there is only logged): an approved
 // batch still at ok 0 is approved now, with its event; a declined one goes.
@@ -7366,8 +7424,7 @@ async function masterCatchUp(env, now) {
       AND EXISTS (SELECT 1 FROM submission_reviews r WHERE r.id = master_items.id AND r.status = 'declined')`),
   ]);
   const evs = ok.results.filter((r) => r.slots > 0);
-  if (evs.length) await env.DB.batch(evs.map((r) => env.DB.prepare("INSERT OR IGNORE INTO master_events (id, at, kind, key_hash, label, n) VALUES (?, ?, 'approve', ?, ?, ?)")
-    .bind("approve:" + r.id, now, r.key_hash, r.label, r.slots)));
+  if (evs.length) await env.DB.batch(evs.flatMap((r) => masterApproveEvents(env, r.id, now)));
 }
 // A pull of Costco slots: a hash for each, and an event so the list posts again.
 // Page 1.9.171+ names the batch the pulled copy went out in, and drops only that copy (masterBuild), so a pull that arrives
@@ -7375,20 +7432,38 @@ async function masterCatchUp(env, now) {
 // under (`sent`). From an older FAFO a pull has no batch and drops by time. One pull's event is written once (by its batch
 // id), so an attempt sent again after a failed post isn't counted twice.
 async function masterPulled(env, lic, slots, name, now, batch) {
-  const co = slots.filter((x) => x.profile && isCostcoKey(x.storeKey, x.store));
-  if (!co.length) return;
+  const by = new Map();
+  for (const x of slots) { const st = x.profile ? masterStoreOf(x.storeKey, x.store) : ""; if (st) by.set(st, (by.get(st) || []).concat(x)); }
+  if (!by.size) return;
   const keys = new Map();
-  for (const x of co) for (const n of [x.profile, x.sent].filter(Boolean)) keys.set(masterNorm(n) + "|" + x.batch, [masterNorm(n), x.batch]);
-  const rows = await Promise.all([...keys.values()].map(async ([n, b]) => [await masterPullHash(lic.hash, n), b]));
-  const evId = "pull:" + lic.hash.slice(0, 16) + ":" + batch;
+  for (const [st, co] of by) for (const x of co) for (const n of [x.profile, x.sent].filter(Boolean)) keys.set(st + "|" + masterNorm(n) + "|" + x.batch, [st, masterNorm(n), x.batch]);
+  const rows = await Promise.all([...keys.values()].map(async ([st, n, b]) => [await masterPullHash(lic.hash, n, st), b]));
+  // One event per store (Costco's id as before), each written once.
+  const evs = [...by.keys()].map((st) => ({ st, id: "pull:" + (st === "costco" ? "" : st + ":") + lic.hash.slice(0, 16) + ":" + batch, n: by.get(st).length }));
   // A pull sent again (its post failed) keeps the time it first came: one with no batch drops by time.
-  const first = await env.DB.prepare("SELECT at FROM master_events WHERE id = ?").bind(evId).first();
-  if (first) now = first.at;
+  const first = await env.DB.prepare("SELECT MIN(at) AS at FROM master_events WHERE id IN (SELECT value FROM json_each(?))").bind(JSON.stringify(evs.map((e) => e.id))).first();
+  if (first && first.at) now = first.at;
   await env.DB.batch([...rows.map(([h, b]) => env.DB.prepare(b
       ? "INSERT INTO master_pulls (key_hash, h, batch, at) SELECT ?1, ?2, ?3, ?4 WHERE NOT EXISTS (SELECT 1 FROM master_pulls WHERE key_hash = ?1 AND h = ?2 AND batch = ?3)"
       : "INSERT OR IGNORE INTO master_pulls (key_hash, h, batch, at) VALUES (?1, ?2, ?3, ?4)").bind(lic.hash, h, b, now)),
-    env.DB.prepare("INSERT OR IGNORE INTO master_events (id, at, kind, key_hash, label, n) VALUES (?, ?, 'pull', ?, ?, ?)")
-      .bind(evId, now, lic.hash, masterLabel(lic, name), co.length)]);
+    ...evs.map((e) => env.DB.prepare("INSERT OR IGNORE INTO master_events (id, at, kind, key_hash, label, n) VALUES (?, ?, ?, ?, ?, ?)")
+      .bind(e.id, now, masterKind("pull", e.st), lic.hash, masterLabel(lic, name), e.n))]);
+}
+// Reassigned accounts (See my list's Reassign): an event at each store a slot of theirs is at, by buyer, so Target's and
+// Pokémon Center's master lists post with the new accounts.
+async function masterReassigned(env, swapped, now) {
+  const by = new Map();
+  for (const x of swapped) for (const u of x.us || []) {
+    if (u.store !== "target" && u.store !== "pokemoncenter") continue;
+    const k = x.a.key_hash + "|" + u.store;
+    by.set(k, { hash: x.a.key_hash, last4: x.a.key_last4, store: u.store, n: ((by.get(k) || {}).n || 0) + 1 });
+  }
+  if (!by.size) return;
+  const hashes = [...new Set([...by.values()].map((x) => x.hash))];
+  const { results } = await env.DB.prepare("SELECT key_hash, username FROM licenses WHERE key_hash IN (SELECT value FROM json_each(?))").bind(JSON.stringify(hashes)).all();
+  const names = new Map(results.map((r) => [r.key_hash, r.username]));
+  await env.DB.batch([...by.values()].map((x) => masterEvent(env, masterKind("reassign", x.store), x.hash,
+    names.get(x.hash) ? "@" + names.get(x.hash) : `license …${x.last4 || ""}`, x.n, now)));
 }
 async function masterOwner(request, env) {
   const lic = await slotLicense(request, env);
@@ -7397,14 +7472,24 @@ async function masterOwner(request, env) {
   if (!owner || owner !== lic.hash) return { err: json({ error: "only your FAFO, the one that sends order alerts" }, 403) };
   return { lic };
 }
-// Buyers whose approved Costco batches from before the list began haven't been sent by their FAFO yet.
-async function masterWaiting(env, since, owner, pub) {
+// Buyers whose approved batches from before the lists began haven't been sent by their FAFO yet: Costco's from before
+// `since`, Target's and Pokémon Center's from before `since_stores` (when their lists began), whose backfill has to be one a
+// page 1.9.173+ sent (with its store rows: an older page's has Costco's only).
+async function masterWaiting(env, store, since, owner, pub, since2) {
   if (!since) return [];
+  // Costco's as before (pages 1.9.171 and 1.9.172 show it); Target's or Pokémon Center's: batches with that store's slots from
+  // before since_stores (its own part of the review's stores line, "Target 3 (…) · Pokémon Center 1", never a note in another
+  // store's part such as "reused from Target"), and no backfill for this key that a page 1.9.173+ sent (its store rows, that store's among them).
+  const sql = store === "costco"
+    ? `r.stores LIKE '%Costco%' AND r.created_at < ?1
+        AND NOT EXISTS (SELECT 1 FROM master_items i WHERE i.key_hash = r.key_hash AND i.kind = 'backfill' AND i.key_pub = ?3)`
+    : `(r.stores LIKE ?5 OR r.stores LIKE ?7) AND r.created_at < ?4
+        AND NOT EXISTS (SELECT 1 FROM master_items i WHERE i.key_hash = r.key_hash AND i.kind = 'backfill' AND i.key_pub = ?3
+          AND EXISTS (SELECT 1 FROM master_item_stores x WHERE x.id = i.id AND x.store = ?6))`;
   const { results } = await env.DB.prepare(`SELECT s.key_hash, MAX(s.username) AS username, MAX(s.name) AS name, MAX(s.key_last4) AS key_last4
     FROM submission_reviews r JOIN submissions s ON s.id = r.id
-    WHERE r.status = 'approved' AND r.stores LIKE '%Costco%' AND r.created_at < ? AND r.key_hash <> ?
-      AND NOT EXISTS (SELECT 1 FROM master_items i WHERE i.key_hash = r.key_hash AND i.kind = 'backfill' AND i.key_pub = ?)
-    GROUP BY s.key_hash LIMIT 50`).bind(Number(since), owner || "", pub || "").all();
+    WHERE r.status = 'approved' AND r.key_hash <> ?2 AND ${sql}
+    GROUP BY s.key_hash LIMIT 50`).bind(...[Number(since), owner || "", pub || ""].concat(store === "costco" ? [] : [Number(since2 || since), (MASTER_STORE_NAMES[store] || store) + " %", store, "% · " + (MASTER_STORE_NAMES[store] || store) + " %"])).all();
   return results.map((x) => sentBy(x.username, x.name, x.key_last4).bold || `license …${x.key_last4}`);
 }
 async function masterStatusGet(request, env) {
@@ -7416,20 +7501,34 @@ async function masterStatusGet(request, env) {
   // so every buyer with approved Costco slots from before is waited on until their FAFO sends them for this one.
   if (m.on && (!m.st.since || m.st.since_pub !== m.key.pub)) {
     const t = String(Date.now());
-    await env.DB.batch([masterSet(env, "since", t), masterSet(env, "since_pub", m.key.pub)]);
-    m.st.since = t; m.st.since_pub = m.key.pub;
+    await env.DB.batch([masterSet(env, "since", t), masterSet(env, "since_pub", m.key.pub), masterSet(env, "since_stores", t)]);
+    m.st.since = t; m.st.since_pub = m.key.pub; m.st.since_stores = t;
   }
+  // Target's and Pokémon Center's lists began with this worker (2026-12-14): their batches from before are waited on from then.
+  if (m.on && !m.st.since_stores) { const t = String(Date.now()); await masterSet(env, "since_stores", t).run(); m.st.since_stores = t; }
   const [ch, cnt] = await env.DB.batch([
-    env.DB.prepare("SELECT MAX(at) AS at FROM master_events WHERE kind <> 'heard'"),
+    env.DB.prepare("SELECT kind, MAX(at) AS at FROM master_events WHERE kind <> 'heard' GROUP BY kind"),
     env.DB.prepare("SELECT COUNT(*) AS items, COUNT(DISTINCT key_hash) AS buyers FROM master_items WHERE key_pub = ? AND (ok = 1 OR kind = 'backfill')").bind(m.key ? m.key.pub : ""),
   ]);
   const num = (k) => Number(m.st[k] || 0);
+  // Each store's own list: when it last changed (its events) and what it last posted. Costco's are also the top-level fields
+  // pages 1.9.171 and 1.9.172 read.
+  const stores = Object.fromEntries(MASTER_LIST_STORES.map((st) => {
+    const kinds = ["approve", "pull", "backfill", "reassign"].map((b) => masterKind(b, st));
+    return [st, { changedAt: Math.max(0, ...ch.results.filter((r) => kinds.includes(r.kind)).map((r) => Number(r.at || 0))),
+      postedUpTo: num(masterK(st, "posted_upto")), postedAt: num(masterK(st, "posted_at")), postedSlots: num(masterK(st, "posted_slots")),
+      postedBuyers: num(masterK(st, "posted_buyers")) }];
+  }));
   return json({ on: m.on, off: m.st.off === "1", pub: m.key ? m.key.pub : null, keyId: m.key ? m.key.key_id : null, since: num("since"), now: Date.now(),
-    changedAt: Number(ch.results[0].at || 0), postedUpTo: num("posted_upto"), postedAt: num("posted_at"), postedSlots: num("posted_slots"),
-    postedBuyers: num("posted_buyers"), items: cnt.results[0].items, buyers: cnt.results[0].buyers,
+    ...stores.costco, stores, items: cnt.results[0].items, buyers: cnt.results[0].buyers,
     // Who it's waiting on reads every batch's review: only when asked (?w=1: the owner's FAFO asks while Settings shows, or
     // every 10 minutes), else left out.
-    ...(new URL(request.url).searchParams.get("w") === "1" ? { waiting: m.on ? await masterWaiting(env, m.st.since, o.lic.hash, m.key.pub) : [] } : {}) });
+    // Who each list waits on (Costco's also as `waiting`, which pages 1.9.171 and 1.9.172 show).
+    ...(new URL(request.url).searchParams.get("w") === "1" ? await (async () => {
+      const by = {};
+      for (const st of MASTER_LIST_STORES) by[st] = m.on ? await masterWaiting(env, st, m.st.since, o.lic.hash, m.key.pub, m.st.since_stores) : [];
+      return { waiting: by.costco, waitingBy: by };
+    })() : {}) });
 }
 async function masterFeedGet(request, env) {
   const o = await masterOwner(request, env);
@@ -7439,30 +7538,49 @@ async function masterFeedGet(request, env) {
   const now = Date.now();
   await masterDropStale(env, now);
   await env.DB.batch([env.DB.prepare("DELETE FROM master_items WHERE kind = 'batch' AND created_at < ?").bind(now - MASTER_KEEP_MS),
-    env.DB.prepare("DELETE FROM master_pulls WHERE at < ?").bind(now - MASTER_KEEP_MS), env.DB.prepare("DELETE FROM master_events WHERE at < ?").bind(now - MASTER_KEEP_MS)]);
-  const [items, pulls, ch, snap] = await env.DB.batch([
-    env.DB.prepare("SELECT id, kind, key_hash, label, sealed, created_at FROM master_items WHERE key_pub = ? AND (ok = 1 OR kind = 'backfill') ORDER BY created_at").bind(m.key.pub),
+    env.DB.prepare("DELETE FROM master_pulls WHERE at < ?").bind(now - MASTER_KEEP_MS), env.DB.prepare("DELETE FROM master_events WHERE at < ?").bind(now - MASTER_KEEP_MS),
+    env.DB.prepare("DELETE FROM master_item_stores WHERE NOT EXISTS (SELECT 1 FROM master_items i WHERE i.id = master_item_stores.id)")]);
+  // Which store's list: Costco's when not named (pages 1.9.171 and 1.9.172), else ?store=target or pokemoncenter.
+  const store = new URL(request.url).searchParams.get("store") || "costco";
+  if (!MASTER_LIST_STORES.includes(store)) return json({ error: "store" }, 400);
+  const [items, pulls, ch, snap, snapPub] = await env.DB.batch([
+    // Only the items with slots at this store (one with no store rows is Costco's: a batch or backfill from before 2026-12-14).
+    env.DB.prepare(`SELECT id, kind, key_hash, label, sealed, created_at FROM master_items WHERE key_pub = ?1 AND (ok = 1 OR kind = 'backfill')
+      AND (EXISTS (SELECT 1 FROM master_item_stores s WHERE s.id = master_items.id AND s.store = ?2 AND s.slots > 0)
+        OR (?2 = 'costco' AND NOT EXISTS (SELECT 1 FROM master_item_stores s WHERE s.id = master_items.id))) ORDER BY created_at`).bind(m.key.pub, store),
     env.DB.prepare("SELECT key_hash, h, batch, at FROM master_pulls"),
-    env.DB.prepare("SELECT MAX(at) AS at FROM master_events WHERE kind <> 'heard'"),
-    env.DB.prepare("SELECT v FROM master_state WHERE k = 'posted_snap'"),
+    env.DB.prepare(`SELECT MAX(at) AS at FROM master_events WHERE kind IN ${masterKindsSql(store)}`),
+    env.DB.prepare("SELECT v FROM master_state WHERE k = ?").bind(masterK(store, "posted_snap")),
+    env.DB.prepare("SELECT v FROM master_state WHERE k = ?").bind(masterK(store, "posted_snap_pub")),
   ]);
   // The last list's record, only when it was sealed for this key (one for an old key can't be opened).
-  const snapV = snap.results[0] && snap.results[0].v;
+  const snapV = snap.results[0] && snap.results[0].v, snapP = snapPub.results[0] && snapPub.results[0].v;
   const bfHashes = [...new Set(items.results.filter((i) => i.kind === "backfill").map((i) => i.key_hash))];
+  // A backfill's buyer's slot limit at each store (their own number there, else the license's one number from before, else
+  // the default): the owner's FAFO takes at most that many of its slots there.
   const lim = new Map();
   if (bfHashes.length) {
     const [one, own] = await env.DB.batch([
       env.DB.prepare("SELECT key_hash, slot_limit FROM slot_limits WHERE key_hash IN (SELECT value FROM json_each(?))").bind(JSON.stringify(bfHashes)),
-      env.DB.prepare("SELECT key_hash, slot_limit FROM slot_store_limits WHERE store = 'costco' AND key_hash IN (SELECT value FROM json_each(?))").bind(JSON.stringify(bfHashes)),
+      env.DB.prepare("SELECT key_hash, store, slot_limit FROM slot_store_limits WHERE key_hash IN (SELECT value FROM json_each(?))").bind(JSON.stringify(bfHashes)),
     ]);
-    for (const r of one.results) lim.set(r.key_hash, r.slot_limit);
-    for (const r of own.results) lim.set(r.key_hash, r.slot_limit);
+    for (const r of one.results) for (const st of MASTER_LIST_STORES) lim.set(r.key_hash + "|" + st, r.slot_limit);
+    for (const r of own.results) lim.set(r.key_hash + "|" + r.store, r.slot_limit);
   }
-  return json({ on: true, pub: m.key.pub, changedAt: Number(ch.results[0].at || 0),
-    snap: snapV && m.st.posted_snap_pub === m.key.pub ? snapV : null,
+  const maxOf = (h, st) => lim.get(h + "|" + st) || slotDefault(env);
+  // Target's and Pokémon Center's slots on Use Assigned Account check out with one of the owner's accounts: the one each has
+  // now (by buyer, store and profile, the newest), so a Reassign shows in the next list. Only the owner's FAFO reads this.
+  let assigned = [];
+  if (store !== "costco") {
+    const { results } = await env.DB.prepare(`SELECT key_hash, profile, email, password FROM accounts WHERE store = ? AND key_hash IS NOT NULL
+      AND sent_at IS NOT NULL AND profile IS NOT NULL AND profile <> '' ORDER BY sent_at, assigned_at`).bind(store).all();
+    assigned = results.map((a) => ({ bid: masterBid(a.key_hash), p: masterNorm(a.profile), e: a.email, pw: store === "target" ? a.password : "" }));
+  }
+  return json({ on: true, pub: m.key.pub, store, changedAt: Number(ch.results[0].at || 0),
+    snap: snapV && snapP === m.key.pub ? snapV : null,
     items: items.results.map((i) => ({ id: i.id, kind: i.kind, bid: masterBid(i.key_hash), label: i.label, at: i.created_at, sealed: i.sealed,
-      ...(i.kind === "backfill" ? { max: lim.get(i.key_hash) || slotDefault(env) } : {}) })),
-    pulls: pulls.results.map((p) => ({ bid: masterBid(p.key_hash), h: p.h, b: p.batch || "", at: p.at })) });
+      ...(i.kind === "backfill" ? { max: maxOf(i.key_hash, store), maxs: Object.fromEntries(MASTER_LIST_STORES.map((st) => [st, maxOf(i.key_hash, st)])) } : {}) })),
+    pulls: pulls.results.map((p) => ({ bid: masterBid(p.key_hash), h: p.h, b: p.batch || "", at: p.at })), assigned });
 }
 async function masterRead(request, max) {
   if (Number(request.headers.get("content-length") || 0) > max) return null;
@@ -7479,9 +7597,13 @@ async function masterPost(request, env) {
   if (!m.on) return json({ error: "off" }, 409);
   const b = await masterRead(request, MASTER_FILE_MAX * MASTER_FILES.size + MASTER_SEALED_MAX + 20000);
   if (!b) return json({ error: "too large" }, 413);
+  // Which store's list (page 1.9.173+): Costco's when not named.
+  const store = b.store == null ? "costco" : b.store;
+  if (!MASTER_LIST_STORES.includes(store)) return json({ error: "store" }, 400);
+  const FILES = MASTER_STORE_FILES[store], K = (k) => masterK(store, k);
   const files = Array.isArray(b.files) ? b.files : [];
   const names = new Set();
-  if (!files.length || files.length > MASTER_FILES.size || files.some((f) => !f || !MASTER_FILES.has(f.name) || names.has(f.name) || !names.add(f.name)
+  if (!files.length || files.length > FILES.size || files.some((f) => !f || !FILES.has(f.name) || names.has(f.name) || !names.add(f.name)
     || typeof f.text !== "string" || f.text.length > MASTER_FILE_MAX)) return json({ error: "files" }, 400);
   const int = (v, max) => Number.isInteger(v) && v >= 0 && v <= max ? v : null;
   const upTo = int(b.upTo, 8.64e15), slots = int(b.slots, 100000), buyers = int(b.buyers, 100000), force = b.force === true;
@@ -7493,48 +7615,56 @@ async function masterPost(request, env) {
   if (snapIn === false || (b.chg != null && (!chg || chg.out === null || chg.add === null || chg.left === null))) return json({ error: "snap" }, 400);
   // A record sealed for another key than the one confirmed now (it changed while the owner's FAFO built the list) isn't kept.
   const snapKeep = snapIn && b.pub === m.key.pub ? snapIn : null;
-  const prev = Number(m.st.posted_upto || 0), now = Date.now(), okUpTo = Number(m.st.posted_ok || 0);
+  const prev = Number(m.st[K("posted_upto")] || 0), now = Date.now(), okUpTo = Number(m.st[K("posted_ok")] || 0);
   if (!force && upTo <= prev) return json({ ok: true, already: true });
   // Claimed before posting, so a second device (or a second tab) with the same changes posts nothing.
-  const claim = await env.DB.prepare(`INSERT INTO master_state (k, v) VALUES ('posted_upto', ?) ON CONFLICT (k) DO UPDATE SET v = excluded.v
-    WHERE CAST(master_state.v AS INTEGER) < CAST(excluded.v AS INTEGER) RETURNING v`).bind(String(upTo)).first();
+  const claim = await env.DB.prepare(`INSERT INTO master_state (k, v) VALUES (?, ?) ON CONFLICT (k) DO UPDATE SET v = excluded.v
+    WHERE CAST(master_state.v AS INTEGER) < CAST(excluded.v AS INTEGER) RETURNING v`).bind(K("posted_upto"), String(upTo)).first();
   if (!claim && !force) return json({ ok: true, already: true });
   const { results: ev } = await env.DB.prepare(`SELECT kind, key_hash, MAX(label) AS label, SUM(n) AS n, MIN(at) AS first FROM master_events
-    WHERE at > ? AND at <= ? AND kind <> 'heard' GROUP BY kind, key_hash ORDER BY first LIMIT 40`).bind(okUpTo, Math.max(upTo, prev)).all();
-  const words = { approve: "approved", pull: "pulled", backfill: "sent from before" };
-  const since = ev.filter((x) => x.n > 0).map((x) => `**${md(x.label)}** ${words[x.kind] || x.kind} ${x.n}`).join(" · ");
-  const waiting = await masterWaiting(env, m.st.since, o.lic.hash, m.key.pub);
-  let content = `📋 **Master list** · **${masterCount(slots, "approved slot", "approved slots")}** from **${masterCount(buyers, "buyer", "buyers")}**\nCostco ${slots}`
+    WHERE at > ? AND at <= ? AND kind IN ${masterKindsSql(store)} GROUP BY kind, key_hash ORDER BY first LIMIT 40`).bind(okUpTo, Math.max(upTo, prev)).all();
+  const words = { approve: "approved", pull: "pulled", backfill: "sent from before", reassign: "reassigned" };
+  const since = ev.filter((x) => x.n > 0).map((x) => `**${md(x.label)}** ${words[x.kind.split(":")[0]] || x.kind} ${x.n}`).join(" · ");
+  // Never fails the post: a failure here would leave the claim taken with nothing posted.
+  const waiting = await masterWaiting(env, store, m.st.since, o.lic.hash, m.key.pub, m.st.since_stores).catch((e) => { console.error("master waiting", e); return []; });
+  const name = MASTER_STORE_NAMES[store], chFile = `master-${store}-changes.txt`;
+  const what = store === "costco"
+    ? `Costco's profiles for Stellar (.json) and Hayha (.Hayha), Stellar's account and IMAP lists (.csv), and Hayha's logins (email:::password:::imap email:::app password, .txt), in the same order. Each profile is named after its buyer: "name - profile".`
+    : store === "target"
+    ? `Target's profiles for Stellar (.json) and Valor (.json), Stellar's account and IMAP lists (.csv), in the same order. Slots on Use Assigned Account have the account they have now. Each profile is named after its buyer: "name - profile".`
+    : `Pokémon Center's profiles for Stellar (.json) and Valor (.json), in the same order, each with the email it checks out with (on Use Assigned Account, your account's). Each profile is named after its buyer: "name - profile".`;
+  let content = (store === "costco" ? `📋 **Master list** · **${masterCount(slots, "approved slot", "approved slots")}** from **${masterCount(buyers, "buyer", "buyers")}**\nCostco ${slots}`
+      : `📋 **${name} master list** · **${masterCount(slots, "approved slot", "approved slots")}** from **${masterCount(buyers, "buyer", "buyers")}**`)
     + (since ? `\n-# Since the last list: ${since}` : "")
     + (chg ? `\n-# ${chg.first ? `Changes for your bots: ${chg.bad ? "the last list's record couldn't be opened" : "no list before this one to compare with"}, so all ${masterCount(chg.add, "profile is", "profiles are")} ${chg.bad ? "listed as " : ""}new`
       : chg.out || chg.add ? `Changes for your bots: ${chg.out} pulled (take out), ${chg.add} new (add)` : "No changes for your bots since the last list"}`
-      + (chg.left ? `; ${masterCount(chg.left, "slot", "slots")} left the list without a pull (leave ${chg.left === 1 ? "it" : "them"} in)` : "") + `, in master-costco-changes.txt.` : "")
+      + (chg.left ? `; ${masterCount(chg.left, "slot", "slots")} left the list without a pull (leave ${chg.left === 1 ? "it" : "them"} in)` : "") + `, in ${chFile}.` : "")
     + (waiting.length ? `\n-# Still waiting on ${waiting.slice(0, 8).map((x) => `**${md(x)}**`).join(", ")}${waiting.length > 8 ? ` and ${waiting.length - 8} more` : ""}: their slots from before join once they open FAFO.` : "")
-    + `\n-# Costco's profiles for Stellar (.json) and Hayha (.Hayha), Stellar's account and IMAP lists (.csv), and Hayha's logins (email:::password:::imap email:::app password, .txt), in the same order. Each profile is named after its buyer: "name - profile".`;
+    + `\n-# ${what}`;
   if (content.length > 1900) content = content.slice(0, 1890) + "…";
-  const order = [...MASTER_FILES.keys()];
-  const sorted = files.slice().sort((x, y) => order.indexOf(x.name) - order.indexOf(y.name)).map((f) => ({ name: f.name, text: f.text, type: MASTER_FILES.get(f.name) }));
+  const order = [...FILES.keys()];
+  const sorted = files.slice().sort((x, y) => order.indexOf(x.name) - order.indexOf(y.name)).map((f) => ({ name: f.name, text: f.text, type: FILES.get(f.name) }));
   let id = null;
   try { id = await webhookPost(env, { content }, sorted); } catch (e) { console.error("master", e); }
   if (!id) {
     // Back to the last post that went (not to what this request read before claiming: another device may have posted since).
-    if (claim) await env.DB.prepare(`UPDATE master_state SET v = COALESCE((SELECT v FROM master_state WHERE k = 'posted_ok'), '0')
-      WHERE k = 'posted_upto' AND v = ?`).bind(String(upTo)).run().catch(() => {});
+    if (claim) await env.DB.prepare(`UPDATE master_state SET v = COALESCE((SELECT v FROM master_state WHERE k = ?2), '0')
+      WHERE k = ?1 AND v = ?3`).bind(K("posted_upto"), K("posted_ok"), String(upTo)).run().catch(() => {});
     return json({ error: "couldn't post to the channel" }, 502);
   }
-  await env.DB.batch([masterSet(env, "posted_at", now), masterSet(env, "posted_slots", slots), masterSet(env, "posted_buyers", buyers),
-    env.DB.prepare(`INSERT INTO master_state (k, v) VALUES ('posted_ok', ?) ON CONFLICT (k) DO UPDATE SET v = excluded.v
-      WHERE CAST(master_state.v AS INTEGER) < CAST(excluded.v AS INTEGER)`).bind(String(upTo)),
-    ...(force ? [env.DB.prepare(`UPDATE master_state SET v = ? WHERE k = 'posted_upto' AND CAST(v AS INTEGER) < ?`).bind(String(upTo), upTo)] : []),
+  await env.DB.batch([masterSet(env, K("posted_at"), now), masterSet(env, K("posted_slots"), slots), masterSet(env, K("posted_buyers"), buyers),
+    env.DB.prepare(`INSERT INTO master_state (k, v) VALUES (?, ?) ON CONFLICT (k) DO UPDATE SET v = excluded.v
+      WHERE CAST(master_state.v AS INTEGER) < CAST(excluded.v AS INTEGER)`).bind(K("posted_ok"), String(upTo)),
+    ...(force ? [env.DB.prepare(`UPDATE master_state SET v = ? WHERE k = ? AND CAST(v AS INTEGER) < ?`).bind(String(upTo), K("posted_upto"), upTo)] : []),
     // The record goes with the newest list posted (posted_ok is this post's now), never with an older one that posted later,
     // nor once the list was turned off meanwhile (off forgets it), or off and on again (it started again: `since`). A list too big for one (page 1.9.171 sends the counts and
     // no record) forgets the last one, so the next list isn't compared with one from before it.
-    ...(snapKeep ? [`posted_snap`, `posted_snap_pub`].map((k, j) => env.DB.prepare(`INSERT INTO master_state (k, v) SELECT ?1, ?2
-      WHERE (SELECT CAST(v AS INTEGER) FROM master_state WHERE k = 'posted_ok') <= ?3 AND NOT EXISTS (SELECT 1 FROM master_state WHERE k = 'off' AND v = '1')
+    ...(snapKeep ? [K("posted_snap"), K("posted_snap_pub")].map((k, j) => env.DB.prepare(`INSERT INTO master_state (k, v) SELECT ?1, ?2
+      WHERE (SELECT CAST(v AS INTEGER) FROM master_state WHERE k = ?5) <= ?3 AND NOT EXISTS (SELECT 1 FROM master_state WHERE k = 'off' AND v = '1')
         AND COALESCE((SELECT v FROM master_state WHERE k = 'since'), '') = ?4
-      ON CONFLICT (k) DO UPDATE SET v = excluded.v`).bind(k, j ? m.key.pub : snapKeep, upTo, String(m.st.since || "")))
-      : chg && snapIn === null ? [env.DB.prepare(`DELETE FROM master_state WHERE k IN ('posted_snap', 'posted_snap_pub')
-      AND (SELECT CAST(v AS INTEGER) FROM master_state WHERE k = 'posted_ok') <= ?`).bind(upTo)] : [])]);
+      ON CONFLICT (k) DO UPDATE SET v = excluded.v`).bind(k, j ? m.key.pub : snapKeep, upTo, String(m.st.since || ""), K("posted_ok")))
+      : chg && snapIn === null ? [env.DB.prepare(`DELETE FROM master_state WHERE k IN (?2, ?3)
+      AND (SELECT CAST(v AS INTEGER) FROM master_state WHERE k = ?4) <= ?1`).bind(upTo, K("posted_snap"), K("posted_snap_pub"), K("posted_ok"))] : [])]);
   return json({ ok: true, posted: true });
 }
 async function masterOnPost(request, env) {
@@ -7544,10 +7674,10 @@ async function masterOnPost(request, env) {
   if (!b || typeof b.on !== "boolean") return json({ error: "on" }, 400);
   const st = await masterState(env);
   // On again after off: everything kept was deleted, so it starts again (buyers' FAFOs send their slots from before again).
-  if (b.on) await env.DB.batch([masterSet(env, "off", "0"), ...(st.since && st.off !== "1" ? [] : [masterSet(env, "since", Date.now()), masterSet(env, "since_pub", "")])]);
+  if (b.on) await env.DB.batch([masterSet(env, "off", "0"), ...(st.since && st.off !== "1" ? [] : [masterSet(env, "since", Date.now()), masterSet(env, "since_pub", ""), masterSet(env, "since_stores", Date.now())])]);
   // Off: nothing is kept for it any more (buyers' FAFOs send theirs again once it's back on).
-  else await env.DB.batch([masterSet(env, "off", "1"), env.DB.prepare("DELETE FROM master_items"),
-    env.DB.prepare("DELETE FROM master_state WHERE k IN ('posted_snap', 'posted_snap_pub')")]);
+  else await env.DB.batch([masterSet(env, "off", "1"), env.DB.prepare("DELETE FROM master_items"), env.DB.prepare("DELETE FROM master_item_stores"),
+    env.DB.prepare("DELETE FROM master_state WHERE k LIKE 'posted_snap%'")]);
   return json({ ok: true, on: b.on });
 }
 // A buyer's FAFO: whether the list is on, the owner's key, which of this license's batches the list already has, and the
@@ -7556,9 +7686,22 @@ const MASTER_VID_RE = /^[a-z0-9]{6,24}$/, MASTER_VAULTS = 4, MASTER_STALE_MS = 1
 // A backfill whose vault hasn't asked for 14 days (erased, or a browser no longer used) goes; one that had slots is a change,
 // so the list posts without them.
 async function masterDropStale(env, now) {
-  const { results } = await env.DB.prepare("DELETE FROM master_items WHERE kind = 'backfill' AND seen_at < ? RETURNING key_hash, label, slots").bind(now - MASTER_STALE_MS).all();
-  const gone = results.filter((r) => r.slots > 0);
-  if (gone.length) await env.DB.batch(gone.map((r) => masterEvent(env, "backfill", r.key_hash, r.label, 0, now)));
+  const { results } = await env.DB.prepare("DELETE FROM master_items WHERE kind = 'backfill' AND seen_at < ? RETURNING id, key_hash, label, slots").bind(now - MASTER_STALE_MS).all();
+  await masterGoneEvents(env, results, now);
+}
+// Backfills that went (not seen for 14 days, or a license's fifth vault): a change at each store they had slots at (one from
+// before 2026-12-14, with no store rows, at Costco), and their store rows go.
+async function masterGoneEvents(env, rows, now) {
+  const gone = rows.filter((r) => r.slots > 0);
+  if (!rows.length) return;
+  const { results: by } = await env.DB.prepare("SELECT id, store, slots FROM master_item_stores WHERE id IN (SELECT value FROM json_each(?))").bind(JSON.stringify(rows.map((r) => r.id))).all();
+  const evs = [];
+  for (const r of gone) {
+    const mine = by.filter((x) => x.id === r.id);
+    const sts = mine.length ? mine.filter((x) => x.slots > 0).map((x) => x.store) : ["costco"];
+    for (const st of sts) evs.push(masterEvent(env, masterKind("backfill", st), r.key_hash, r.label, 0, now));
+  }
+  await env.DB.batch([...evs, env.DB.prepare("DELETE FROM master_item_stores WHERE id IN (SELECT value FROM json_each(?))").bind(JSON.stringify(rows.map((r) => r.id)))]);
 }
 async function masterBackfillGet(request, env) {
   const lic = await slotLicense(request, env);
@@ -7567,14 +7710,20 @@ async function masterBackfillGet(request, env) {
   if (!m.on) return json({ on: false });
   const v = new URL(request.url).searchParams.get("v") || "";
   const [have, bf] = await env.DB.batch([
-    env.DB.prepare("SELECT id FROM master_items WHERE key_hash = ? AND kind = 'batch' AND ok = 1 AND key_pub = ? LIMIT 5000").bind(lic.hash, m.key.pub),
+    // With each one's stores (a batch kept before 2026-12-14 has no store rows: it was kept for Costco's slots only).
+    env.DB.prepare(`SELECT i.id, (SELECT group_concat(s.store) FROM master_item_stores s WHERE s.id = i.id AND s.slots > 0) AS stores
+      FROM master_items i WHERE i.key_hash = ? AND i.kind = 'batch' AND i.ok = 1 AND i.key_pub = ? LIMIT 5000`).bind(lic.hash, m.key.pub),
     env.DB.prepare("SELECT sig, key_pub FROM master_items WHERE id = ?").bind(`bf:${lic.hash}:${MASTER_VID_RE.test(v) ? v : "-"}`),
   ]);
   const row = bf.results[0];
   // Still in use: its vault asked (at most a write an hour).
   if (row && MASTER_VID_RE.test(v)) await env.DB.prepare("UPDATE master_items SET seen_at = ? WHERE id = ? AND seen_at < ?")
     .bind(Date.now(), `bf:${lic.hash}:${v}`, Date.now() - 3600000).run();
-  return json({ on: true, pub: m.key.pub, keyId: m.key.key_id, have: have.results.map((x) => x.id), sig: row && row.key_pub === m.key.pub ? row.sig : "" });
+  // `stores`: this worker keeps Target's and Pokémon Center's slots from before too (page 1.9.173 sends them only then).
+  // `haveBy`: the batches each store's list has, so page 1.9.173 sends a batch's other stores' slots as from before (a mixed
+  // batch kept before 2026-12-14 has only its Costco slots kept).
+  const haveBy = Object.fromEntries(MASTER_LIST_STORES.map((st) => [st, have.results.filter((x) => x.stores == null ? st === "costco" : x.stores.split(",").includes(st)).map((x) => x.id)]));
+  return json({ on: true, pub: m.key.pub, keyId: m.key.key_id, have: have.results.map((x) => x.id), haveBy, sig: row && row.key_pub === m.key.pub ? row.sig : "", stores: true });
 }
 async function masterBackfillPost(request, env) {
   const lic = await slotLicense(request, env);
@@ -7589,13 +7738,35 @@ async function masterBackfillPost(request, env) {
   if (!MASTER_SEALED_RE.test(sealed)) return json({ error: "sealed" }, 400);
   if (!MASTER_VID_RE.test(v)) return json({ error: "v" }, 400);
   if (!/^[a-z0-9]{1,24}$/.test(sig) || !Number.isInteger(slots) || slots < 0 || slots > 5000) return json({ error: "sig" }, 400);
+  // Its slots at each store (page 1.9.173+, which sends Target's and Pokémon Center's too); an older page's are Costco's.
+  let counts = null;
+  if (b.stores != null) {
+    if (!b.stores || typeof b.stores !== "object" || Array.isArray(b.stores)) return json({ error: "stores" }, 400);
+    counts = Object.fromEntries(MASTER_LIST_STORES.map((st) => [st, b.stores[st] == null ? 0 : b.stores[st]]));
+    if (Object.values(counts).some((n) => !Number.isInteger(n) || n < 0 || n > 5000) || Object.values(counts).reduce((x, y) => x + y, 0) !== slots) return json({ error: "stores" }, 400);
+  }
+  // Each store's slots' signature (page 1.9.173+): only a store whose own slots changed is a change of its list.
+  let sigs = null;
+  if (b.sigs != null) {
+    if (!counts || !b.sigs || typeof b.sigs !== "object" || Array.isArray(b.sigs)) return json({ error: "sigs" }, 400);
+    sigs = Object.fromEntries(MASTER_LIST_STORES.map((st) => [st, b.sigs[st] == null ? "" : b.sigs[st]]));
+    if (Object.values(sigs).some((x) => typeof x !== "string" || !/^[a-z0-9]{0,24}$/.test(x))) return json({ error: "sigs" }, 400);
+  }
   const now = Date.now(), id = `bf:${lic.hash}:${v}`;
-  const [prev, recent, named] = await env.DB.batch([
+  const [prev, recent, named, prevBy] = await env.DB.batch([
     env.DB.prepare("SELECT sig, key_pub, slots FROM master_items WHERE id = ?").bind(id),
-    env.DB.prepare("SELECT COUNT(*) AS n FROM master_events WHERE key_hash = ? AND kind IN ('backfill', 'heard') AND at > ?").bind(lic.hash, now - 86400000),
+    // Requests, not events: one writes an event for each store it changes, all at its own time.
+    env.DB.prepare("SELECT COUNT(DISTINCT at) AS n FROM master_events WHERE key_hash = ? AND (kind IN ('backfill', 'heard') OR kind LIKE 'backfill:%') AND at > ?").bind(lic.hash, now - 86400000),
     env.DB.prepare("SELECT name FROM submissions WHERE key_hash = ? AND name <> '' ORDER BY created_at DESC LIMIT 1").bind(lic.hash),
+    env.DB.prepare("SELECT store, slots, sig FROM master_item_stores WHERE id = ?").bind(id),
   ]);
   const p = prev.results[0];
+  // A page 1.9.173 sent this vault's slots at every store: one before it (another device of the vault, not updated yet) sends
+  // Costco's only, and isn't let to take them back out (the two would replace each other every 10 minutes).
+  if (p && !counts && prevBy.results.length && p.key_pub === m.key.pub) {
+    await env.DB.prepare("UPDATE master_items SET seen_at = ? WHERE id = ?").bind(now, id).run();
+    return json({ ok: true, same: true });
+  }
   if (p && p.sig === sig && p.key_pub === m.key.pub) {
     await env.DB.prepare("UPDATE master_items SET seen_at = ? WHERE id = ?").bind(now, id).run();
     return json({ ok: true, same: true });
@@ -7603,19 +7774,28 @@ async function masterBackfillPost(request, env) {
   if (recent.results[0].n >= MASTER_BACKFILLS_PER_DAY) return json({ error: "too many today" }, 429);
   // Named as its batches are: the Discord name, else (a key made by hand) the name it last sent slots under.
   const label = masterLabel(lic, named.results.length ? named.results[0].name : "");
-  // An empty one where there was none (or none for this key) changes nothing in the list: noted as heard, which doesn't
-  // move changedAt, so the owner's FAFO doesn't post the same list again.
-  const changes = slots > 0 || !!(p && p.key_pub === m.key.pub && p.slots > 0);
-  const [, , evicted] = await env.DB.batch([
+  // A store whose slots here change (any now, or some before for this key) has a change; an empty one where there was none
+  // changes nothing in any list: noted as heard, which doesn't move changedAt, so the owner's FAFO doesn't post again.
+  const now2 = counts || { costco: slots };
+  const before = {}, sigBefore = {};
+  if (p && p.key_pub === m.key.pub) { if (prevBy.results.length) for (const r of prevBy.results) { before[r.store] = r.slots; sigBefore[r.store] = r.sig || ""; } else before.costco = p.slots; }
+  // With both signatures known, only a store whose own slots' signature moved; else any with slots now or before.
+  const changed = MASTER_LIST_STORES.filter((st) => sigs && sigs[st] && sigBefore[st] ? sigs[st] !== sigBefore[st] || (now2[st] || 0) !== (before[st] || 0)
+    : (now2[st] || 0) > 0 || (before[st] || 0) > 0);
+  const evs = changed.length ? changed.map((st) => masterEvent(env, masterKind("backfill", st), lic.hash, label, now2[st] || 0, now)) : [masterEvent(env, "heard", lic.hash, label, slots, now)];
+  const res = await env.DB.batch([
     env.DB.prepare("INSERT OR REPLACE INTO master_items (id, kind, key_hash, label, key_pub, sealed, slots, sig, ok, created_at, seen_at) VALUES (?, 'backfill', ?, ?, ?, ?, ?, ?, 1, ?, ?)")
       .bind(id, lic.hash, label, m.key.pub, sealed, slots, sig, now, now),
-    masterEvent(env, changes ? "backfill" : "heard", lic.hash, label, slots, now),
+    env.DB.prepare("DELETE FROM master_item_stores WHERE id = ?").bind(id),
+    ...(counts ? MASTER_LIST_STORES.map((st) => env.DB.prepare("INSERT INTO master_item_stores (id, store, slots, sig) VALUES (?, ?, ?, ?)").bind(id, st, counts[st], sigs ? sigs[st] : "")) : []),
+    ...evs,
     // A license's vaults that don't sync: the ones that asked last are kept.
     env.DB.prepare(`DELETE FROM master_items WHERE kind = 'backfill' AND key_hash = ? AND id NOT IN
-      (SELECT id FROM master_items WHERE kind = 'backfill' AND key_hash = ? ORDER BY seen_at DESC, created_at DESC LIMIT ${MASTER_VAULTS}) RETURNING slots`).bind(lic.hash, lic.hash),
+      (SELECT id FROM master_items WHERE kind = 'backfill' AND key_hash = ? ORDER BY seen_at DESC, created_at DESC LIMIT ${MASTER_VAULTS}) RETURNING id, key_hash, label, slots`).bind(lic.hash, lic.hash),
   ]);
-  // One that had slots going is a change too.
-  if (!changes && evicted.results.some((r) => r.slots > 0)) await masterEvent(env, "backfill", lic.hash, label, 0, now + 1).run();
+  const evicted = res[res.length - 1];
+  // One that had slots going is a change too (a second later, so it isn't the same event).
+  if (evicted.results.length) await masterGoneEvents(env, evicted.results, now);   // at this request's time: one request in the day's count
   return json({ ok: true });
 }
 

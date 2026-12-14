@@ -5903,7 +5903,7 @@ try {
     assert.equal(mkRows().find((x) => x.id === mkBatchA).ok, 1, "caught up");
     assert.equal(dbRows(`SELECT COUNT(*) AS n FROM master_events WHERE id = 'approve:${mkBatchA}'`)[0].n, 1, "its event still once");
   });
-  await test("master list: a declined batch is deleted; a Target batch isn't kept; neither is anything while the key isn't confirmed", async () => {
+  await test("master list: a declined batch is deleted, a Target one too", async () => {
     const s = await coSend(miaKey);
     mkBatchB = s.d.id;
     assert.ok(mkRows().some((x) => x.id === mkBatchB));
@@ -5911,7 +5911,10 @@ try {
     await approvePost(link, "decline");
     assert.ok(!mkRows().some((x) => x.id === mkBatchB), "gone with the decline");
     const t = await ySubmit([yFile("Target", "target", ["Mia One"])], { key: miaKey, stores: [{ name: "Target", n: 1 }] });
-    assert.ok(!mkRows().some((x) => x.id === t.d.id), "Target isn't in the list yet");
+    // From 2026-12-14 Target's batches are kept too (their own list), so this one is declined to keep Costco's tests as they were.
+    assert.ok(mkRows().some((x) => x.id === t.d.id), "Target's list keeps it");
+    await approvePost(approveLink(t.posts[0].content), "decline");
+    assert.ok(!mkRows().some((x) => x.id === t.d.id));
   });
   await test("master list: a pulled Costco slot is kept as a hash of the buyer and its profile's name, never the name", async () => {
     const before = (await mkStatus()).changedAt;
@@ -5919,8 +5922,9 @@ try {
     const r = await slots("/pull", miaKey, { keyId: "CSV", name: "Sam Sample", batch: "mpull" + rid(),
       slots: [{ store: "Costco", storeKey: "costco", profile: "  Sam   C2 ", email: "sam.c2@example.com", card: "Amex 0005" }, { store: "Target", storeKey: "target", profile: "Mia One" }] });
     assert.equal(r.status, 200);
-    const pulls = dbRows(`SELECT h FROM master_pulls WHERE key_hash = '${miaHash}'`);
-    assert.deepEqual(pulls.map((x) => x.h), [await mkHex(miaHash.slice(0, 16) + "|sam c2")], "only the Costco slot, its name as the page writes it");
+    const pulls = dbRows(`SELECT h FROM master_pulls WHERE key_hash = '${miaHash}' AND h = '${await mkHex(miaHash.slice(0, 16) + "|sam c2")}'`);
+    assert.equal(pulls.length, 1, "the Costco slot, its name as the page writes it");
+    assert.equal(dbRows(`SELECT COUNT(*) AS n FROM master_pulls WHERE key_hash = '${miaHash}' AND h = '${await mkHex(miaHash.slice(0, 16) + "|target|mia one")}'`)[0].n, 1, "the Target slot with its store in the hash");
     const f = await mkFeed();
     assert.ok(f.pulls.some((p) => p.bid === miaHash.slice(0, 16) && p.h === pulls[0].h));
     assert.ok(f.changedAt > before, "a pull is a change");
@@ -6143,11 +6147,174 @@ try {
     assert.equal((await (await slots("/master/post", bobKey, { ...base, force: true, chg: { out: 0, add: 0 } })).json()).posted, true);
     assert.equal((await mkFeed()).snap, null, "forgotten");
   });
+
+  await test("master list: Target's and Pokémon Center's batches (2026-12-14): kept with each store's count, the rows on Use Assigned Account and the inbox access; their own feed, events, pulls and post", async () => {
+    // Requests here come after slow database checks: sent again when an idle connection was closed under them.
+    const slots = (path, key, body) => fetchOnce(BASE + path, { method: body ? "POST" : "GET", headers: { ...(key ? { authorization: "Bearer " + key } : {}), "content-type": "application/json" }, body: body && JSON.stringify(body) });
+    const getAuth = (path, key) => fetchOnce(BASE + path, { headers: { authorization: "Bearer " + key }, cache: "no-store" });
+    const mkStatus = async (key = bobKey, w = true) => { const r = await getAuth("/master/status" + (w ? "?w=1" : ""), key); return r.ok ? r.json() : r.status; };
+    const mkFeed = async (key = bobKey) => { const r = await getAuth("/master/feed", key); return r.ok ? r.json() : r.status; };
+    const approvePost = (link, action = "approve") => fetchOnce(link.split("?")[0], { method: "POST", body: new URLSearchParams({ t: new URL(link).searchParams.get("t"), action }) });
+    sqlRun(`INSERT INTO accounts (store, email, email_norm, password, added_at, offer_id) VALUES ('*', 'mk.given1@example.com', 'mk.given1@example.com', 'Mk-Given-1', 1, 'x'), ('*', 'mk.given2@example.com', 'mk.given2@example.com', 'Mk-Given-2', 1, 'x')`);
+    const st0 = await mkStatus();
+    assert.deepEqual(Object.keys(st0.stores), ["costco", "target", "pokemoncenter"]);
+    assert.equal(st0.stores.costco.changedAt, st0.changedAt, "Costco's at the top too, for pages before 1.9.173");
+    const files = [{ store: "Target", storeKey: "target", kind: "profiles", text: slotCsv([slotRow("Mia T1", "mia.t1@example.com"), slotRow("Mia T2", "")]), assigned: 1 },
+      { store: "Target", kind: "logins", text: "mia.t1@example.com:Mia-Store-Pw" }, { store: "Target", storeKey: "target", kind: "imap", text: `mia.inbox@example.com:${Y_PW[0]}` },
+      yFile("Pokémon Center", "pokemoncenter", ["Mia P1"])];
+    await new Promise((ok) => setTimeout(ok, 5));
+    const s = await ySubmit(files, { key: miaKey, stores: [{ name: "Target", n: 2 }, { name: "Pokémon Center", n: 1 }] });
+    const id = s.d.id;
+    const row = mkRows().find((x) => x.id === id);
+    assert.ok(row, "kept");
+    assert.equal(row.slots, 3);
+    assert.deepEqual(dbRows(`SELECT store, slots FROM master_item_stores WHERE id = '${id}' ORDER BY store`), [{ store: "pokemoncenter", slots: 1 }, { store: "target", slots: 2 }]);
+    const sealed = dbRows(`SELECT sealed FROM master_items WHERE id = '${id}'`)[0].sealed;
+    for (const x of ["Mia-Store-Pw", Y_PW[0], "mia.t1@example.com", "Mk-Given"]) assert.ok(!sealed.includes(x), "sealed: " + x);
+    const groups = (await mkOpen(sealed)).groups;
+    assert.deepEqual(groups.map((g) => g.storeKey), ["target", "pokemoncenter"]);
+    const tg = groups[0];
+    assert.deepEqual(tg.asg, [1, 1], "the second row is on Use Assigned Account");
+    assert.equal(tg.imap, `mia.inbox@example.com:${Y_PW[0]}`);
+    const given = masterFor("Mia T2")[0];
+    assert.ok(given, "an account from the list");
+    assert.deepEqual(tg.logins.split("\r\n"), ["mia.t1@example.com:Mia-Store-Pw", `${given.email}:${given.password}`], "its logins as posted");
+    // Approved: a change of Target's and Pokémon Center's lists, not Costco's.
+    await approvePost(approveLink(s.posts[0].content), "approve");
+    const st1 = await mkStatus();
+    assert.ok(st1.stores.target.changedAt > st0.stores.target.changedAt && st1.stores.pokemoncenter.changedAt > st0.stores.pokemoncenter.changedAt);
+    assert.equal(st1.changedAt, st0.changedAt, "Costco's list didn't change");
+    // What a buyer's FAFO is told each list has: this batch in Target's and Pokémon Center's, not Costco's; a batch kept before
+    // 2026-12-14 (no store rows: its Costco slots only) in Costco's alone.
+    approvalSql(`DELETE FROM master_item_stores WHERE id = '${mkBatchA}'`);
+    const hb = (await (await getAuth("/master/backfill?v=vaultone1", miaKey)).json()).haveBy;
+    assert.ok(hb.target.includes(id) && hb.pokemoncenter.includes(id) && !hb.costco.includes(id), JSON.stringify(hb));
+    assert.ok(hb.costco.includes(mkBatchA) && !hb.target.includes(mkBatchA));
+    // Who each list waits on: with Target's and Pokémon Center's lists begun after this batch, mia (whose FAFO has sent only
+    // Costco-only lists from before) is waited on for those two, not Costco.
+    const w = await mkStatus();
+    assert.deepEqual(Object.keys(w.waitingBy), ["costco", "target", "pokemoncenter"]);
+    assert.deepEqual(w.waiting, w.waitingBy.costco, "Costco's, as pages 1.9.171 and 1.9.172 read it");
+    const sinceStores = dbRows("SELECT v FROM master_state WHERE k = 'since_stores'")[0].v;
+    approvalSql(`UPDATE master_state SET v = '${Date.now() + 1000}' WHERE k = 'since_stores'`);
+    const w2 = await mkStatus();
+    assert.ok(w2.waitingBy.target.includes("@mia") && w2.waitingBy.pokemoncenter.includes("@mia"), JSON.stringify(w2.waitingBy));
+    assert.ok(!w2.waitingBy.costco.includes("@mia") && !w2.waiting.includes("@mia"), "not Costco's: her FAFO sent Costco's");
+    approvalSql(`UPDATE master_state SET v = '${sinceStores}' WHERE k = 'since_stores'`);
+    assert.deepEqual(dbRows(`SELECT kind FROM master_events WHERE id IN ('approve:target:${id}', 'approve:pokemoncenter:${id}', 'approve:${id}') ORDER BY kind`).map((x) => x.kind), ["approve:pokemoncenter", "approve:target"]);
+    // Each store's feed: only its own items; Target's with the account each slot on Use Assigned Account has now.
+    const feedOf = async (st) => (await getAuth("/master/feed?store=" + st, bobKey)).json();
+    assert.equal((await getAuth("/master/feed?store=walmart", bobKey)).status, 400);
+    const ft = await feedOf("target");
+    assert.equal(ft.store, "target");
+    assert.ok(ft.items.some((x) => x.id === id));
+    assert.equal(ft.changedAt, st1.stores.target.changedAt);
+    assert.deepEqual(ft.assigned.filter((a) => a.p === "mia t2"), [{ bid: miaHash.slice(0, 16), p: "mia t2", e: given.email, pw: given.password }]);
+    assert.ok((await feedOf("pokemoncenter")).items.some((x) => x.id === id));
+    const fc = await mkFeed();
+    assert.ok(!fc.items.some((x) => x.id === id), "not in Costco's");
+    assert.equal(fc.assigned.length, 0);
+    // A pull of a Target slot: Target's list, its hash with the store.
+    await new Promise((ok) => setTimeout(ok, 5));
+    assert.equal((await slots("/pull", miaKey, { keyId: "CSV", name: "Mia", batch: "mpull" + rid(), slots: [{ store: "Target", storeKey: "target", profile: "Mia T1", batch: id }] })).status, 200);
+    assert.equal(dbRows(`SELECT COUNT(*) AS n FROM master_pulls WHERE key_hash = '${miaHash}' AND batch = '${id}' AND h = '${await mkHex(miaHash.slice(0, 16) + "|target|mia t1")}'`)[0].n, 1);
+    const st2 = await mkStatus();
+    assert.ok(st2.stores.target.changedAt > st1.stores.target.changedAt);
+    assert.deepEqual([st2.changedAt, st2.stores.pokemoncenter.changedAt], [st1.changedAt, st1.stores.pokemoncenter.changedAt], "not the other lists");
+    // Target's post: its own files and message, its own claim and record.
+    const tfiles = [{ name: "master-target-profile-stellar.json", text: "[]" }, { name: "master-target-profile-valor.json", text: "{}" },
+      { name: "master-target-accounts-stellar.csv", text: "email;password" }, { name: "master-target-imap-stellar.csv", text: "host;email;password;name;status" },
+      { name: "master-target-changes.txt", text: "Target master list changes" }];
+    const tbase = { store: "target", upTo: st2.stores.target.changedAt, slots: 1, buyers: 1, pub: mkPub };
+    const bad = (b) => slots("/master/post", bobKey, b).then((r) => r.status);
+    assert.equal(await bad({ ...tbase, files: mkFiles() }), 400, "Costco's names aren't Target's");
+    assert.equal(await bad({ ...tbase, store: "walmart", files: tfiles }), 400);
+    assert.equal(await bad({ ...tbase, store: "pokemoncenter", files: tfiles }), 400, "Pokémon Center has no account or IMAP list");
+    const snapT = await mkSeal({ kind: "master-snap", v: 1, store: "target", rows: [] });
+    const costcoSnap = (await mkFeed()).snap;
+    const before = webhookPosts.length;
+    const r = await (await slots("/master/post", bobKey, { ...tbase, files: [...tfiles].reverse(), snap: snapT, chg: { out: 1, add: 1, first: false } })).json();
+    assert.equal(r.posted, true, JSON.stringify(r));
+    const m = webhookPosts.slice(before).at(-1);
+    assert.ok(m.content.startsWith("📋 **Target master list** · **1 approved slot** from **1 buyer**"), m.content);
+    assert.match(m.content, /\*\*@mia\*\* approved 2/); assert.match(m.content, /\*\*@mia\*\* pulled 2/, "Mia One's pull above and Mia T1's");
+    assert.match(m.content, /master-target-changes\.txt/);
+    assert.ok(!m.content.includes("Costco"), m.content);
+    assert.deepEqual(m.files.map((f) => f.name), tfiles.map((f) => f.name), "in a fixed order");
+    const st3 = await mkStatus();
+    assert.deepEqual([st3.stores.target.postedUpTo, st3.stores.target.postedSlots], [tbase.upTo, 1]);
+    assert.deepEqual([st3.postedUpTo, st3.postedAt], [st2.postedUpTo, st2.postedAt], "Costco's last post as it was");
+    assert.equal((await feedOf("target")).snap, snapT);
+    assert.equal((await mkFeed()).snap, costcoSnap, "Costco's record as it was");
+    assert.deepEqual(await (await slots("/master/post", bobKey, { ...tbase, files: tfiles })).json(), { ok: true, already: true });
+    // Pokémon Center's post goes on its own.
+    const pfiles = [{ name: "master-pokemoncenter-profile-stellar.json", text: "[]" }, { name: "master-pokemoncenter-profile-valor.json", text: "{}" }];
+    assert.equal((await (await slots("/master/post", bobKey, { store: "pokemoncenter", upTo: st3.stores.pokemoncenter.changedAt, slots: 1, buyers: 1, files: pfiles })).json()).posted, true);
+    assert.ok(webhookPosts.at(-1).content.startsWith("📋 **Pokémon Center master list** · **1 approved slot** from **1 buyer**"), webhookPosts.at(-1).content);
+    // A Reassign of an assigned Target account: Target's list changes, and its feed has the new account.
+    await new Promise((ok) => setTimeout(ok, 5));
+    // The list's link again (a test above let it expire).
+    approvalSql(`UPDATE account_lists SET created_at = ${Date.now()} WHERE id = '${new URL(lsLink).pathname.split("/").pop()}'`);
+    await reassignTo(given, { how: "list", old: "free" });
+    const now = masterFor("Mia T2")[0];
+    assert.notEqual(now.email_norm, given.email_norm);
+    const st4 = await mkStatus();
+    assert.ok(st4.stores.target.changedAt > st3.stores.target.changedAt, "a reassign is a change of Target's list");
+    assert.equal(dbRows(`SELECT COUNT(*) AS n FROM master_events WHERE kind = 'reassign:target' AND key_hash = '${miaHash}'`)[0].n, 1);
+    assert.deepEqual((await feedOf("target")).assigned.filter((a) => a.p === "mia t2").map((a) => a.e).at(-1), now.email);
+    // A buyer's FAFO's slots from before at each store (page 1.9.173): their counts kept; an older page's Costco-only one
+    // for the same vault doesn't replace it.
+    const g = await (await getAuth("/master/backfill?v=vaultstores1", miaKey)).json();
+    assert.equal(g.stores, true);
+    const sealedBf = await mkSeal({ v: 1, kind: "backfill", groups: [{ store: "Target", storeKey: "target", csv: slotCsv([slotRow("Mia T9", "mia.t9@example.com")]), aycd: null, logins: "", asg: [0, 0], imap: "" }] });
+    const bfBody = { pub: mkPub, sig: "st1", slots: 1, v: "vaultstores1", sealed: sealedBf };
+    assert.equal((await slots("/master/backfill", miaKey, { ...bfBody, stores: { costco: 1, target: 1, pokemoncenter: 0 } })).status, 400, "the counts must add up");
+    assert.equal((await slots("/master/backfill", miaKey, { ...bfBody, stores: { costco: 0, target: 1.5, pokemoncenter: 0 } })).status, 400);
+    await new Promise((ok) => setTimeout(ok, 5));
+    assert.equal((await slots("/master/backfill", miaKey, { ...bfBody, stores: { costco: 0, target: 1, pokemoncenter: 0 } })).status, 200);
+    const bfId = `bf:${miaHash}:vaultstores1`;
+    assert.deepEqual(dbRows(`SELECT store, slots FROM master_item_stores WHERE id = '${bfId}' ORDER BY store`).map((x) => [x.store, x.slots]), [["costco", 0], ["pokemoncenter", 0], ["target", 1]]);
+    const st5 = await mkStatus();
+    assert.ok(st5.stores.target.changedAt > st4.stores.target.changedAt, "Target's list changed");
+    assert.equal(st5.stores.pokemoncenter.changedAt, st4.stores.pokemoncenter.changedAt, "Pokémon Center's didn't");
+    assert.ok((await feedOf("target")).items.some((x) => x.id === bfId) && !(await mkFeed()).items.some((x) => x.id === bfId));
+    // Each store's own signature (page 1.9.173): only the store whose slots changed is a change of its list.
+    const evN = (k) => dbRows(`SELECT COUNT(*) AS n FROM master_events WHERE kind = '${k}' AND key_hash = '${miaHash}'`)[0].n;
+    const sg = (sigs, sig) => slots("/master/backfill", miaKey, { ...bfBody, sig, stores: { costco: 0, target: 1, pokemoncenter: 0 }, sigs });
+    assert.equal((await sg({ costco: "c1", target: "Bad Sig!" }, "st2")).status, 400);
+    assert.equal((await sg({ costco: "c1", target: "t1", pokemoncenter: "p1" }, "st2")).status, 200);
+    const [t0, p0, c0] = [evN("backfill:target"), evN("backfill:pokemoncenter"), evN("backfill")];
+    assert.equal((await sg({ costco: "c1", target: "t2", pokemoncenter: "p1" }, "st3")).status, 200);
+    assert.deepEqual([evN("backfill:target"), evN("backfill:pokemoncenter"), evN("backfill")], [t0 + 1, p0, c0], "Target's alone");
+    assert.equal((await sg({ costco: "c1", target: "t2", pokemoncenter: "p1" }, "st4")).status, 200);
+    assert.deepEqual([evN("backfill:target"), evN("backfill:pokemoncenter"), evN("backfill")], [t0 + 1, p0, c0], "none changed: no list's change");
+    assert.equal(dbRows(`SELECT sig FROM master_item_stores WHERE id = '${bfId}' AND store = 'target'`)[0].sig, "t2");
+    const old = await (await slots("/master/backfill", miaKey, { ...bfBody, sig: "old1", slots: 0, sealed: await mkSeal({ v: 1, kind: "backfill", groups: [] }) })).json();
+    assert.equal(old.same, true, "an older page's Costco-only list doesn't replace a newer page's");
+    assert.equal(dbRows(`SELECT slots FROM master_item_stores WHERE id = '${bfId}' AND store = 'target'`)[0].slots, 1);
+    // A backfill with store rows ends the wait for those stores.
+    approvalSql(`UPDATE master_state SET v = '${Date.now() + 1000}' WHERE k = 'since_stores'`);
+    const w3 = await mkStatus();
+    assert.ok(!w3.waitingBy.target.includes("@mia") && !w3.waitingBy.pokemoncenter.includes("@mia"), JSON.stringify(w3.waitingBy));
+    approvalSql(`UPDATE master_state SET v = '${sinceStores}' WHERE k = 'since_stores'`);
+    // 40 requests a day, however many stores each changes (one writes an event per store, at one time).
+    const done = dbRows(`SELECT COUNT(DISTINCT at) AS n FROM master_events WHERE key_hash = '${miaHash}' AND (kind IN ('backfill', 'heard') OR kind LIKE 'backfill:%') AND at > ${Date.now() - 86400000}`)[0].n;
+    assert.ok(done < 40, "room left: " + done);
+    for (let i = done; i < 40; i++) {
+      await new Promise((ok) => setTimeout(ok, 3));
+      const r = await slots("/master/backfill", miaKey, { ...bfBody, sig: "lim" + i, slots: 3, stores: { costco: 1, target: 1, pokemoncenter: 1 }, sigs: { costco: "c" + i, target: "t" + i, pokemoncenter: "p" + i } });
+      assert.equal(r.status, 200, "request " + (i + 1));
+    }
+    await new Promise((ok) => setTimeout(ok, 3));
+    assert.equal((await slots("/master/backfill", miaKey, { ...bfBody, sig: "lim99", slots: 3, stores: { costco: 1, target: 1, pokemoncenter: 1 }, sigs: { costco: "c99", target: "t99", pokemoncenter: "p99" } })).status, 429);
+    assert.ok(evN("backfill:target") - t0 >= 40 - done, "three stores' events for each");
+  });
   await test("master list: off keeps nothing (the sealed rows go) and stops keeping batches; on again starts over", async () => {
     assert.equal((await slots("/master/on", bobKey, { on: "no" })).status, 400);
     assert.deepEqual(await (await slots("/master/on", bobKey, { on: false })).json(), { ok: true, on: false });
     assert.deepEqual(mkRows(), [], "nothing kept");
     assert.deepEqual(dbRows("SELECT k FROM master_state WHERE k LIKE 'posted_snap%'"), [], "nor the last list's record");
+    assert.deepEqual(dbRows("SELECT id FROM master_item_stores"), [], "nor each store's counts");
     const st = await mkStatus();
     assert.deepEqual([st.on, st.off, st.waiting], [false, true, []]);
     assert.deepEqual(await mkFeed(), { on: false, items: [], pulls: [], changedAt: 0 });

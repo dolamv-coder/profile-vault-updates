@@ -32,6 +32,9 @@ const PAGE = HTML.replace(END, "\nwindow.__t = {get S(){ return S; }, persist, r
   + " masterChangesTextT: typeof masterChangesText === 'function' ? masterChangesText : null};" + END);
 // The changes since the last list and the files by bot in Settings (the owner, 2026-12-13): in the page from masterChanges.
 const CHANGES = /function masterChanges\(/.test(HTML);
+// A list per store (page 1.9.173, the owner's request, 2026-12-14: "Create a master list for Pokémon center and target"):
+// Target's and Pokémon Center's as Stellar and Valor files, each posted on its own, with a switch in Settings.
+const STORES = /const MASTER_LISTS = /.test(HTML);
 let chromium;
 try { ({ chromium } = createRequire(import.meta.url)("playwright")); }
 catch (e) { console.error("This test needs Playwright: npm install --no-save playwright, then npx playwright install chromium"); process.exit(1); }
@@ -108,14 +111,15 @@ async function worker(route, req, u) {
   if (p === "/billing") return json(route, 200, { on: false });
   if (p === "/slots/limit") return json(route, 200, { limit: 20, stores: { target: 20, pokemoncenter: 20, costco: 20 }, base: 20, request: null, canRequest: true, discord: "sam_sample" });
   if (p === "/master/status") { W.statusGets++; return W.owner ? json(route, 200, W.st) : json(route, 403, { error: "only your FAFO" }); }
-  if (p === "/master/feed") { W.feeds++; if (W.feedDelay) await new Promise((r) => setTimeout(r, W.feedDelay)); if (W.feedFail > 0) { W.feedFail--; return json(route, 500, {}); } return W.owner ? json(route, 200, W.feed && Object.assign({ snap: W.snap }, W.feed)) : json(route, 403, {}); }
+  if (p === "/master/feed") { W.feeds++; if (W.feedDelay) await new Promise((r) => setTimeout(r, W.feedDelay)); if (W.feedFail > 0) { W.feedFail--; return json(route, 500, {}); } const fs = u.searchParams.get("store") || "costco", fd = (W.feedBy && W.feedBy[fs]) || W.feed;
+    return W.owner ? json(route, 200, fd && Object.assign({ snap: fs === "costco" ? W.snap : (W.snapBy || {})[fs] || null }, fd)) : json(route, 403, {}); }
   if (p === "/master/post" && m === "POST") {
     const body = JSON.parse(req.postData());
     W.posts.push(body);
     if (W.postDelay) await new Promise((r) => setTimeout(r, W.postDelay));
     const a = W.postAnswer || [200, { ok: true, posted: true }]; W.postAnswer = null;
     // The last list's record goes only with a post that went, as the worker keeps it.
-    if (a[1] && a[1].posted && body.snap) W.snap = body.snap;
+    if (a[1] && a[1].posted && body.snap) { if (body.store && body.store !== "costco") (W.snapBy = W.snapBy || {})[body.store] = body.snap; else W.snap = body.snap; }
     return json(route, a[0], a[1]);
   }
   if (p === "/master/on" && m === "POST") { const b = JSON.parse(req.postData()); W.onPosts.push(b); W.st.off = !b.on; W.st.on = b.on; return json(route, 200, { ok: true, on: b.on }); }
@@ -197,13 +201,14 @@ try {
     W.st = statusOf({ pub, keyId: "X", waiting: ["@yuri", "@ned.sample_x"] });
     await refresh();
     const s = await sec();
-    assert.match(s, /● On · nothing posted yet/);
+    assert.match(s, STORES ? /● On.*Costco's list: nothing posted yet\./ : /● On · nothing posted yet/);
     assert.match(s, /From before the master list ?Waiting on 2 buyers who haven't opened FAFO since: @yuri and @ned\.sample_x\. Their approved Costco slots join the list the next time they open FAFO\./);
     assert.match(s, /Post now.*Turn off/);
     const now = Date.now();
     W.st = statusOf({ pub, now, changedAt: now - 2 * MIN, postedUpTo: now - 30 * MIN, postedAt: now - 29 * MIN, postedSlots: 12, postedBuyers: 3 });
     await refresh();
-    assert.match(await sec(), /● On · last posted today at .* · 12 slots from 3 buyers.*Changes since: posts at .* if nothing else changes\./);
+    assert.match(await sec(), STORES ? /● On.*Costco's list: 12 approved slots from 3 buyers, posted to your channel today at .*Changes since: posts at .* if nothing else changes\./
+      : /● On · last posted today at .* · 12 slots from 3 buyers.*Changes since: posts at .* if nothing else changes\./);
     assert.equal(W.posts.length, 0, "not quiet for 5 minutes yet: nothing posted");
   });
 
@@ -577,13 +582,165 @@ try {
     });
   }
 
+
+  // ---- Target's and Pokémon Center's lists (page 1.9.173): Stellar and Valor files, each posted on its own.
+  if (STORES) {
+    // Target slots: T1 on its own store login (with its inbox access), T2 on Use Assigned Account (the seller's account it has
+    // now: reassigned since), T3 on Use Assigned Account with none now (it keeps the one it went out with).
+    const TR = {
+      t1: ["Sam T1", "Sam", "Sample", "sam.t1@example.com", "512-555-0111", "4111111111111111", "07", "2031", "123", "1 Bullseye Ln", "", "Austin", "TX", "78701", "US",
+        "Sam", "Sample", "1 Bullseye Ln", "", "Austin", "TX", "78701", "US"],
+      t2: ["Sam T2", "Sam", "Sample", "given.old@example.com", "512-555-0112", "5555555555554444", "12", "2029", "321", "2 Bullseye Ln", "", "Austin", "TX", "78701", "US",
+        "Sam", "Sample", "2 Bullseye Ln", "", "Austin", "TX", "78701", "US"],
+      t3: ["Sam T3", "Sam", "Sample", "given.three@example.com", "512-555-0113", "4242424242424242", "1", "2030", "999", "3 Bullseye Ln", "", "Austin", "TX", "78701", "US",
+        "Sam", "Sample", "3 Bullseye Ln", "", "Austin", "TX", "78701", "US"],
+      p1: ["Sam P1", "Sam", "Sample", "sam.p1@example.com", "512-555-0121", "4111111111111111", "07", "2031", "123", "1 Poke Way", "", "Austin", "TX", "78701", "US",
+        "Sam", "Sample", "1 Poke Way", "", "Austin", "TX", "78701", "US"],
+    };
+    const tgt = (rows, o = {}) => Object.assign({ store: "Target", storeKey: "target", csv: csvOf(rows.map((k) => TR[k])), aycd: null }, o);
+    let tfeed;
+    await test("Target's list: Stellar's profiles as the worker writes them, Valor's, the account list with each assigned slot's account now, and the IMAP list", async () => {
+      tfeed = { on: true, pub, store: "target", changedAt: Date.now() - 6 * MIN, items: [
+        { id: "tb1", kind: "batch", bid: BID_SAM, label: "@sam_sample", at: 1000, sealed: await seal({ v: 1, kind: "batch", groups: [
+          tgt(["t1", "t2", "t3"], { logins: "sam.t1@example.com:Target-Pw-1\r\ngiven.old@example.com:Old-Pw\r\ngiven.three@example.com:Three-Pw", asg: [1, 2],
+            imap: "sam.inbox@gmail.com:abcdefghijklmnop\r\nsam.inbox@gmail.com:abcdefghijklmnop\r\nsam.t@example.net:Other" }),
+          // A Costco group in the same batch: Costco's list, not Target's.
+          { store: "Costco", storeKey: "costco", csv: csvOf([R.c1]), aycd: null, logins: L.c1 }] }) },
+      ], pulls: [], assigned: [{ bid: BID_SAM, p: "sam t2", e: "given.new@example.com", pw: "New-Pw" }] };
+      const out = await ev((f) => window.__t.masterBuild(f, "target"), tfeed);
+      assert.deepEqual([out.slots, out.buyers, out.unread, out.noHost, out.store], [3, 1, 0, 1, "target"]);
+      assert.deepEqual(out.files.map((f) => f.name), ["master-target-profile-stellar.json", "master-target-profile-valor.json", "master-target-accounts-stellar.csv", "master-target-imap-stellar.csv"]);
+      const F = Object.fromEntries(out.files.map((f) => [f.name, f.text]));
+      const t2now = TR.t2.slice(); t2now[3] = "given.new@example.com";
+      const want = [["sam_sample - Sam T1", TR.t1], ["sam_sample - Sam T2", t2now], ["sam_sample - Sam T3", TR.t3]];
+      const stellar = want.map(([name, row]) => Object.assign(JSON.parse(workerStellar(csvOf([row]), null))[0], { profileName: name }));
+      assert.equal(F["master-target-profile-stellar.json"], JSON.stringify(stellar, null, 2), "as the worker's stellarFromCsv, T2 with the account it has now");
+      const valor = JSON.parse(F["master-target-profile-valor.json"]);
+      assert.deepEqual(Object.values(valor).map((x) => [x.name, x.email]), [["sam_sample - Sam T1", "sam.t1@example.com"], ["sam_sample - Sam T2", "given.new@example.com"], ["sam_sample - Sam T3", "given.three@example.com"]]);
+      assert.ok(Object.entries(valor).every(([k, x]) => k === x.id && /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(k)), "keyed by each profile's id");
+      assert.equal(Object.values(valor)[1].card.number, "5555 5555 5555 4444", "Valor's own layout (its number in fours)");
+      assert.equal(F["master-target-accounts-stellar.csv"], "email;password\r\nsam.t1@example.com;Target-Pw-1\r\ngiven.new@example.com;New-Pw\r\ngiven.three@example.com;Three-Pw",
+        "a line per profile: its store login, or the seller's account it has now");
+      assert.equal(F["master-target-imap-stellar.csv"], "host;email;password;name;status\r\nimap.gmail.com:993;sam.inbox@gmail.com;abcd efgh ijkl mnop;sam.inbox@gmail.com;Ready", "each inbox once");
+      // An inbox at a slot's own address goes only while that slot is in the list.
+      const own = { on: true, pub, store: "target", changedAt: 1, assigned: [], items: [
+        { id: "tb2", kind: "batch", bid: BID_ALEX, label: "@alex.sample", at: 1, sealed: await seal({ v: 1, kind: "batch", groups: [
+          tgt(["t1", "t3"], { logins: "alex.t1@gmail.com:Pw-1\r\nalex.t3@gmail.com:Pw-3", asg: [2, 0], imap: "alex.t1@gmail.com:aaaabbbbccccdddd\r\nalex.t3@gmail.com:eeeeffffgggghhhh" })] }) }] };
+      const imapOf = (o) => o.files.find((f) => f.name === "master-target-imap-stellar.csv").text.split("\r\n").slice(1).map((l) => l.split(";")[1]);
+      assert.deepEqual(imapOf(await ev((f) => window.__t.masterBuild(f, "target"), Object.assign({}, own, { pulls: [] }))), ["alex.t1@gmail.com", "alex.t3@gmail.com"]);
+      const h1 = await ev(([b, n]) => window.__t.masterHash(b, n, "target"), [BID_ALEX, "Sam T1"]);
+      assert.deepEqual(imapOf(await ev((f) => window.__t.masterBuild(f, "target"), Object.assign({}, own, { pulls: [{ bid: BID_ALEX, h: h1, b: "tb2", at: 2 }] }))), ["alex.t3@gmail.com"], "a pulled slot's inbox left out");
+      // An inbox at another address (none of the group's slots' own) goes while one of the group's slots is in the list.
+      const other = Object.assign({}, own, { items: [{ id: "tb3", kind: "batch", bid: BID_ALEX, label: "@alex.sample", at: 1, sealed: await seal({ v: 1, kind: "batch", groups: [
+        tgt(["t1", "t3"], { logins: "alex.t1@example.com:Pw-1\r\nalex.t3@example.com:Pw-3", asg: [2, 0], imap: "alex.shared@yahoo.com:yahooapppassword1" })] }) }] });
+      const ho = async (names) => Promise.all(names.map((n) => ev(([b, x]) => window.__t.masterHash(b, x, "target"), [BID_ALEX, n])));
+      const [hA, hB] = await ho(["Sam T1", "Sam T3"]);
+      assert.deepEqual(imapOf(await ev((f) => window.__t.masterBuild(f, "target"), Object.assign({}, other, { pulls: [{ bid: BID_ALEX, h: hA, b: "tb3", at: 2 }] }))), ["alex.shared@yahoo.com"], "one slot left");
+      assert.deepEqual(imapOf(await ev((f) => window.__t.masterBuild(f, "target"), Object.assign({}, other, { pulls: [{ bid: BID_ALEX, h: hA, b: "tb3", at: 2 }, { bid: BID_ALEX, h: hB, b: "tb3", at: 2 }] }))), [], "every slot pulled: none");
+      // A slot sent from before on Use Assigned Account, renamed since: its account by the name it went out under.
+      const renamed = await ev((f) => window.__t.masterBuild(f, "target"), { on: true, pub, store: "target", changedAt: 1, pulls: [], items: [
+        { id: "bf:r", kind: "backfill", bid: BID_ALEX, label: "@alex.sample", at: 1, maxs: { costco: 20, target: 20, pokemoncenter: 20 },
+          sealed: await seal({ v: 1, kind: "backfill", groups: [tgt(["t2"], { logins: "", asg: [0, 1], imap: "", pns: ["Sam T2 old name"] })] }) }],
+        assigned: [{ bid: BID_ALEX, p: "sam t2 old name", e: "given.alex@example.com", pw: "Alex-Given" }] });
+      assert.equal(renamed.files.find((f) => f.name === "master-target-accounts-stellar.csv").text, "email;password\r\ngiven.alex@example.com;Alex-Given");
+      // Built again: the same files (Valor's ids from each profile's record).
+      const again = await ev((f) => window.__t.masterBuild(f, "target"), tfeed);
+      assert.deepEqual(again.files, out.files);
+      // A Target pull names its copy with the store in its hash, so a Costco pull of the same name drops nothing here.
+      const ht = await ev(([b, n]) => window.__t.masterHash(b, n, "target"), [BID_SAM, "Sam T1"]);
+      assert.notEqual(ht, await hashOf(BID_SAM, "Sam T1"));
+      const pulled = await ev((f) => window.__t.masterBuild(f, "target"), Object.assign({}, tfeed, { pulls: [{ bid: BID_SAM, h: ht, b: "tb1", at: 2000 }, { bid: BID_SAM, h: await hashOf(BID_SAM, "Sam T2"), b: "tb1", at: 2000 }] }));
+      assert.deepEqual(JSON.parse(pulled.files[0].text).map((x) => x.profileName), ["sam_sample - Sam T2", "sam_sample - Sam T3"]);
+      // Costco's list from the same feed items doesn't take the Target group.
+      const co = await ev((f) => window.__t.masterBuild(f, "costco"), Object.assign({}, tfeed, { store: "costco" }));
+      assert.deepEqual(JSON.parse(co.files[0].text).map((x) => x.profileName), ["sam_sample - Sam C1"]);
+    });
+
+    await test("Pokémon Center's list: Stellar and Valor only; a buyer's slots from before up to their Pokémon Center limit", async () => {
+      const pc = (rows, o = {}) => Object.assign({ store: "Pokémon Center", storeKey: "pokemoncenter", csv: csvOf(rows.map((k) => TR[k])), aycd: null, logins: "" }, o);
+      const out = await ev((f) => window.__t.masterBuild(f, "pokemoncenter"), { on: true, pub, store: "pokemoncenter", changedAt: 1, pulls: [], assigned: [], items: [
+        { id: "bf:p", kind: "backfill", bid: BID_ALEX, label: "@alex.sample", at: 5, max: 20, maxs: { costco: 20, target: 20, pokemoncenter: 1 },
+          sealed: await seal({ v: 1, kind: "backfill", groups: [pc(["p1", "t1"]), tgt(["t2"])] }) }] });
+      assert.deepEqual(out.files.map((f) => f.name), ["master-pokemoncenter-profile-stellar.json", "master-pokemoncenter-profile-valor.json"]);
+      assert.deepEqual(JSON.parse(out.files[0].text).map((x) => [x.profileName, x.email]), [["alex.sample - Sam P1", "sam.p1@example.com"]]);
+      assert.equal(out.over, 1, "one over the Pokémon Center limit");
+    });
+
+    await test("Settings: a switch per store, each with its own status, files and Post now; a store whose slots go quiet posts on its own", async () => {
+      const now = Date.now();
+      W.feedBy = { target: tfeed, pokemoncenter: { on: true, pub, store: "pokemoncenter", changedAt: 0, pulls: [], assigned: [], items: [] } };
+      W.snapBy = {};
+      W.st = statusOf({ pub, now, changedAt: now - 30 * MIN, postedUpTo: now - 30 * MIN, postedAt: now - 29 * MIN, postedSlots: 3, postedBuyers: 2,
+        stores: { costco: { changedAt: now - 30 * MIN, postedUpTo: now - 30 * MIN, postedAt: now - 29 * MIN, postedSlots: 3, postedBuyers: 2 },
+          target: { changedAt: now - 2 * MIN, postedUpTo: 0, postedAt: 0, postedSlots: 0, postedBuyers: 0 },
+          pokemoncenter: { changedAt: 0, postedUpTo: 0, postedAt: 0, postedSlots: 0, postedBuyers: 0 } },
+        waiting: ["@yuri"], waitingBy: { costco: ["@yuri"], target: ["@tina"], pokemoncenter: [] } });
+      await ev(() => { window.__t.MASTER.store = "costco"; });
+      await refresh();
+      const seg = await page.$$eval('#s-master [data-act="master-store"]', (els) => els.map((e) => [e.textContent.trim(), e.getAttribute("aria-pressed")]));
+      assert.deepEqual(seg.map((x) => x[1]), ["true", "false", "false"]);
+      assert.match(seg.map((x) => x[0]).join(" | "), /^Costco · \d+ \| Target · \d+ \| Pokémon Center · \d+$/);
+      await page.click('#s-master [data-act="master-store"][data-id="target"]');
+      await page.waitForFunction(() => /Target's files/.test(document.getElementById("s-master").textContent));
+      const s = await page.$eval("#s-master", (e) => e.innerText.replace(/\s+/g, " ").trim());
+      assert.match(s, /Target's list: nothing posted yet\. Changes since: posts at .* if nothing else changes\. Post Target's list now/);
+      assert.match(s, /Target's files as it is now, not posted yet .*Stellar 3 files · 3 profiles master-target-profile-stellar\.json Profiles .*master-target-accounts-stellar\.csv .*master-target-imap-stellar\.csv .*Valor 1 file · 3 profiles master-target-profile-valor\.json Profiles/);
+      assert.match(s, /Changes since Target's last list since the last list · these go with the next one/);
+      assert.match(s, /Waiting on 1 buyer who hasn't opened FAFO since: @tina\. Their approved Target slots join the list the next time they open FAFO\./, "Target's own waiting");
+      assert.doesNotMatch(s, /@yuri/);
+      // A status without who's waiting (asked without ?w=1) keeps each store's from the last one that had them.
+      W.st = Object.assign({}, W.st); delete W.st.waiting; delete W.st.waitingBy;
+      await ev(() => { window.__t.MASTER.wAt = Date.now(); window.__t.UI.view = "x"; });
+      await refresh();
+      await ev(() => { window.__t.UI.view = "settings-view"; window.__t.renderMain(); });
+      await page.waitForSelector("#s-master");
+      assert.match(await page.$eval("#s-master", (e) => e.innerText.replace(/\s+/g, " ")), /Waiting on 1 buyer who hasn't opened FAFO since: @tina\./);
+      W.st.waiting = ["@yuri"]; W.st.waitingBy = { costco: ["@yuri"], target: ["@tina"], pokemoncenter: [] };
+      assert.equal(await page.$eval('#s-master [data-act="master-store"][data-id="target"]', (e) => e.getAttribute("aria-pressed")), "true");
+      // Minimized on its own: Costco's sections stay as they were.
+      await page.click('#s-master [data-act="master-fold"][data-id="target:valor"]');
+      await page.waitForFunction(() => /Valor 1 file · 3 profiles · minimized/.test(document.getElementById("s-master").textContent.replace(/\s+/g, " ")));
+      assert.equal(await page.evaluate(() => document.activeElement && document.activeElement.dataset.id), "target:valor", "the focus stays");
+      assert.deepEqual(await ev(() => window.__t.S.settings.masterMin["target:valor"]), true);
+      // Post Target's list now: Target's files, its changes, its record.
+      const n = W.posts.length;
+      await page.click('#s-master button.link[data-act="master-post"]');
+      await page.waitForFunction(() => /Posted Target's master list: 3 Target slots from 1 buyer/.test([...document.querySelectorAll("#toasts .toast")].map((e) => e.textContent).join(" ")));
+      const b = W.posts[n];
+      assert.equal(b.store, "target");
+      assert.deepEqual(b.files.map((f) => f.name), ["master-target-profile-stellar.json", "master-target-profile-valor.json", "master-target-accounts-stellar.csv", "master-target-imap-stellar.csv", "master-target-changes.txt"]);
+      assert.match(b.files[4].text, /^Target master list changes · .*\r\nNo list before this one to compare with/);
+      assert.equal(typeof W.snapBy.target, "string", "Target's record kept apart from Costco's");
+      // Pokémon Center's switch: nothing yet.
+      await page.click('#s-master [data-act="master-store"][data-id="pokemoncenter"]');
+      await page.waitForFunction(() => /Pokémon Center's list: nothing posted yet/.test(document.getElementById("s-master").textContent));
+      // Pokémon Center's slots go quiet: it posts by itself, with its store.
+      const m = W.posts.length;
+      W.feedBy.pokemoncenter = Object.assign({}, W.feedBy.pokemoncenter, { changedAt: now - 6 * MIN });
+      W.st = Object.assign({}, W.st, { stores: Object.assign({}, W.st.stores, { target: { changedAt: now - 2 * MIN, postedUpTo: now - 2 * MIN, postedAt: now, postedSlots: 3, postedBuyers: 1 },
+        pokemoncenter: { changedAt: now - 6 * MIN, postedUpTo: 0, postedAt: 0, postedSlots: 0, postedBuyers: 0 } }) });
+      await refresh();
+      await page.waitForFunction(() => !window.__t.MASTER.busy);
+      assert.equal(W.posts.length, m + 1);
+      assert.deepEqual([W.posts[m].store, W.posts[m].force, W.posts[m].slots], ["pokemoncenter", false, 0]);
+      assert.deepEqual(W.posts[m].files.map((f) => f.name), ["master-pokemoncenter-profile-stellar.json", "master-pokemoncenter-profile-valor.json", "master-pokemoncenter-changes.txt"]);
+      // A license server from before (Costco's only): no switch, Costco's list as before.
+      W.st = statusOf({ pub });
+      await refresh();
+      assert.equal(await page.locator('#s-master [data-act="master-store"]').count(), 0);
+      assert.match(await sec(), /Costco's list: nothing posted yet/);
+      await ev(() => { window.__t.MASTER.store = "costco"; });
+      W.feedBy = null;
+    });
+  }
+
   await test("Turn off and Turn on", async () => {
     W.st = statusOf({ pub });
     await refresh();
     await page.click('#s-master [data-act="master-off"]');
     await page.waitForFunction(() => /● Off/.test(document.getElementById("s-master").textContent));
     assert.deepEqual(W.onPosts, [{ on: false }]);
-    assert.match(await lastToast(), /The master list is off\. The license server no longer keeps your buyers' Costco batches for it\./);
+    assert.match(await lastToast(), (STORES ? /The master list is off\. The license server no longer keeps your buyers' batches for it\./ : /The master list is off\. The license server no longer keeps your buyers' Costco batches for it\./));
     await page.click('#s-master [data-act="master-on"]');
     await page.waitForFunction(() => /● On/.test(document.getElementById("s-master").textContent));
     assert.deepEqual(W.onPosts, [{ on: false }, { on: true }]);
@@ -660,6 +817,60 @@ try {
     assert.deepEqual((await openSealed(W.bfPosts[1].sealed)).groups, []);
   });
 
+  if (STORES) await test("a license server that keeps Target's and Pokémon Center's lists gets those slots too, with the rows on Use Assigned Account and the inbox access, and each store's count", async () => {
+    await ev(() => {
+      const { S, persist } = window.__t;
+      S.profiles.push({ id: "pT2", name: "Sam T2", groupId: null, email: "", phone: "5125550100", size: "", oneCheckout: false, shipId: "ad1", billSame: true, cardId: "cd1",
+        stores: [{ store: "target", storeName: "", mode: "seller", loginId: null, email: "", verified: false }], createdAt: 1, updatedAt: 1 });
+      S.slots = S.slots.concat("pT2@target");
+      S.subs["pT2@target"] = { at: Date.now() - 86400000, to: "CSV", batch: "batch5", okAt: Date.now() - 86400000 };
+      persist();
+    });
+    const n = W.bfPosts.length;
+    // batch2 is in Costco's list (kept before Target's lists began, Costco's slots only), not Target's: Target's T1 goes.
+    W.bf = { on: true, pub: ownerPub, keyId: "ABCD-1234", have: ["batch1", "batch2"], haveBy: { costco: ["batch1", "batch2"], target: ["batch1"], pokemoncenter: [] }, sig: "", stores: true };
+    await ev(() => window.__t.masterBackfill());
+    await page.waitForFunction(() => !window.__t.MASTERB.busy);
+    assert.equal(W.bfPosts.length, n + 1);
+    const b = W.bfPosts[n];
+    assert.deepEqual([b.slots, b.stores], [2, { costco: 0, target: 2, pokemoncenter: 0 }]);
+    assert.deepEqual(Object.keys(b.sigs), ["costco", "target", "pokemoncenter"]);
+    assert.ok(Object.values(b.sigs).every((x) => /^[a-z0-9]{1,24}$/.test(x)));
+    const open = await openSealed(b.sealed);
+    assert.equal(open.groups.length, 1);
+    const g = open.groups[0];
+    assert.deepEqual([g.store, g.storeKey], ["Target", "target"]);
+    assert.deepEqual(g.csv.split("\r\n").slice(1).map((l) => l.split(",")[0]), ["Sam T1", "Sam T2"], "its own login first, then Use Assigned Account");
+    assert.deepEqual(g.bats, ["batch2", "batch5"]);
+    assert.deepEqual(g.asg, [1, 1], "the second row is on Use Assigned Account");
+    assert.deepEqual(g.pns, ["Sam T1", "Sam T2"], "the names they went out under");
+    assert.equal(g.logins, "sam.t1@example.com:Pw-T1");
+    assert.equal(g.imap, "sam.inbox@gmail.com:abcdefghijklmnop");
+    assert.ok(!JSON.stringify(b).includes("abcdefghijklmnop"), "sealed");
+    // The same slots with an older FAFO's list (no stores) in the worker: the signature says each store's counts go now.
+    // A Pokémon Center twin with the same name (Duplicate for another store) keeps its own batch.
+    await ev(() => {
+      const { S, persist } = window.__t;
+      const t2 = S.profiles.find((p) => p.id === "pT2");
+      S.profiles.push(Object.assign({}, t2, { id: "pT2.pc", stores: [{ store: "pokemoncenter", storeName: "", mode: "seller", loginId: null, email: "", verified: false }] }));
+      S.slots = S.slots.concat("pT2.pc@pokemoncenter");
+      S.subs["pT2.pc@pokemoncenter"] = { at: Date.now() - 86400000, to: "CSV", batch: "batch6", okAt: Date.now() - 86400000 };
+      persist();
+    });
+    W.bf.sig = b.sig;
+    await ev(() => window.__t.masterBackfill());
+    await page.waitForFunction(() => !window.__t.MASTERB.busy);
+    assert.equal(W.bfPosts.length, n + 2);
+    const b2 = W.bfPosts[n + 1];
+    assert.deepEqual(b2.stores, { costco: 0, target: 2, pokemoncenter: 1 });
+    assert.equal(b2.sigs.target, b.sigs.target, "Target's slots didn't change: its signature is the same");
+    assert.notEqual(b2.sigs.pokemoncenter, b.sigs.pokemoncenter);
+    const g2 = (await openSealed(b2.sealed)).groups;
+    assert.deepEqual(Object.fromEntries(g2.map((x) => [x.storeKey, x.bats])), { target: ["batch2", "batch5"], pokemoncenter: ["batch6"] }, "each its own batch, though the names are the same");
+    await ev(() => { const { S, persist } = window.__t; S.slots = S.slots.filter((k) => k !== "pT2@target" && k !== "pT2.pc@pokemoncenter"); delete S.subs["pT2@target"]; delete S.subs["pT2.pc@pokemoncenter"]; S.profiles = S.profiles.filter((p) => p.id !== "pT2" && p.id !== "pT2.pc"); persist(); });
+    W.bf = { on: true, pub: ownerPub, keyId: "ABCD-1234", have: ["batch1"], sig: "" };
+  });
+
   await test("a pull of a slot renamed since it was sent says the name it went out under", async () => {
     const p = await ev(() => {
       const { S, storeGroups, queuePulls } = window.__t;
@@ -703,7 +914,7 @@ try {
   await test("the buyer's Submit page says their seller keeps a master list while it's on", async () => {
     await page.click('#side [data-id="submit"]');
     await page.waitForSelector("#main .sub-act");
-    const note = "Your seller keeps a master list of the Costco slots they've approved.";
+    const note = STORES ? "Your seller keeps a master list of the slots they've approved." : "Your seller keeps a master list of the Costco slots they've approved.";
     assert.ok((await page.$eval("#main", (e) => e.textContent)).includes(note));
     W.bf = { on: false };
     await ev(() => window.__t.masterBackfill());
