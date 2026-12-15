@@ -1,10 +1,10 @@
 {
-  "version": "1.9.173",
-  "url": "index-1.9.173.html",
-  "sha256": "5f90b225f0f747e7ccae53bdbf6c8d0c9950e088181787e53e684826d1bcfb46",
-  "signature": "jHxRfp7m1OfOhnGprf4LSzaLuD0sOBnX7JKRGONFQ9msa3QTndVRwY+JciCYBmTc8D8UONN/I84Mw6Q1+le6AA==",
+  "version": "1.9.174",
+  "url": "index-1.9.174.html",
+  "sha256": "477be0ae97b8cc491b031f32cc87991842061a94e4f6a83d3daaeb3204f43f5f",
+  "signature": "SSYD8J2/0F9r2+7Qy93ALBY3EKohV02wgfc/J5gidW1qHEDZnMUuFkct66F56oz6LTlpW5dGzAPgIZIQaKN9Bw==",
   "minAppVersion": "0",
-  "notes": "Your seller's master list now covers Target and Pokémon Center too, not just Costco. FAFO sends them a locked copy of your approved slots that are still out at those stores, which only their FAFO can open, and takes a slot off it when you pull it.",
+  "notes": "Convert bot files (Settings) now has a Profiles / Accounts switch. Pick Accounts to turn one bot's account file into another's: StellarAIO, HayhaAIO, Hidden AIO, FAFO's Costco logins, or plain email:password. Pick the file, tick the formats you want, and download each. Nothing is saved to FAFO, and the files hold full passwords in plain text, so delete them once you've loaded them into your bot.",
   "installerUrl": "",
-  "publishedAt": "2026-12-14T22:41:11.470Z"
+  "publishedAt": "2026-12-15T06:00:42.525Z"
 }
