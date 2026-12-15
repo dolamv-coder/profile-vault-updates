@@ -7319,7 +7319,7 @@ function acctFromLines(t){
   return parseAccountLines(t).rows.map(r => ({email:r.email, password:r.password, imapEmail:r.imapEmail || "", imapPassword:r.imapPassword || ""}));
 }
 function acctRead(text, name){
-  const t = String(text || "").replace(/^﻿/, "").trim();
+  const t = String(text || "").replace(/^\uFEFF/, "").trim();
   if (!t) throw new Error("This file is empty.");
   if (/^PVSUB1\./.test(t)) throw new Error("That's a code someone sent you: open it with Import on Profiles.");
   let src = "", accts = [];
