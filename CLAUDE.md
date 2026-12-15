@@ -4303,6 +4303,50 @@ From 1.9.173 the owner's FAFO keeps **a master list per store**: Target's and Po
   posting on its own, a worker from before, a buyer's backfill with its counts; still passes on 1.9.172).
 - Nothing synced gains a field; `masterMin` (this device's) gains the stores' keys.
 
+From 1.9.174 Settings → Convert bot files has a **Profiles / Accounts toggle**, and in Accounts mode it converts account
+files (the owner, 2026-12-15, with a Costco StellarAIO account CSV, a HayhaAIO 2.0 account export and a Hidden AIO account
+JSON: "Learn this costco account format, create a format converter similar to profile converter in setting"; their choices
+via the toggle, and both FAFO logins and plain email:password among the formats). Only this section changes; the profile
+converter (1.9.172) is as it was.
+- **The toggle** (`CONV_MODE`, this tab only, a `.seg` `data-act="conv-mode"` at the top of `convSectionHTML`): Profiles (the
+  1.9.172 converter) or Accounts. Switching clears the file read (`CONV = null`), since a profile file and an account file
+  aren't the same thing. Picks are per mode (`CONV_PICKS` for profiles, `CONV_APICKS` for accounts; `cvPicks()`), and
+  `convFormats()`, `convItems()`, `convFile2`, `convNote`, `convSectionHTML`, `convLoad`, `convDownload`, `convPaste` and the
+  `cvfmt`/drop/paste handlers all branch on `CONV_AMODE()`.
+- **The formats** (`ACCT_FORMATS`, in order): StellarAIO (`.csv`), HayhaAIO 2.0 (`.Hayha`), Hidden AIO (`.json`), FAFO logins
+  (`.txt`, Costco's `email:::password:::imap email:::app password`) and email:password (`.txt`). Files are named
+  `accounts-<date>-<fmt>.<ext>` (`convFile2` doesn't rename them, unlike the profile converter's `converted-`).
+- **Readers** (`acctRead`), each normalizing to `{email, password, imapEmail, imapPassword, name, tfa, id, loggedIn,
+  lastLogin, sessionExpired, site, raw}`:
+  - **StellarAIO** CSV: a header line `email;password` (`;` or `,`; `;` is StellarAIO, `,` a plain CSV), then one account a
+    line, split on the separator honouring `"` quotes (`splitSep`), so a password with a `;` or an email Stellar quoted for a
+    trailing space reads whole. The email is trimmed.
+  - **HayhaAIO 2.0**: a JSON list whose items have `username` and `password` and at least one has `site`, `cookies`, `status`
+    or `imapUsername` (so a HayhaAIO *profile* list, whose items have `shipping`/`cardInfo`, isn't read as accounts). Keeps
+    `imapUsername`/`imapPassword` and the whole item as `raw.hayha`.
+  - **Hidden AIO**: a top-level object of groups, each with an `accounts` array; every group's accounts are read, keeping
+    `name`, `twoFactorKey` (`tfa`), `isLoggedIn`, `lastLogin`, `sessionExpired` and the whole item as `raw.hidden`.
+  - **FAFO logins** (`:::` lines) and **email:password**, both through `parseAccountLines`; `:::` lines carry the inbox.
+  - A JSON file that's neither a Hayha nor a Hidden account shape, or text FAFO can't read, says "Expected StellarAIO,
+    HayhaAIO or Hidden AIO accounts" / "No accounts with an email and a password were found in it".
+- **Writers**, each the bot's own bytes: `acctStellar` (`email;password`, CRLF, a cell quoted for `; " CR LF` or
+  leading/trailing space), `acctHayha` (a compact JSON list, `JSON.stringify`, no trailing newline; an account from a Hayha
+  file keeps its `raw.hayha` untouched, so Hayha → Hayha is byte for byte, and a converted one gets `imapProvider` by the
+  inbox's domain (`acctProv`, `PROVIDERS`), `site` Costco, `status` "Signed In" and an empty cookie jar — the bot signs in
+  again), `acctHidden` (`exJSON`, indent 2, one Costco group; an account from a Hidden file keeps its `raw.hidden`, else a
+  logged-out account with no `lastLogin` invented), `acctLogins` (`email:::password:::imap:::app`, `::::::` for none) and
+  `acctEmailPass` (`email:password`). Converting to a file's own format is never offered (the source is greyed).
+- **The note** (`acctNote`) names the files, warns that they hold full passwords (and IMAP app passwords when the source has
+  them) in plain text, says only HayhaAIO and FAFO logins carry the IMAP access, and that a converted HayhaAIO file gets an
+  empty cookie jar.
+- **Tests:** `convert.test.mjs` adds an account block (sample credentials): the readers (src, counts, emails, Hidden's 2FA and
+  login state, logins' inbox), the writers (Stellar and Hayha byte round-trips, Stellar into every format keeping
+  email/password, Stellar → Hidden logged-out with no `lastLogin`, Hayha → logins keeping the IMAP, Hidden → Stellar keeping
+  email/password, a profile Hayha not read as accounts, the file names) and the toggle (the lead, the box, the five formats, a
+  convert and download, switching back clearing the file); guarded by `HAS_ACCT`, so it still passes on 1.9.173. The owner's
+  real account files are never in this repo.
+- Nothing gains a field (`CONV_MODE`, `CONV_APICKS` are this tab's, in memory).
+
 From 1.9.65, Settings → Web version & sync keeps a vault in step across the
 desktop app, the web version and other computers. The license worker stores
 one copy per license (`/vault`, D1 `vaults` and `vault_chunks`), sealed in the

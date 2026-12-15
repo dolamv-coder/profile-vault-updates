@@ -33,7 +33,8 @@ if (!/function convRead\(/.test(HTML)) {
 }
 const END = "\ntry { if (window.pvDesktop && window.pvDesktop.appReady) window.pvDesktop.appReady(); } catch(e){}\n})();";
 assert.equal(HTML.split(END).length, 2, "couldn't find the end of the app's code");
-const PAGE = HTML.replace(END, "\nwindow.__t = {get S(){ return S; }, persist, render, lock, flatProfile, EXPORT_FORMATS, convRead, premiumHash, premiumApply, csvToFlat, jsonToFlat, closeAllLayers, setPremium(v){ premiumMem = v; try { localStorage.setItem(PREMIUM_STORE, JSON.stringify(v)); } catch(e){} }};" + END);
+const HAS_ACCT = /function acctRead\(/.test(HTML);
+const PAGE = HTML.replace(END, "\nwindow.__t = {get S(){ return S; }, persist, render, lock, flatProfile, EXPORT_FORMATS, convRead, premiumHash, premiumApply, csvToFlat, jsonToFlat, closeAllLayers, setPremium(v){ premiumMem = v; try { localStorage.setItem(PREMIUM_STORE, JSON.stringify(v)); } catch(e){} }" + (HAS_ACCT ? ", acctRead, ACCT_FORMATS" : "") + "};" + END);
 let chromium;
 try { ({ chromium } = createRequire(import.meta.url)("playwright")); }
 catch (e) { console.error("This test needs Playwright: npm install --no-save playwright, then npx playwright install chromium"); process.exit(1); }
@@ -97,6 +98,21 @@ const BOT_FILES = {
 // Random ids and times aside (Hayha's groupId and id, Refract's id and times, Valor's keys and ids), and line breaks.
 const sameish = (t) => String(t).replace(/\r\n/g, "\n").replace(/"(groupId|id)": "[^"]*"/g, '"$1":"X"').replace(/"prf-[^"]*"/g, '"X"')
   .replace(/"(createdAt|updatedAt|totalSpent)": \d+/g, '"$1":0').replace(/"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f-]{20,}"/g, '"X"').trim();
+
+// ---- Sample account files (1.9.174; made-up credentials) for the account converter. StellarAIO (email;password CSV, CRLF,
+// a password with a ; quoted), HayhaAIO 2.0 (a compact JSON list, one account with IMAP access and a session, one without),
+// Hidden AIO (indent-2 grouped JSON, one logged in with lastLogin/sessionExpired, one logged out without them), FAFO's Costco
+// logins lines, and plain email:password.
+const ACCT = {
+  stellar: 'email;password\r\nsam.sample@gmail.com;Passw0rd!1\r\nnina@yahoo.com;"Secret;2"\r\ncasey@outlook.com;p3',
+  hayha: '[{"imapUsername":"sam.imap@gmail.com","imapPassword":"abcd efgh ijkl mnop","imapProvider":[{"value":"gmail","name":"Gmail"}],"username":"sam.sample@gmail.com","password":"Passw0rd!1","groupId":"g1","id":"a1","site":[{"name":"Costco","value":"costco"}],"status":"Signed In","cookies":{"cookies":[]}},{"username":"nina@yahoo.com","password":"p2","groupId":"g1","id":"a2","site":[{"name":"Costco","value":"costco"}],"status":"Signed In","cookies":{"cookies":[]}}]',
+  hidden: JSON.stringify({ grp1: { id: "grp1", name: "Costco", platform: "Costco", accounts: [
+    { id: "h1", name: "Sam", username: "sam.sample@gmail.com", password: "Passw0rd!1", twoFactorKey: "ABCD1234", otpSource: 0, isLoggedIn: true, lastLogin: "2026-12-10T00:00:00Z", sessionExpired: false },
+    { id: "h2", name: "Nina", username: "nina@yahoo.com", password: "p2", twoFactorKey: "", otpSource: 0, isLoggedIn: false },
+  ], otpSource: 0 } }, null, 2),
+  logins: "sam.sample@gmail.com:::Passw0rd!1:::sam.imap@gmail.com:::abcd efgh ijkl mnop\r\nnina@yahoo.com:::p2::::::",
+  ep: "sam.sample@gmail.com:Passw0rd!1\nnina@yahoo.com:p2",
+};
 
 const browser = await chromium.launch();
 const errors = [];
@@ -329,6 +345,79 @@ try {
     assert.equal(await text("#cv-dl"), "Download 3 files");
     await page.setViewportSize({ width: 1280, height: 900 });
   });
+
+  // ---- The account converter (1.9.174): a Profiles/Accounts toggle in the same section.
+  if (HAS_ACCT) {
+    const today = new Date().toISOString().slice(0, 10);
+    const acct = await ev((A) => {
+      const T = window.__t, out = {}, F = {};
+      T.ACCT_FORMATS.forEach((f) => { F[f.id] = f; });
+      const rd = (t) => { try { return T.acctRead(t, "x"); } catch (e) { return { err: e.message }; } };
+      const pairs = (as) => (as || []).map((a) => a.email + "|" + a.password).sort();
+      const S = rd(A.stellar), H = rd(A.hayha), D = rd(A.hidden), L = rd(A.logins), E = rd(A.ep);
+      out.ids = T.ACCT_FORMATS.map((f) => f.id);
+      out.stellar = { src: S.src, label: S.label, n: S.accts.length, emails: S.accts.map((a) => a.email) };
+      out.hayha = { src: H.src, label: H.label, n: H.accts.length, imap: H.accts.filter((a) => a.imapEmail).length };
+      out.hidden = { src: D.src, n: D.accts.length, first: { email: D.accts[0].email, name: D.accts[0].name, tfa: D.accts[0].tfa, loggedIn: D.accts[0].loggedIn }, secondLoggedIn: D.accts[1].loggedIn };
+      out.logins = { src: L.src, n: L.accts.length, imap0: L.accts[0].imapEmail, imap1: L.accts[1].imapEmail || "" };
+      out.ep = { src: E.src, n: E.accts.length };
+      out.stellarRT = F.stellar.make(S.accts) === A.stellar;
+      out.hayhaRT = F.hayha.make(H.accts) === A.hayha;
+      out.sToHayha = JSON.stringify(pairs(S.accts)) === JSON.stringify(pairs(rd(F.hayha.make(S.accts)).accts));
+      out.sToHidden = JSON.stringify(pairs(S.accts)) === JSON.stringify(pairs(rd(F.hidden.make(S.accts)).accts));
+      out.sToLogins = JSON.stringify(pairs(S.accts)) === JSON.stringify(pairs(rd(F.logins.make(S.accts)).accts));
+      out.sToEP = JSON.stringify(pairs(S.accts)) === JSON.stringify(pairs(rd(F.emailpass.make(S.accts)).accts));
+      const sh = F.hidden.make(S.accts);
+      out.sHiddenLoggedOut = sh.includes('"isLoggedIn": false') && !sh.includes('"lastLogin"');
+      out.hayhaToLoginsImap = rd(F.logins.make(H.accts)).accts.filter((a) => a.imapEmail).length;
+      out.dToStellar = JSON.stringify(pairs(D.accts)) === JSON.stringify(pairs(rd(F.stellar.make(D.accts)).accts));
+      out.notProfile = rd(T.EXPORT_FORMATS.find((f) => f.id === "hayha").make(T.S.profiles.map(T.flatProfile))).err || "read!";
+      out.names = T.ACCT_FORMATS.map((f) => f.file("2026-12-15"));
+      return out;
+    }, ACCT);
+    await test("account readers: each format, the right src, counts, emails and fields", () => {
+      assert.deepEqual(acct.ids, ["stellar", "hayha", "hidden", "logins", "emailpass"]);
+      assert.deepEqual(acct.stellar, { src: "stellar", label: "StellarAIO", n: 3, emails: ["sam.sample@gmail.com", "nina@yahoo.com", "casey@outlook.com"] });
+      assert.deepEqual(acct.hayha, { src: "hayha", label: "HayhaAIO 2.0", n: 2, imap: 1 });
+      assert.deepEqual(acct.hidden.first, { email: "sam.sample@gmail.com", name: "Sam", tfa: "ABCD1234", loggedIn: true });
+      assert.equal(acct.hidden.secondLoggedIn, false);
+      assert.deepEqual(acct.logins, { src: "logins", n: 2, imap0: "sam.imap@gmail.com", imap1: "" });
+      assert.deepEqual(acct.ep, { src: "emailpass", n: 2 });
+    });
+    await test("account writers: byte round-trips, cross-conversions keep email/password, no IMAP or login invented", () => {
+      assert.ok(acct.stellarRT, "Stellar CSV written back byte for byte");
+      assert.ok(acct.hayhaRT, "Hayha account JSON written back byte for byte");
+      assert.ok(acct.sToHayha && acct.sToHidden && acct.sToLogins && acct.sToEP, "Stellar converts into every format, pairs kept");
+      assert.ok(acct.sHiddenLoggedOut, "Stellar -> Hidden writes logged-out accounts, no lastLogin invented");
+      assert.equal(acct.hayhaToLoginsImap, 1, "Hayha -> FAFO logins carries the IMAP access");
+      assert.ok(acct.dToStellar, "Hidden -> Stellar keeps email/password");
+      assert.match(acct.notProfile, /Expected StellarAIO, HayhaAIO or Hidden AIO accounts/);
+      assert.deepEqual(acct.names, ["accounts-2026-12-15-stellar.csv", "accounts-2026-12-15-hayha.Hayha", "accounts-2026-12-15-hidden.json", "accounts-2026-12-15-logins.txt", "accounts-2026-12-15-email-pass.txt"]);
+    });
+    await test("the Accounts toggle: the lead, the box, the five formats, a convert, and switching back resets", async () => {
+      await openConvert();
+      await page.click('[data-act="conv-mode"][data-id="accounts"]');
+      await page.waitForFunction(() => /StellarAIO, HayhaAIO, Hidden AIO, FAFO logins or email:password/.test((document.querySelector("#s-convert .set-lead") || {}).textContent || ""));
+      assert.equal(await text("#cv-dz .dz-title"), "Drop a bot's account file or click to choose");
+      assert.deepEqual(await page.$$eval('input[name="cvfmt"]', (a) => a.map((b) => b.value)), ["stellar", "hayha", "hidden", "logins", "emailpass"]);
+      await page.setInputFiles("#cv-file", { name: "stellar.csv", mimeType: "text/csv", buffer: Buffer.from(ACCT.stellar) });
+      await page.waitForSelector(".cv-fread");
+      assert.equal(await text(".cv-fread"), "Read as StellarAIO · 3 accounts: sam.sample@gmail.com, nina@yahoo.com, casey@outlook.com");
+      assert.equal(await text('.cv-row:has(input[value="stellar"]) .cv-ext'), "this file's format");
+      await page.check('input[name="cvfmt"][value="hayha"]');
+      assert.match(await text("#cv-note"), /^1 file: HayhaAIO 2\.0\. It holds full passwords in plain text, so delete it once you've loaded it into your bot\. HayhaAIO accounts hold a saved session/);
+      await page.check('input[name="cvfmt"][value="logins"]');
+      const got = [];
+      page.on("download", (d) => got.push(d));
+      await page.click("#cv-dl");
+      for (let i = 0; i < 50 && got.length < 2; i++) await page.waitForTimeout(100);
+      page.removeAllListeners("download");
+      assert.deepEqual(got.map((x) => x.suggestedFilename()).sort(), [`accounts-${today}-hayha.Hayha`, `accounts-${today}-logins.txt`].sort());
+      await page.click('[data-act="conv-mode"][data-id="profiles"]');
+      await page.waitForFunction(() => /Stellar, Hayha, Valor, Refract, Hidden, Shikari or AYCD/.test((document.querySelector("#s-convert .set-lead") || {}).textContent || ""));
+      assert.ok(await page.$("#cv-dz.dz-drop"), "the file is cleared on toggle");
+    });
+  }
 
   // ---- Generate, a tab of Profiles.
   await test("without premium: no Generate anywhere, no tabs on Profiles", async () => {
