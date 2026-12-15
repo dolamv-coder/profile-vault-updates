@@ -7268,7 +7268,6 @@ const ACCT_FORMATS = [
   {id:"logins", name:"FAFO logins", file:(d) => `accounts-${d}-logins.txt`, make:(a) => acctLogins(a)},
   {id:"emailpass", name:"email:password", file:(d) => `accounts-${d}-email-pass.txt`, make:(a) => acctEmailPass(a)},
 ];
-const ACCT_SRC = {"StellarAIO":"stellar", "HayhaAIO 2.0":"hayha", "Hidden AIO":"hidden", "FAFO logins":"logins", "email:password":"emailpass"};
 const provName = (id) => { const p = PROVIDERS.find(x => x[0] === id); return p ? p[1] : "Custom"; };
 function acctProv(email){
   const d = (String(email || "").split("@")[1] || "").toLowerCase();
