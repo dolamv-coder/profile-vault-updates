@@ -4377,6 +4377,22 @@ unchanged.
   file's account and ids, none when nothing's new, the Settings panel's Copy/Download; `CHGFILES`) and `e2e.mjs` (the worker
   posts them in the changes group, with the message line). Nothing gains a field (`addI` is in the sealed record only).
 
+From 1.9.176 Store logins → **Import accounts takes a file**, with drag-and-drop (the owner, 2026-12-15, with a HayhaAIO 2.0
+account export: "Learn this account format. Enable the ability to import the account login along with its inbox. Enable the
+drag and drop feature."). `openBulkAccounts` gets a drop / click-to-browse box (`#ba-dz`, `#ba-file`, the `.dz` from Import
+profiles) above its form, taking `.json,.csv,.txt,.Hayha`. A dropped or chosen file is read by `acctRead` (the converter's
+reader, 1.9.174: HayhaAIO 2.0, StellarAIO `email;password`, Hidden AIO, FAFO logins `:::`, plain email:password; profiles,
+codes and junk throw, shown in the box's title), then written into the Accounts box with `acctLogins` as
+`email:::password:::imap email:::app password` lines, so `parseAccountLines` and the existing pipeline turn each into a login
+with its inbox (the `:::` path, 1.9.170). The box's title shows "Read as &lt;format&gt; · N accounts"; the store is auto-picked
+when the file names exactly one FAFO offers (`PICK_STORES`, from Hayha's `site`) and none is chosen yet, and the owner can
+change it. Pasting, the provider select, Link to profiles and the summary are all as before. Tests:
+`import-accounts.test.mjs` (in CI after import-bots') runs the page in Chromium as the web version: the box and its wording,
+dropping a HayhaAIO file (login + inbox, Costco auto-picked, imported and linked), a StellarAIO CSV (no inbox, no auto-store),
+Hidden AIO, FAFO logins and email:password files, a profile file refused with its reason, and a real drop event. It fails if
+the newest page has no `id="ba-file"`. Sample data only; a real account export (live passwords and cookies) never goes in the
+repo. Nothing gains a field.
+
 From 1.9.65, Settings → Web version & sync keeps a vault in step across the
 desktop app, the web version and other computers. The license worker stores
 one copy per license (`/vault`, D1 `vaults` and `vault_chunks`), sealed in the
