@@ -1674,6 +1674,17 @@ async function submission(request, env, url, ctx) {
   // Pokémon Center, then its inbox access (page 1.9.147), Pokémon Center's too; Costco's is in its logins file (2026-11-19),
   // so its imap file isn't posted.
   const posted = files !== null ? files.filter((f) => postedFile(f, files)) : [];
+  // Costco's files go Hayha first, then its logins, then Stellar in #orbit-requests (the owner, 2026-12-15, to match the
+  // master list): its profiles (the Hayha file) and logins before its AYCD entry (the Stellar file). The worker sets the
+  // order, so every buyer's Costco submission matches whatever app version they're on. Only within each contiguous Costco
+  // run; every other store keeps AYCD (.json), Shikari (.csv), logins.
+  if (files !== null) for (let i = 0; i < posted.length; ) {
+    if (!isCostcoFile(posted[i], files)) { i++; continue; }
+    let j = i; while (j < posted.length && isCostcoFile(posted[j], files)) j++;
+    const rank = (f) => f.kind === "profiles" ? 0 : f.kind === "logins" ? 1 : 2;   // aycd (Stellar) last
+    posted.splice(i, j - i, ...posted.slice(i, j).sort((a, b) => rank(a) - rank(b)));
+    i = j;
+  }
   const pokemonCenter = files !== null && files.some((f) => f.kind === "profiles" && isPokemonCenterFile(f, files));
   const costco = files !== null && files.some((f) => f.kind === "profiles" && isCostcoFile(f, files));
   const shikari = files !== null && files.some((f) => f.kind === "profiles" && !isCostcoFile(f, files));
@@ -1701,8 +1712,9 @@ async function submission(request, env, url, ctx) {
   };
   const storeLine = stores.map((x) => `${md(x.name)} ${x.n}${accts(x)}`).join(" · ").slice(0, 1200);
   const plainStores = stores.map((x) => `${x.name} ${x.n}${accts(x)}`).join(" · ").slice(0, 1200);
-  // Costco's profiles go as Stellar (.json) and Hayha (.Hayha) files, every other store's as AYCD (.json) and Shikari (.csv).
-  const forBots = shikari ? `AYCD (.json) and Shikari (.csv)${costco ? ", Costco's for Stellar (.json) and Hayha (.Hayha)" : ""}` : "Stellar (.json) and Hayha (.Hayha)";
+  // Costco's profiles go as Hayha (.Hayha) and Stellar (.json) files, Hayha first (the owner, 2026-12-15, to match the master
+  // list), every other store's as AYCD (.json) and Shikari (.csv).
+  const forBots = shikari ? `AYCD (.json) and Shikari (.csv)${costco ? ", Costco's for Hayha (.Hayha) and Stellar (.json)" : ""}` : "Hayha (.Hayha) and Stellar (.json)";
   const tail = files !== null
     ? `-# Per store: its profiles for ${forBots}${loginsLine}${posted.some((f) => f.kind === "imap") ? ", and the inbox access for its slots on the buyer's own accounts (email:app password, .txt)" : ""}.${stores.some((x) => short(x)) ? " Profiles that need an account come last." : ""}`
     : csv !== null ? "-# CSV attached." : `-# Encrypted for key ${keyId}. To open: download the file, then in FAFO choose **Import** and drop it in.`;
@@ -7276,10 +7288,13 @@ async function keyHash(key) {
 // name (masterPullHash), never the name. The owner's FAFO asks GET /master/status every minute, and once nothing has
 // changed for 5 minutes fetches GET /master/feed, opens the items, drops pulled slots and posts the files with POST
 // /master/post, which claims `posted_upto` first so two of the owner's devices post once.
-const MASTER_FILES = new Map([["master-costco-profile-stellar.json", "application/json"], ["master-costco-profile-hayha.Hayha", "application/octet-stream"],
-  ["master-costco-logins.txt", "text/plain"], ["master-costco-accounts-stellar.csv", "text/csv"], ["master-costco-imap-stellar.csv", "text/csv"],
+// Hayha first, then Stellar (the owner, 2026-12-15: "all hayha first then stellar"); the files post in this Map's order.
+const MASTER_FILES = new Map([["master-costco-profile-hayha.Hayha", "application/octet-stream"], ["master-costco-logins.txt", "text/plain"],
+  ["master-costco-profile-stellar.json", "application/json"], ["master-costco-accounts-stellar.csv", "text/csv"], ["master-costco-imap-stellar.csv", "text/csv"],
   // What to take out of the bots and add since the list before (the owner, 2026-12-13): FAFO compares the list it posts with
-  // the last one's record (posted_snap below).
+  // the last one's record (posted_snap below). The profiles added since also come on their own, Hayha then Stellar, so the owner
+  // can import just the additions (the owner, 2026-12-15); they're sent only when there's something new.
+  ["master-costco-changes-profile-hayha.Hayha", "application/octet-stream"], ["master-costco-changes-profile-stellar.json", "application/json"],
   ["master-costco-changes.txt", "text/plain"]]);
 // Target's and Pokémon Center's lists (2026-12-14): Stellar's profiles and Valor's, Target's Stellar account and IMAP lists,
 // and each one's changes, posted in this order.
@@ -7629,7 +7644,7 @@ async function masterPost(request, env) {
   const waiting = await masterWaiting(env, store, m.st.since, o.lic.hash, m.key.pub, m.st.since_stores).catch((e) => { console.error("master waiting", e); return []; });
   const name = MASTER_STORE_NAMES[store], chFile = `master-${store}-changes.txt`;
   const what = store === "costco"
-    ? `Costco's profiles for Stellar (.json) and Hayha (.Hayha), Stellar's account and IMAP lists (.csv), and Hayha's logins (email:::password:::imap email:::app password, .txt), in the same order. Each profile is named after its buyer: "name - profile".`
+    ? `Costco's profiles for Hayha (.Hayha) with its logins (email:::password:::imap email:::app password, .txt), then for Stellar (.json) with its account and IMAP lists (.csv).${names.has("master-costco-changes-profile-stellar.json") ? " The new profiles since the last list come on their own as Hayha and Stellar files too." : ""} Each profile is named after its buyer: "name - profile".`
     : store === "target"
     ? `Target's profiles for Stellar (.json) and Valor (.json), Stellar's account and IMAP lists (.csv), in the same order. Slots on Use Assigned Account have the account they have now. Each profile is named after its buyer: "name - profile".`
     : `Pokémon Center's profiles for Stellar (.json) and Valor (.json), in the same order, each with the email it checks out with (on Use Assigned Account, your account's). Each profile is named after its buyer: "name - profile".`;
