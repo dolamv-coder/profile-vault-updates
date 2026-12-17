@@ -259,7 +259,7 @@ The release feed for installed copies of Orbit. It is not the full source tree.
     also catches up decisions `masterDecided` couldn't write, `masterCatchUp`, from the rows still waiting, the partial index
     `master_items_pending`, each review by its id), `GET /master/feed` (the items for the
     current key, approved or backfills, the pulls, and `snap`, the last list's record below), `POST /master/post {files, upTo, slots,
-    buyers, force, snap, chg}` (only the six `MASTER_FILES` names, 3 MB each; claims `posted_upto` in one statement first, so two devices post once, and gives the claim
+    buyers, force, snap, chg}` (only the `MASTER_FILES` names — Hayha first, then Stellar, then the changes group, from 1.9.175; 3 MB each; claims `posted_upto` in one statement first, so two devices post once, and gives the claim
     back to the last post that went, `posted_ok`, when Discord refuses: 502; "📋 **Master list** · **N approved slots** from **B buyers**", then Costco N, "Since the
     last list:" from the events, "Changes for your bots: N pulled (take out), M new (add), in master-costco-changes.txt." (or "no list
     before this one to compare with, so all N profiles are new", or "No changes for your bots since the last list") from `chg`
@@ -313,7 +313,7 @@ The release feed for installed copies of Orbit. It is not the full source tree.
     the lists post again; Give it back and Edit don't.
   - **Post** takes `store` (`MASTER_STORE_FILES`: Target's `master-target-profile-stellar.json`, `-profile-valor.json`,
     `-accounts-stellar.csv`, `-imap-stellar.csv` and `-changes.txt`; Pokémon Center's profile Stellar and Valor and changes;
-    Costco's six as before): its own claim, record and message, "📋 **Target master list** · **N approved slots** from **B
+    Costco's as before, reordered Hayha-first with two changes-only profile files from 1.9.175): its own claim, record and message, "📋 **Target master list** · **N approved slots** from **B
     buyers**", with that store's events ("reassigned" too) and its changes file.
   - **Backfills** take `stores: {costco, target, pokemoncenter}` (whole numbers that add up to `slots`, else 400; GET answers
     `stores: true` for page 1.9.173 to send them, and `haveBy`, the batches each store's list has: a batch kept before 2026-12-14
@@ -4346,6 +4346,30 @@ converter (1.9.172) is as it was.
   convert and download, switching back clearing the file); guarded by `HAS_ACCT`, so it still passes on 1.9.173. The owner's
   real account files are never in this repo.
 - Nothing gains a field (`CONV_MODE`, `CONV_APICKS` are this tab's, in memory).
+
+From 1.9.175 the Costco master list's files are **grouped by bot** and the profiles added since the last list come on their
+**own Hayha and Stellar files** (the owner, 2026-12-15, with the `master-costco-changes.txt` attachment: "create another file
+for hayha and stellar for that change only… add those accounts to the master list plus create a new list so I can add those
+account individual", then "all hayha first then stellar"). Costco only for now; Target's and Pokémon Center's lists are
+unchanged.
+- **Order:** `masterBuild`'s Costco `files`, and the worker's `MASTER_FILES` Map (the post sorts by its key order), are Hayha
+  first (`master-costco-profile-hayha.Hayha`, `master-costco-logins.txt`), then Stellar (`master-costco-profile-stellar.json`,
+  `-accounts-stellar.csv`, `-imap-stellar.csv`), then the changes group. `MASTER_LISTS[0].bots` (Settings' categories) is
+  `[hayha, stellar]` to match.
+- **The changes-only files** (`masterChangeFiles(out, newKeys, store)`): `master-costco-changes-profile-hayha.Hayha` and
+  `master-costco-changes-profile-stellar.json`, the profiles under "NEW · add these to your bots" (added or re-submitted since
+  the last list), each the full file's entry (same Hayha id, same account), in list order; emitted only for Costco and only
+  when something is new. `masterBuild` returns `stellar` and `hayha` (parallel to `rows`); `masterChanges` returns `addIdx`
+  (the new rows' indices); callers pass the new rows' keys (`out.rows[i].i`, hashes). The record (`master-snap`) keeps those
+  keys as `addI` (hashes only, no card data), so Settings rebuilds the files after a reload while nothing has changed
+  (`prev.addI`); a compact record clears `addI`.
+- **Where they show:** appended to the post after the full files and before/with `master-costco-changes.txt` (worker order:
+  changes Hayha, changes Stellar, changes.txt), and in Settings → Master list under "Changes since the last list" with Copy
+  and Download (`masterFilesHTML`'s `chgFiles`). The worker's message line (`what`) is reworded Hayha-first and adds "The new
+  profiles since the last list come on their own as Hayha and Stellar files too." when they're sent (`names.has(...)`).
+- **Tests:** `master-list.test.mjs` (the Hayha-first order, the changes-only files slicing just the new profiles with the full
+  file's account and ids, none when nothing's new, the Settings panel's Copy/Download; `CHGFILES`) and `e2e.mjs` (the worker
+  posts them in the changes group, with the message line). Nothing gains a field (`addI` is in the sealed record only).
 
 From 1.9.65, Settings → Web version & sync keeps a vault in step across the
 desktop app, the web version and other computers. The license worker stores

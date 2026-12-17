@@ -6061,16 +6061,17 @@ try {
     const posts = webhookPosts.slice(before);
     assert.equal(posts.length, 1, "posted once");
     const m = posts[0];
-    assert.deepEqual(m.files.map((f) => f.name), ["master-costco-profile-stellar.json", "master-costco-profile-hayha.Hayha", "master-costco-logins.txt",
-      "master-costco-accounts-stellar.csv", "master-costco-imap-stellar.csv"], "in a fixed order, whatever order they came in");
-    assert.match(m.files[0].type, /^application\/json/); assert.match(m.files[1].type, /^application\/octet-stream/); assert.match(m.files[3].type, /^text\/csv/);
-    assert.equal(m.files[2].text, mkFiles()[0].text);
+    assert.deepEqual(m.files.map((f) => f.name), ["master-costco-profile-hayha.Hayha", "master-costco-logins.txt", "master-costco-profile-stellar.json",
+      "master-costco-accounts-stellar.csv", "master-costco-imap-stellar.csv"], "Hayha first, then Stellar, whatever order they came in");
+    assert.match(m.files[0].type, /^application\/octet-stream/); assert.match(m.files[1].type, /^text\/plain/); assert.match(m.files[2].type, /^application\/json/); assert.match(m.files[3].type, /^text\/csv/);
+    assert.equal(m.files[1].text, mkFiles()[0].text);
     assert.ok(m.content.startsWith("📋 **Master list** · **3 approved slots** from **1 buyer**\nCostco 3\n"), m.content);
     assert.match(m.content, /\n-# Since the last list: .*\*\*@mia\*\* approved 4/, "batch A's 2 and the one approved before it was kept");
     assert.match(m.content, /\*\*@mia\*\* pulled 3/, "each retried pull once (C2, C9 by batch, C8 with none)");
     assert.match(m.content, /\*\*@mia\*\* sent from before/);
     assert.match(m.content, /\n-# Still waiting on .*\*\*@yuri\*\*.*: their slots from before join once they open FAFO\./);
-    assert.ok(m.content.includes("Stellar's account and IMAP lists (.csv)"), m.content);
+    assert.ok(m.content.includes("for Hayha (.Hayha) with its logins") && m.content.includes("then for Stellar (.json) with its account and IMAP lists (.csv)"), m.content);
+    assert.ok(!m.content.includes("The new profiles since the last list"), "no new-profiles line when none were sent");
     for (const x of ["Costco-Pw-1", ...Y_PW]) assert.ok(!m.content.includes(x));
     const after = await mkStatus();
     assert.deepEqual([after.postedUpTo, after.postedSlots, after.postedBuyers], [st.changedAt, 3, 1]);
@@ -6115,7 +6116,7 @@ try {
     assert.equal((await (await slots("/master/post", bobKey, { ...base, snap: snapA, chg: { out: 1, add: 2, first: false } })).json()).posted, true);
     const m = webhookPosts.at(-1);
     assert.equal(webhookPosts.length, before + 1);
-    assert.deepEqual(m.files.map((f) => f.name), ["master-costco-profile-stellar.json", "master-costco-profile-hayha.Hayha", "master-costco-logins.txt",
+    assert.deepEqual(m.files.map((f) => f.name), ["master-costco-profile-hayha.Hayha", "master-costco-logins.txt", "master-costco-profile-stellar.json",
       "master-costco-accounts-stellar.csv", "master-costco-imap-stellar.csv", "master-costco-changes.txt"], "the changes last");
     assert.match(m.files[5].type, /^text\/plain/); assert.equal(m.files[5].text, chgFile.text);
     assert.match(m.content, /\n-# Changes for your bots: 1 pulled \(take out\), 2 new \(add\), in master-costco-changes\.txt\.\n/);
@@ -6146,6 +6147,27 @@ try {
     // A list too big for a record (the counts, no record): the last one is forgotten, so the next isn't compared with it.
     assert.equal((await (await slots("/master/post", bobKey, { ...base, force: true, chg: { out: 0, add: 0 } })).json()).posted, true);
     assert.equal((await mkFeed()).snap, null, "forgotten");
+  });
+  await test("master list: the changes-only Hayha and Stellar files (2026-12-15) post in the changes group, and the message names them", async () => {
+    const chgFile = { name: "master-costco-changes.txt", text: "Master list changes · Dec 15, 2026, 9:18 PM\r\n\r\nNEW · add these to your bots (1)\n@mia · mia - Sam C1 · sam.c1@example.com" };
+    const newHayha = { name: "master-costco-changes-profile-hayha.Hayha", text: '[{"name":"mia - Sam C1"}]' };
+    const newStellar = { name: "master-costco-changes-profile-stellar.json", text: '[{"profileName":"mia - Sam C1"}]' };
+    const st = await mkStatus();
+    const before = webhookPosts.length;
+    // Jumbled on the way in; the worker posts the full files (Hayha, then Stellar), then the changes group last (changes Hayha, changes Stellar, changes.txt).
+    const files = [newStellar, ...mkFiles(), chgFile, newHayha];
+    const r = await (await slots("/master/post", bobKey, { upTo: st.changedAt, slots: 1, buyers: 1, force: true, files,
+      snap: await mkSeal({ kind: "master-snap", v: 1, rows: [] }), pub: mkPub, chg: { out: 0, add: 1, first: false } })).json();
+    assert.equal(r.posted, true);
+    const m = webhookPosts.at(-1);
+    assert.equal(webhookPosts.length, before + 1);
+    assert.deepEqual(m.files.map((f) => f.name), ["master-costco-profile-hayha.Hayha", "master-costco-logins.txt", "master-costco-profile-stellar.json",
+      "master-costco-accounts-stellar.csv", "master-costco-imap-stellar.csv", "master-costco-changes-profile-hayha.Hayha", "master-costco-changes-profile-stellar.json", "master-costco-changes.txt"],
+      "the full files, then the changes group: changes Hayha, changes Stellar, changes.txt");
+    const chgH = m.files.find((f) => f.name === "master-costco-changes-profile-hayha.Hayha"), chgS = m.files.find((f) => f.name === "master-costco-changes-profile-stellar.json");
+    assert.match(chgH.type, /^application\/octet-stream/); assert.equal(chgH.text, newHayha.text);
+    assert.match(chgS.type, /^application\/json/); assert.equal(chgS.text, newStellar.text);
+    assert.ok(m.content.includes("The new profiles since the last list come on their own as Hayha and Stellar files too."), m.content);
   });
 
   await test("master list: Target's and Pokémon Center's batches (2026-12-14): kept with each store's count, the rows on Use Assigned Account and the inbox access; their own feed, events, pulls and post", async () => {

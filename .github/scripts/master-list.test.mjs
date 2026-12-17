@@ -29,9 +29,12 @@ assert.equal(HTML.split(END).length, 2, "couldn't find the end of the app's code
 const PAGE = HTML.replace(END, "\nwindow.__t = {get S(){ return S; }, persist, render, renderMain, keepTypedLic, refreshPremium, isPremiumOwner, masterRefresh, masterBuild, masterPostNow,"
   + " masterBackfill, masterHash, sealSubmission, keyIdOf, SLOT_COLS, MASTER, MASTERB, queuePulls, flushPulls, storeGroups, masterDeviceVid, get UI(){ return UI; },"
   + " openSubmissionAny, lock, LOCAL_SETTINGS, masterChanges: typeof masterChanges === 'function' ? masterChanges : null,"
+  + " masterChangeFiles: typeof masterChangeFiles === 'function' ? masterChangeFiles : null,"
   + " masterChangesTextT: typeof masterChangesText === 'function' ? masterChangesText : null};" + END);
 // The changes since the last list and the files by bot in Settings (the owner, 2026-12-13): in the page from masterChanges.
 const CHANGES = /function masterChanges\(/.test(HTML);
+// The changes-only Hayha and Stellar files (the owner, 2026-12-15: "create a new list so I can add those account individual").
+const CHGFILES = /function masterChangeFiles\(/.test(HTML);
 // A list per store (page 1.9.173, the owner's request, 2026-12-14: "Create a master list for Pokémon center and target"):
 // Target's and Pokémon Center's as Stellar and Valor files, each posted on its own, with a switch in Settings.
 const STORES = /const MASTER_LISTS = /.test(HTML);
@@ -227,8 +230,8 @@ try {
     ], pulls: [{ bid: BID_SAM, h: await hashOf(BID_SAM, "  sam   C2 "), b: "b1", at: 2500 }, { bid: BID_ALEX, h: await hashOf(BID_ALEX, "Alex A1"), b: "", at: 1500 }] };
     built = await ev((f) => window.__t.masterBuild(f), feed);
     assert.deepEqual([built.slots, built.buyers, built.unread, built.noHost], [3, 2, 1, 1]);
-    assert.deepEqual(built.files.map((f) => f.name), ["master-costco-profile-stellar.json", "master-costco-profile-hayha.Hayha", "master-costco-logins.txt",
-      "master-costco-accounts-stellar.csv", "master-costco-imap-stellar.csv"]);
+    assert.deepEqual(built.files.map((f) => f.name), ["master-costco-profile-hayha.Hayha", "master-costco-logins.txt", "master-costco-profile-stellar.json",
+      "master-costco-accounts-stellar.csv", "master-costco-imap-stellar.csv"], "Hayha first, then Stellar (2026-12-15)");
     const F = Object.fromEntries(built.files.map((f) => [f.name, f.text]));
     // In buyer order (alex.sample, then sam_sample), each buyer's slots in the order they came: Alex A1, Sam C3, then Sam C1
     // from the later batch. Sam C2 was pulled after its batch; Alex A1's pull was before his slots from before were sent.
@@ -281,7 +284,7 @@ try {
       { id: "b2", kind: "batch", bid: BID_ALEX, label: "Hand Typed", at: 2, sealed: await seal({ v: 1, kind: "batch", groups: [co(["c2"])] }) },
       { id: "b3", kind: "batch", bid: BID_SAM, label: "@sam_sample", at: 3, sealed: await seal({ v: 1, kind: "backfill", groups: [co(["c1"])] }) },   // not what it says
     ] });
-    assert.deepEqual(JSON.parse(out.files[0].text).map((x) => x.profileName), ["Hand Typed - Alex A1", "Hand Typed - Sam C2"], "Target left out, one over the limit left out");
+    assert.deepEqual(JSON.parse(out.files.find((f) => f.name === "master-costco-profile-stellar.json").text).map((x) => x.profileName), ["Hand Typed - Alex A1", "Hand Typed - Sam C2"], "Target left out, one over the limit left out");
     assert.deepEqual([out.over, out.unread], [1, 1]);
   });
 
@@ -296,7 +299,7 @@ try {
       { id: "b7", kind: "batch", bid: BID_SAM, label: "@sam_sample", at: 1000, sealed: await seal({ v: 1, kind: "batch", groups: [co(["c2"])] }) },
     ], pulls: [{ bid: BID_SAM, h: await hashOf(BID_SAM, "Sam C1"), b: "bOld", at: 5000 }, { bid: BID_SAM, h: await hashOf(BID_SAM, "Sam C3"), b: "bX", at: 99999 },
       { bid: BID_ALEX, h: await hashOf(BID_ALEX, "Alex A1"), b: "b8", at: 99999 }, { bid: BID_SAM, h: await hashOf(BID_SAM, "Sam C2"), b: "", at: 2000 }] });
-    assert.deepEqual(JSON.parse(out.files[0].text).map((x) => x.profileName), ["alex.sample - Alex A1", "sam_sample - Sam C3"]);
+    assert.deepEqual(JSON.parse(out.files.find((f) => f.name === "master-costco-profile-stellar.json").text).map((x) => x.profileName), ["alex.sample - Alex A1", "sam_sample - Sam C3"]);
   });
 
   await test("once nothing has changed for 5 minutes (by the worker's clock), FAFO posts the files by itself", async () => {
@@ -308,7 +311,9 @@ try {
     assert.equal(W.posts.length, 1, "posted");
     const b = W.posts[0];
     assert.deepEqual([b.upTo, b.force, b.slots, b.buyers], [feed.changedAt, false, 3, 2]);
-    assert.deepEqual(b.files.map((f) => f.name), built.files.map((f) => f.name).concat(CHANGES ? ["master-costco-changes.txt"] : []));
+    assert.deepEqual(b.files.map((f) => f.name), built.files.map((f) => f.name).concat(
+      CHGFILES ? ["master-costco-changes-profile-hayha.Hayha", "master-costco-changes-profile-stellar.json", "master-costco-changes.txt"]
+      : CHANGES ? ["master-costco-changes.txt"] : []));
     assert.equal(b.files[2].text, built.files[2].text);
     await page.waitForFunction(() => /1 batch couldn't be opened with this FAFO's key/.test(document.getElementById("s-master").textContent));
     assert.match(await sec(), /1 inbox on a mail server FAFO doesn't know isn't in Stellar's IMAP list \(it's in Hayha's logins\)\./);
@@ -385,6 +390,35 @@ try {
       assert.equal(W.snap, b.snap);
     });
 
+    if (CHGFILES) await test("the changes-only Hayha and Stellar files (2026-12-15): just the new profiles, in list order, each the full file's (same account and ids); none when nothing is new", async () => {
+      const build = (f) => ev((f) => window.__t.masterBuild(f), f);
+      // The first post: every profile is new, so each changes-only file is its full file.
+      const first = W.posts[0], fn = first.files.map((f) => f.name);
+      assert.ok(fn.includes("master-costco-changes-profile-hayha.Hayha") && fn.includes("master-costco-changes-profile-stellar.json"), fn.join());
+      const pick = (b, n) => b.files.find((f) => f.name === n).text;
+      assert.equal(pick(first, "master-costco-changes-profile-stellar.json"), pick(first, "master-costco-profile-stellar.json"), "all new: the changes Stellar file is the full one");
+      assert.equal(pick(first, "master-costco-changes-profile-hayha.Hayha"), pick(first, "master-costco-profile-hayha.Hayha"));
+      // feed2: C3 pulled, A1 re-sent with a new card, C4 new → only A1 and C4 are new (C1 unchanged).
+      const base = await build(feed), a2 = await build(feed2);
+      const res = await ev(([out, prevRows, pulls]) => {
+        const ch = window.__t.masterChanges(out.rows, { rows: prevRows }, pulls);
+        const files = window.__t.masterChangeFiles(out, ch.addIdx.map((i) => out.rows[i].i), "costco");
+        return { names: files.map((f) => f.name), stellar: files.find((f) => f.name === "master-costco-changes-profile-stellar.json").text,
+          hayha: files.find((f) => f.name === "master-costco-changes-profile-hayha.Hayha").text };
+      }, [a2, base.rows, feed2.pulls]);
+      assert.deepEqual(res.names, ["master-costco-changes-profile-hayha.Hayha", "master-costco-changes-profile-stellar.json"], "Hayha first, then Stellar");
+      const st = JSON.parse(res.stellar), hy = JSON.parse(res.hayha);
+      assert.deepEqual(st.map((x) => x.profileName), ["alex.sample - Alex A1", "sam_sample - Sam C4"], "only the new ones, in list order");
+      assert.deepEqual(hy.map((x) => x.name), ["alex.sample - Alex A1", "sam_sample - Sam C4"]);
+      const fullS = JSON.parse(pick({ files: a2.files }, "master-costco-profile-stellar.json")), byName = new Map(fullS.map((x) => [x.profileName, x]));
+      assert.deepEqual(st[0], byName.get("alex.sample - Alex A1"), "the same profile (and account) as the full file");
+      const fullH = JSON.parse(pick({ files: a2.files }, "master-costco-profile-hayha.Hayha")), byH = new Map(fullH.map((x) => [x.name, x]));
+      assert.equal(hy[1].id, byH.get("sam_sample - Sam C4").id, "same Hayha id as the full file");
+      // Nothing new since the same list: no changes-only files.
+      const none = await ev(([out, pulls]) => window.__t.masterChangeFiles(out, window.__t.masterChanges(out.rows, { rows: out.rows }, pulls).addIdx.map((i) => out.rows[i].i), "costco").length, [base, feed.pulls]);
+      assert.equal(none, 0, "nothing new: no changes-only files");
+    });
+
     await test("a slot that leaves the list without a pull (a backfill gone, a batch this key can't open) isn't Pulled: it's left in the bots, said once, and isn't new when it comes back", async () => {
       const build = (f) => ev((f) => window.__t.masterBuild(f), f);
       const chg = (rows, prev, pulls) => ev(([r, p, q]) => window.__t.masterChanges(r, p, q), [rows, prev, pulls]);
@@ -432,8 +466,9 @@ try {
       await page.waitForFunction(() => /The last list's files/.test(document.getElementById("s-master").innerText.replace(/\s+/g, " ")));
       assert.equal(W.feeds, feeds, "the files it just posted, not built again");
       let s = await secT();
-      assert.match(s, /The last list's files as posted today at .+ Minimize all Stellar 3 files · 3 profiles master-costco-profile-stellar\.json Profiles · [\d.]+ KB Copy Download master-costco-accounts-stellar\.csv Accounts \(email;password\) · \d+ B Copy Download master-costco-imap-stellar\.csv IMAP \(host;email;password;name;status\) · \d+ B Copy Download Hayha 2 files · 3 profiles master-costco-profile-hayha\.Hayha Profiles · [\d.]+ KB Copy Download master-costco-logins\.txt Logins \(email:::password:::imap email:::app password\) · \d+ B Copy Download/);
-      assert.match(s, /Changes since the last list with the list posted today at .+ · take these in and out of your bots by hand Copy Download Pulled · take out of your bots \(2\) @alex\.sample alex\.sample - Alex A1 alex\.a1@example\.com @sam_sample sam_sample - Sam C3 sam\.c3@example\.com New · add to your bots \(2\) @alex\.sample alex\.sample - Alex A1 alex\.a1@example\.com @sam_sample sam_sample - Sam C4 sam\.c4@example\.com The same list goes to your Discord channel/);
+      assert.match(s, /The last list's files as posted today at .+ Minimize all Hayha 2 files · 3 profiles master-costco-profile-hayha\.Hayha Profiles · [\d.]+ KB Copy Download master-costco-logins\.txt Logins \(email:::password:::imap email:::app password\) · \d+ B Copy Download Stellar 3 files · 3 profiles master-costco-profile-stellar\.json Profiles · [\d.]+ KB Copy Download master-costco-accounts-stellar\.csv Accounts \(email;password\) · \d+ B Copy Download master-costco-imap-stellar\.csv IMAP \(host;email;password;name;status\) · \d+ B Copy Download/);
+      // The new profiles on their own, Hayha then Stellar, then the Pulled/New lists.
+      assert.match(s, /Changes since the last list with the list posted today at .+ · take these in and out of your bots by hand Copy Download master-costco-changes-profile-hayha\.Hayha New profiles · Hayha · [\d.]+ KB Copy Download master-costco-changes-profile-stellar\.json New profiles · Stellar · [\d.]+ KB Copy Download Pulled · take out of your bots \(2\) @alex\.sample alex\.sample - Alex A1 alex\.a1@example\.com @sam_sample sam_sample - Sam C3 sam\.c3@example\.com New · add to your bots \(2\) @alex\.sample alex\.sample - Alex A1 alex\.a1@example\.com @sam_sample sam_sample - Sam C4 sam\.c4@example\.com The same list goes to your Discord channel with each master list, as master-costco-changes.txt, and the new profiles come as their own Hayha and Stellar files too\./);
       // Stellar minimized: the keyboard's focus stays on its header.
       await page.focus('#s-master [data-act="master-fold"][data-id="stellar"]');
       await page.keyboard.press("Enter");
@@ -444,21 +479,21 @@ try {
       assert.deepEqual(await ev(() => window.__t.S.settings.masterMin), { stellar: true });
       await page.click('#s-master [data-act="master-fold-all"]');
       s = await secT();
-      assert.match(s, /Maximize all Stellar 3 files · 3 profiles · minimized Hayha 2 files · 3 profiles · minimized Changes since the last list/);
+      assert.match(s, /Maximize all Hayha 2 files · 3 profiles · minimized Stellar 3 files · 3 profiles · minimized Changes since the last list/);
       // Kept across a minute's refresh, and only on this device (never in what syncs).
       await refresh();
       assert.match(await secT(), /Hayha 2 files · 3 profiles · minimized/);
       assert.equal(await ev(() => document.activeElement.dataset.act), "master-fold-all", "focus kept through the refresh");
       assert.equal(await ev(() => window.__t.LOCAL_SETTINGS.includes("masterMin")), true, "this device's own setting");
       await page.click('#s-master [data-act="master-fold-all"]');
-      assert.match(await secT(), /Minimize all Stellar 3 files · 3 profiles master-costco-profile-stellar/);
+      assert.match(await secT(), /Minimize all Hayha 2 files · 3 profiles master-costco-profile-hayha/);
       // Copy and Download give exactly what was posted.
       const posted = W.posts.at(-1).files;
       await ctx.grantPermissions(["clipboard-read", "clipboard-write"], { origin: "https://app.fafoaco.com" });
       await page.click('#s-master [data-act="master-copy"][data-id="master-costco-logins.txt"]');
       await page.waitForFunction(() => /Copied master-costco-logins\.txt/.test([...document.querySelectorAll("#toasts .toast")].map((e) => e.textContent).join(" ")));
       assert.equal(await ev(() => navigator.clipboard.readText()), posted.find((f) => f.name === "master-costco-logins.txt").text);
-      for (const name of ["master-costco-profile-hayha.Hayha", "master-costco-changes.txt"]) {
+      for (const name of ["master-costco-profile-hayha.Hayha", "master-costco-changes-profile-hayha.Hayha", "master-costco-changes-profile-stellar.json", "master-costco-changes.txt"]) {
         const [dl] = await Promise.all([page.waitForEvent("download"), page.click(`#s-master [data-act="master-dl"][data-id="${name}"]`)]);
         assert.equal(dl.suggestedFilename(), name);
         assert.equal(readFileSync(await dl.path(), "utf8"), posted.find((f) => f.name === name).text);
@@ -653,7 +688,7 @@ try {
       assert.deepEqual(JSON.parse(pulled.files[0].text).map((x) => x.profileName), ["sam_sample - Sam T2", "sam_sample - Sam T3"]);
       // Costco's list from the same feed items doesn't take the Target group.
       const co = await ev((f) => window.__t.masterBuild(f, "costco"), Object.assign({}, tfeed, { store: "costco" }));
-      assert.deepEqual(JSON.parse(co.files[0].text).map((x) => x.profileName), ["sam_sample - Sam C1"]);
+      assert.deepEqual(JSON.parse(co.files.find((f) => f.name === "master-costco-profile-stellar.json").text).map((x) => x.profileName), ["sam_sample - Sam C1"]);
     });
 
     await test("Pokémon Center's list: Stellar and Valor only; a buyer's slots from before up to their Pokémon Center limit", async () => {

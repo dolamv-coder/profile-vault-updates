@@ -7276,10 +7276,13 @@ async function keyHash(key) {
 // name (masterPullHash), never the name. The owner's FAFO asks GET /master/status every minute, and once nothing has
 // changed for 5 minutes fetches GET /master/feed, opens the items, drops pulled slots and posts the files with POST
 // /master/post, which claims `posted_upto` first so two of the owner's devices post once.
-const MASTER_FILES = new Map([["master-costco-profile-stellar.json", "application/json"], ["master-costco-profile-hayha.Hayha", "application/octet-stream"],
-  ["master-costco-logins.txt", "text/plain"], ["master-costco-accounts-stellar.csv", "text/csv"], ["master-costco-imap-stellar.csv", "text/csv"],
+// Hayha first, then Stellar (the owner, 2026-12-15: "all hayha first then stellar"); the files post in this Map's order.
+const MASTER_FILES = new Map([["master-costco-profile-hayha.Hayha", "application/octet-stream"], ["master-costco-logins.txt", "text/plain"],
+  ["master-costco-profile-stellar.json", "application/json"], ["master-costco-accounts-stellar.csv", "text/csv"], ["master-costco-imap-stellar.csv", "text/csv"],
   // What to take out of the bots and add since the list before (the owner, 2026-12-13): FAFO compares the list it posts with
-  // the last one's record (posted_snap below).
+  // the last one's record (posted_snap below). The profiles added since also come on their own, Hayha then Stellar, so the owner
+  // can import just the additions (the owner, 2026-12-15); they're sent only when there's something new.
+  ["master-costco-changes-profile-hayha.Hayha", "application/octet-stream"], ["master-costco-changes-profile-stellar.json", "application/json"],
   ["master-costco-changes.txt", "text/plain"]]);
 // Target's and Pokémon Center's lists (2026-12-14): Stellar's profiles and Valor's, Target's Stellar account and IMAP lists,
 // and each one's changes, posted in this order.
@@ -7629,7 +7632,7 @@ async function masterPost(request, env) {
   const waiting = await masterWaiting(env, store, m.st.since, o.lic.hash, m.key.pub, m.st.since_stores).catch((e) => { console.error("master waiting", e); return []; });
   const name = MASTER_STORE_NAMES[store], chFile = `master-${store}-changes.txt`;
   const what = store === "costco"
-    ? `Costco's profiles for Stellar (.json) and Hayha (.Hayha), Stellar's account and IMAP lists (.csv), and Hayha's logins (email:::password:::imap email:::app password, .txt), in the same order. Each profile is named after its buyer: "name - profile".`
+    ? `Costco's profiles for Hayha (.Hayha) with its logins (email:::password:::imap email:::app password, .txt), then for Stellar (.json) with its account and IMAP lists (.csv).${names.has("master-costco-changes-profile-stellar.json") ? " The new profiles since the last list come on their own as Hayha and Stellar files too." : ""} Each profile is named after its buyer: "name - profile".`
     : store === "target"
     ? `Target's profiles for Stellar (.json) and Valor (.json), Stellar's account and IMAP lists (.csv), in the same order. Slots on Use Assigned Account have the account they have now. Each profile is named after its buyer: "name - profile".`
     : `Pokémon Center's profiles for Stellar (.json) and Valor (.json), in the same order, each with the email it checks out with (on Use Assigned Account, your account's). Each profile is named after its buyer: "name - profile".`;
