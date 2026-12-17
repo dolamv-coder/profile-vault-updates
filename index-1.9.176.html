@@ -7741,8 +7741,11 @@ function openBulkAccounts(){
         let text; try { text = await readTextFile(f); } catch(e){ return fail("Couldn't read that file."); }
         if (!S) return;
         let res; try { res = acctRead(text, f.name); } catch(e){ return fail((e && e.message) || "Couldn't read that file."); }
-        $("#ba-lines", panel).value = acctLogins(res.accts);
-        baFname.innerHTML = `Read as <strong>${esc(res.label)}</strong> · ${plural(res.accts.length, "account")}`;
+        // An inbox needs both its email and its app password: if a file gives only one, drop both so the account still
+        // imports as a plain login, since a half-filled email:::password:::imap::: line is rejected (parseAccountLines, 1.9.170).
+        const accts = res.accts.map(a => a.imapEmail && a.imapPassword ? a : Object.assign({}, a, { imapEmail: "", imapPassword: "" }));
+        $("#ba-lines", panel).value = acctLogins(accts);
+        baFname.innerHTML = `Read as <strong>${esc(res.label)}</strong> · ${plural(accts.length, "account")}`;
         if (!store.value){
           const sites = new Set(res.accts.map(a => a.site && a.site.value).filter(Boolean));
           const k = sites.size === 1 ? [...sites][0] : "";

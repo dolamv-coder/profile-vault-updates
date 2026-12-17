@@ -129,6 +129,19 @@ try {
     assert.equal(got.linked, "sam.c1@example.com", "the matching Costco profile is linked");
   });
 
+  await test("an account with an inbox email but no app password imports as a plain login, not skipped", async () => {
+    await openAccounts();
+    // A Hayha account with imapUsername but a missing app password: the inbox is dropped, the login still imports.
+    const orphan = JSON.stringify([
+      { imapUsername: "orphan.inbox@gmail.com", username: "orphan1@example.com", password: "Or-Pw-1", groupId: "g", id: "o1", site: [{ name: "Costco", value: "costco" }], status: "Signed In", cookies: { cookies: [] } },
+    ], null, 2);
+    await drop("orphan.Hayha", "application/octet-stream", orphan);
+    await page.waitForFunction((s) => /1 account ready/.test(document.querySelector(s + "#ba-sum").textContent), LAYER);
+    assert.equal(await page.$eval(LAYER + "#ba-lines", (e) => e.value), "orphan1@example.com:::Or-Pw-1::::::", "the orphan inbox is dropped, the login kept");
+    assert.doesNotMatch(await text(LAYER + "#ba-sum"), /couldn't be read/);
+    assert.match(await text(LAYER + "#ba-sum"), /0 with an inbox/);
+  });
+
   await test("a StellarAIO CSV reads (no inbox, no auto-store: the owner picks)", async () => {
     await openAccounts();
     await drop("accounts-stellar.csv", "text/csv", stellarCsv);
