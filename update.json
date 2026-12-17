@@ -1,10 +1,10 @@
 {
-  "version": "1.9.174",
-  "url": "index-1.9.174.html",
-  "sha256": "477be0ae97b8cc491b031f32cc87991842061a94e4f6a83d3daaeb3204f43f5f",
-  "signature": "SSYD8J2/0F9r2+7Qy93ALBY3EKohV02wgfc/J5gidW1qHEDZnMUuFkct66F56oz6LTlpW5dGzAPgIZIQaKN9Bw==",
+  "version": "1.9.175",
+  "url": "index-1.9.175.html",
+  "sha256": "c6ccecb4491b021dfd8f7ec6f36400a2731bc54ce2916b8cffcd9c6448349c56",
+  "signature": "TNBP3fhgxBzmcecOGO8WHdX0SMjjdoCLNedAuopUEFyABlgKFkW2iDVnTmER/GsKbY9tfd+ng1BrJ0nv04ghAg==",
   "minAppVersion": "0",
-  "notes": "Convert bot files (Settings) now has a Profiles / Accounts switch. Pick Accounts to turn one bot's account file into another's: StellarAIO, HayhaAIO, Hidden AIO, FAFO's Costco logins, or plain email:password. Pick the file, tick the formats you want, and download each. Nothing is saved to FAFO, and the files hold full passwords in plain text, so delete them once you've loaded them into your bot.",
+  "notes": "If you run FAFO as the seller: your Costco master list now groups its files by bot — all Hayha files first, then all Stellar — and whenever buyers add or re-submit Costco profiles, the new ones come on their own as a Hayha and a Stellar file (master-costco-changes-profile-*), so you can import just the additions instead of the whole list. You'll also find them in Settings, then Master list, with Copy and Download. For everyone else, nothing changes.",
   "installerUrl": "",
-  "publishedAt": "2026-12-15T06:00:42.525Z"
+  "publishedAt": "2026-12-17T20:50:38.980Z"
 }
