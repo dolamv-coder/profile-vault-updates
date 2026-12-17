@@ -7734,11 +7734,13 @@ function openBulkAccounts(){
       const dz = $("#ba-dz", panel), baFile = $("#ba-file", panel), baFname = $("#ba-fname", panel);
       const loadFile = async (f) => {
         if (!f) return;
-        if (f.size > CONV_MAX){ baFname.textContent = "That file is over 20 MB: too big for an account file."; return; }
-        let text; try { text = await readTextFile(f); } catch(e){ baFname.textContent = "Couldn't read that file."; return; }
+        // A dropped file replaces the box (as Import profiles does): on any failure, clear the staged lines and re-analyze,
+        // so an error about this file never leaves an earlier file's import staged and the button still enabled.
+        const fail = (msg) => { $("#ba-lines", panel).value = ""; baFname.textContent = msg; analyze(); };
+        if (f.size > CONV_MAX) return fail("That file is over 20 MB: too big for an account file.");
+        let text; try { text = await readTextFile(f); } catch(e){ return fail("Couldn't read that file."); }
         if (!S) return;
-        let res; try { res = acctRead(text, f.name); }
-        catch(e){ baFname.textContent = (e && e.message) || "Couldn't read that file."; return; }
+        let res; try { res = acctRead(text, f.name); } catch(e){ return fail((e && e.message) || "Couldn't read that file."); }
         $("#ba-lines", panel).value = acctLogins(res.accts);
         baFname.innerHTML = `Read as <strong>${esc(res.label)}</strong> · ${plural(res.accts.length, "account")}`;
         if (!store.value){

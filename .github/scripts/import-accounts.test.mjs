@@ -170,6 +170,21 @@ try {
     assert.equal(await page.$eval(LAYER + "#ba-lines", (e) => e.value), "", "the box isn't filled");
   });
 
+  await test("dropping a bad file after a good one clears the staged import, so it can't be imported by the error", async () => {
+    await openAccounts();
+    // A fresh Hayha (emails not imported above) so it stages a ready plan.
+    const fresh = JSON.stringify([{ username: "fresh1@example.com", password: "Fr-Pw-1", groupId: "g", id: "f1", site: [{ name: "Costco", value: "costco" }], status: "Signed In", cookies: { cookies: [] } }]);
+    await drop("good.Hayha", "application/octet-stream", fresh);
+    await page.waitForFunction((s) => /\d account.? ready/.test(document.querySelector(s + "#ba-sum").textContent), LAYER);
+    assert.equal(await page.$eval(LAYER + "#ba-go", (e) => e.disabled), false, "staged and enabled");
+    // Now a wrong file: the error shows, the earlier file's lines are gone, and Import is disabled again.
+    await drop("junk.json", "application/json", '{"nope":1}');
+    await page.waitForFunction((s) => /Expected/.test(document.querySelector(s + "#ba-fname").textContent), LAYER);
+    assert.equal(await page.$eval(LAYER + "#ba-lines", (e) => e.value), "", "the earlier file's lines are cleared");
+    assert.equal(await page.$eval(LAYER + "#ba-go", (e) => e.disabled), true, "Import is disabled again");
+    assert.equal(await page.$eval(LAYER + "#ba-sum", (e) => e.textContent.trim()), "", "the summary is cleared");
+  });
+
   await test("drag-and-drop (a drop event with a file) reads it too", async () => {
     await openAccounts();
     await page.evaluate((s) => {
