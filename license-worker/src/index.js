@@ -1674,6 +1674,17 @@ async function submission(request, env, url, ctx) {
   // Pokémon Center, then its inbox access (page 1.9.147), Pokémon Center's too; Costco's is in its logins file (2026-11-19),
   // so its imap file isn't posted.
   const posted = files !== null ? files.filter((f) => postedFile(f, files)) : [];
+  // Costco's files go Hayha first, then its logins, then Stellar in #orbit-requests (the owner, 2026-12-15, to match the
+  // master list): its profiles (the Hayha file) and logins before its AYCD entry (the Stellar file). The worker sets the
+  // order, so every buyer's Costco submission matches whatever app version they're on. Only within each contiguous Costco
+  // run; every other store keeps AYCD (.json), Shikari (.csv), logins.
+  if (files !== null) for (let i = 0; i < posted.length; ) {
+    if (!isCostcoFile(posted[i], files)) { i++; continue; }
+    let j = i; while (j < posted.length && isCostcoFile(posted[j], files)) j++;
+    const rank = (f) => f.kind === "profiles" ? 0 : f.kind === "logins" ? 1 : 2;   // aycd (Stellar) last
+    posted.splice(i, j - i, ...posted.slice(i, j).sort((a, b) => rank(a) - rank(b)));
+    i = j;
+  }
   const pokemonCenter = files !== null && files.some((f) => f.kind === "profiles" && isPokemonCenterFile(f, files));
   const costco = files !== null && files.some((f) => f.kind === "profiles" && isCostcoFile(f, files));
   const shikari = files !== null && files.some((f) => f.kind === "profiles" && !isCostcoFile(f, files));
@@ -1701,8 +1712,9 @@ async function submission(request, env, url, ctx) {
   };
   const storeLine = stores.map((x) => `${md(x.name)} ${x.n}${accts(x)}`).join(" · ").slice(0, 1200);
   const plainStores = stores.map((x) => `${x.name} ${x.n}${accts(x)}`).join(" · ").slice(0, 1200);
-  // Costco's profiles go as Stellar (.json) and Hayha (.Hayha) files, every other store's as AYCD (.json) and Shikari (.csv).
-  const forBots = shikari ? `AYCD (.json) and Shikari (.csv)${costco ? ", Costco's for Stellar (.json) and Hayha (.Hayha)" : ""}` : "Stellar (.json) and Hayha (.Hayha)";
+  // Costco's profiles go as Hayha (.Hayha) and Stellar (.json) files, Hayha first (the owner, 2026-12-15, to match the master
+  // list), every other store's as AYCD (.json) and Shikari (.csv).
+  const forBots = shikari ? `AYCD (.json) and Shikari (.csv)${costco ? ", Costco's for Hayha (.Hayha) and Stellar (.json)" : ""}` : "Hayha (.Hayha) and Stellar (.json)";
   const tail = files !== null
     ? `-# Per store: its profiles for ${forBots}${loginsLine}${posted.some((f) => f.kind === "imap") ? ", and the inbox access for its slots on the buyer's own accounts (email:app password, .txt)" : ""}.${stores.some((x) => short(x)) ? " Profiles that need an account come last." : ""}`
     : csv !== null ? "-# CSV attached." : `-# Encrypted for key ${keyId}. To open: download the file, then in FAFO choose **Import** and drop it in.`;

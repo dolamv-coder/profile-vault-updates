@@ -202,10 +202,16 @@ The release feed for installed copies of Orbit. It is not the full source tree.
   `export-formats.test.mjs` runs the worker's `stellarFromCsv` on the page's own slots CSV and AYCD list and wants the page's
   `toStellar` byte for byte, and without an AYCD list too; `e2e.mjs` checks the files, their order and text, the line, the
   bytes, and card types and states from a list and without one. Never put the owner's upload, which has a real person's
-  details, in this repo. The message's line says "Per store: its profiles for AYCD (.json) and Shikari (.csv), Costco's for
-  Stellar (.json) and Hayha (.Hayha), with its logins…", or for a batch of only Costco "its profiles for Stellar (.json) and
-  Hayha (.Hayha)" (`forBots`; "AYCD (.json) and Hayha" from 2026-11-18 until then). A store typed "Costco Wholesale" keeps
-  its AYCD list and Shikari CSV. With no Costco AYCD file, FAFO's Import couldn't load a Costco batch until page 1.9.170,
+  details, in this repo. Since 2026-12-15 (the owner, circling #orbit-requests: "Can you do the same for orbit request?" and
+  "Like this", to match the master list) **Costco's files go Hayha first in #orbit-requests**: its profiles (the Hayha file),
+  then its logins, then its AYCD entry (the Stellar file), where it was Stellar, Hayha, logins; the worker reorders each
+  contiguous Costco run of `posted` (stable sort, profiles → logins → aycd; `postedFile` has already dropped Costco's imap),
+  so every app version's Costco submission comes out the same. Only Costco; other stores keep AYCD (.json), Shikari (.csv),
+  logins. A store's SKU files still follow its last file (now the Stellar file), keeping the group together. The message's
+  line says "Per store: its profiles for AYCD (.json) and Shikari (.csv), Costco's for Hayha (.Hayha) and Stellar (.json),
+  with its logins…", or for a batch of only Costco "its profiles for Hayha (.Hayha) and Stellar (.json)" (`forBots`; "Stellar
+  (.json) and Hayha (.Hayha)" from 2026-12-12 until then, "AYCD (.json) and Hayha" from 2026-11-18 to 2026-12-12). A store
+  typed "Costco Wholesale" keeps its AYCD list and Shikari CSV. With no Costco AYCD file, FAFO's Import couldn't load a Costco batch until page 1.9.170,
   which reads the Stellar and Hayha files and Costco's logins lines (below), as the README says. Page 1.9.169 says so (below).
   Since 2026-12-12 (the owner, with a screenshot of Submit's window and its Your name box: "with any submission, the name should
   be the same as the discord name"; shown mockups of the channel's message and of Submit's window, "yes build the discord name
