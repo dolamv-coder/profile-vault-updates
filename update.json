@@ -1,10 +1,10 @@
 {
-  "version": "1.9.175",
-  "url": "index-1.9.175.html",
-  "sha256": "c6ccecb4491b021dfd8f7ec6f36400a2731bc54ce2916b8cffcd9c6448349c56",
-  "signature": "TNBP3fhgxBzmcecOGO8WHdX0SMjjdoCLNedAuopUEFyABlgKFkW2iDVnTmER/GsKbY9tfd+ng1BrJ0nv04ghAg==",
+  "version": "1.9.176",
+  "url": "index-1.9.176.html",
+  "sha256": "6a369e0d1fad258dbef6c0bd51b3da0004c91c7fd2731dbc887784b130f6ab9d",
+  "signature": "xaS81C5OTiSl5ZbGnbhuqP5xCr3khoQdakqkc+e+TvkIk4bM8b7rA1/kO9rMfI4IInHcw/ALixjfhQDndmWtBw==",
   "minAppVersion": "0",
-  "notes": "If you run FAFO as the seller: your Costco master list now groups its files by bot — all Hayha files first, then all Stellar — and whenever buyers add or re-submit Costco profiles, the new ones come on their own as a Hayha and a Stellar file (master-costco-changes-profile-*), so you can import just the additions instead of the whole list. You'll also find them in Settings, then Master list, with Copy and Download. For everyone else, nothing changes.",
+  "notes": "Import accounts (Store logins) now takes a file. Drag and drop one onto the window, or click to browse: it reads HayhaAIO 2.0, StellarAIO and Hidden AIO account exports, a FAFO logins file, or plain email:password lines, and brings in each login with its inbox (the IMAP email and app password), ready to link to your profiles. Pasting still works, and it fills in the store when the file names one.",
   "installerUrl": "",
-  "publishedAt": "2026-12-17T20:50:38.980Z"
+  "publishedAt": "2026-12-17T22:05:21.827Z"
 }
