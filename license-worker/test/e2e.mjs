@@ -920,7 +920,7 @@ try {
   console.log("\nTerms of Service before a key request (2026-11-17)");
   const termsRs = [];
   const tRid = () => { const r = rid(); termsRs.push(r); return r; };
-  const approvalSql = (cmd, tries = 5) => {
+  const approvalSql = (cmd, tries = 10) => {
     try { return execFileSync(process.execPath, [...wrangler, "d1", "execute", "orbit-license", "--local", "--persist-to", join(tmp, "approval"), "--command", cmd, "--json"], { cwd: root, env, stdio: "pipe" }); }
     catch (e) {
       if (tries > 1 && /SQLITE_BUSY|database is locked/.test(String(e.stderr || "") + String(e.stdout || ""))) { execFileSync("sleep", ["1"]); return approvalSql(cmd, tries - 1); }
@@ -928,6 +928,28 @@ try {
     }
   };
   const approvalRows = (cmd) => JSON.parse(approvalSql(cmd).toString())[0].results;
+  // A test's trigger is created and dropped on the "approval" database by a side process (approvalSql/sqlRun) while one or
+  // more `wrangler dev` workers hold that same database open. A test that drops its trigger and then reuses its sentinel
+  // (expecting the operation to succeed now) needs the drop to have taken effect for the worker first: otherwise the worker
+  // can still fire the just-dropped trigger and the reuse fails with a spurious SQLITE_CONSTRAINT_TRIGGER (a rare
+  // cross-process schema race seen on CI). This makes the teardown deterministic: approvalSql already retries SQLITE_BUSY,
+  // and this confirms the drop landed in the database file (so a drop that lost every BUSY retry can never silently leave
+  // the trigger behind), then has the current worker run one post-drop statement that reads D1, so its connection has
+  // observed the dropped schema before the test's next request. `name` is always a hard-coded literal here, never input.
+  const dropTriggerVerified = async (name) => {
+    for (let i = 0; i < 60; i++) {
+      approvalSql(`DROP TRIGGER IF EXISTS ${name}`);
+      if (approvalRows(`SELECT COUNT(*) AS n FROM sqlite_master WHERE type = 'trigger' AND name = '${name}'`)[0].n === 0) {
+        // fetchAgain (not raw fetch) because a request right after a blocking side-process DB read often hits
+        // UND_ERR_SOCKET (wrangler closed the idle connection, so it never reached the worker); swallowing that would
+        // skip the warming read. Read the body so the connection is freed for the test's reuse request.
+        try { await (await fetchAgain(BASE + "/licenses")).text(); } catch {}
+        return;
+      }
+      await new Promise((r) => setTimeout(r, 100));
+    }
+    throw new Error(`dropTriggerVerified: ${name} would not drop`);
+  };
   // The approval tests above used up most of the hour's 20 sign-ins from this address: theirs go an hour back first.
   approvalSql(`UPDATE requests SET created_at = created_at - 3600000 WHERE created_at > ${Date.now() - 3600000}`);
   const htmlEsc = (x) => String(x).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
@@ -1640,7 +1662,7 @@ try {
       assert.deepEqual(stores, STORES20);
       assert.deepEqual(approvalRows("SELECT status, granted FROM slot_requests WHERE id = 'raceWait0001'"), [{ status: "denied", granted: null }]);
     } finally {
-      approvalSql("DROP TRIGGER IF EXISTS slot_race_approve");
+      await dropTriggerVerified("slot_race_approve");
       approvalSql(`DELETE FROM slot_store_limits WHERE key_hash = '${ghHash}'`);
     }
     assert.deepEqual((await limitOf(GH_KEY)).stores, STORES20);
@@ -3004,8 +3026,8 @@ try {
   });
 
   console.log("\nSee my list (app 1.9.102+)");
-  // The running worker can hold the database for a moment ("database is locked"): tried again then, up to 5 times.
-  const d1Exec = (args, tries = 5) => {
+  // The running worker can hold the database for a moment ("database is locked"): tried again then, up to 10 times.
+  const d1Exec = (args, tries = 10) => {
     try { return execFileSync(process.execPath, [...wrangler, "d1", "execute", "orbit-license", "--local", "--persist-to", join(tmp, "approval"), ...args], { cwd: root, env, stdio: "pipe" }); }
     catch (e) {
       if (tries > 1 && /SQLITE_BUSY|database is locked/.test(String(e.stderr || "") + String(e.stdout || ""))) { execFileSync("sleep", ["1"]); return d1Exec(args, tries - 1); }
@@ -3575,7 +3597,9 @@ try {
 
   console.log("\nOrder alerts (app 1.9.69+)");
   // Frank's Orbit is the owner's here; Gina and Bob were given accounts above.
-  const getAuth = (path, key) => fetch(BASE + path, { headers: { authorization: "Bearer " + key }, cache: "no-store" });
+  // fetchOnce retries UND_ERR_SOCKET: wrangler dev can close a connection left idle while a test reads the database, and a
+  // GET can reuse it just as it closes (the request never reached the worker), which otherwise flakes master-list reads.
+  const getAuth = (path, key) => fetchOnce(BASE + path, { headers: { authorization: "Bearer " + key }, cache: "no-store" });
   const putAuth = (path, key, body) => fetch(BASE + path, { method: "PUT", headers: { authorization: "Bearer " + key, "content-type": "application/json" }, body: JSON.stringify(body) });
   const reviewIn = (content) => (content.match(/\((http[^)]+\/alerts\/review\/[^)]+)\)/) || [])[1];
   const today = new Date().toISOString().slice(0, 10);
@@ -4209,7 +4233,7 @@ try {
     const wins = Array.from({ length: 12 }, (_, i) => rafOwn("Sample Lease Box " + (i + 1))), t0 = buyerHookPosts.length;
     sqlRun(RAF_LEASE_FAIL);
     let r;
-    try { r = await rafMine(ginaKey, { wins }); } finally { sqlRun("DROP TRIGGER IF EXISTS raf_lease_fail"); }
+    try { r = await rafMine(ginaKey, { wins }); } finally { await dropTriggerVerified("raf_lease_fail"); }
     assert.deepEqual([r.status, r.body, r.cc], [500, { error: "server error" }, "no-store"]);
     assert.deepEqual(rafPosted(t0), [wins.slice(0, 10).map((w) => w.product)], "message 1 went, message 2 never did");
     assert.deepEqual(rafClaims(wins), { n: 12, sent: 0 }, "12 claims, none sent: message 1's mark failed with the webhook's count");
@@ -4259,7 +4283,7 @@ try {
     try {
       const wins = Array.from({ length: 12 }, (_, i) => rafOwn("Sample Cap Box " + (i + 1))), t0 = buyerHookPosts.length;
       sqlRun(RAF_LEASE_FAIL);
-      try { await rafMine(ginaKey, { wins }); } finally { sqlRun("DROP TRIGGER IF EXISTS raf_lease_fail"); }
+      try { await rafMine(ginaKey, { wins }); } finally { await dropTriggerVerified("raf_lease_fail"); }
       assert.deepEqual(rafPosted(t0), [wins.slice(0, 10).map((w) => w.product)], "message 1 went, message 2 never did");
       assert.equal(dbRows(`SELECT COUNT(*) AS n FROM raffle_posts WHERE key_hash = '${gHash}' AND posted_at > ${Date.now() - 86400000}`)[0].n, 200, "the day's 200");
       rafAge(wins);
@@ -4639,7 +4663,7 @@ try {
       const r = await sendRaw(ibLink, { action: "add", inbox: C, accounts: "ibx.t1@example.com:Pw-t1" });
       assert.notEqual(r.status, 303, "not added");
       assert.equal(dbRows("SELECT COUNT(*) AS n FROM accounts WHERE email_norm = 'ibx.t1@example.com'")[0].n, 0, "nor on the list without its inbox");
-    } finally { sqlRun("DROP TRIGGER IF EXISTS ibx_test_fail"); }
+    } finally { await dropTriggerVerified("ibx_test_fail"); }
     assert.equal(ibDone((await ibAdd(C, ["ibx.t1@example.com:Pw-t1"])).location), "Added 1 to your list, in mine-c@example.com.");
     sqlRun("CREATE TRIGGER ibx_test_fail2 BEFORE UPDATE ON account_inbox_of WHEN NEW.email_norm = 'ibx.t2@example.com' BEGIN SELECT RAISE(ABORT, 'test'); END");
     try {
@@ -4647,7 +4671,7 @@ try {
       assert.ok(page.includes("It changed meanwhile"), page.slice(0, 2000));
       assert.deepEqual(dbRows("SELECT email_norm FROM accounts WHERE email_norm IN ('ibx.t1@example.com', 'ibx.t2@example.com')"), [{ email_norm: "ibx.t1@example.com" }], "the email stayed");
       assert.equal(inboxNameOf("ibx.t1@example.com"), "mine-c@example.com", "and so did its inbox");
-    } finally { sqlRun("DROP TRIGGER IF EXISTS ibx_test_fail2"); }
+    } finally { await dropTriggerVerified("ibx_test_fail2"); }
   });
   await test("Reassign tells a buyer's why: the only free ones are Only mine (the old ones put back too)", async () => {
     const [A, C] = [ibIds["buyers-inbox@example.com"], ibIds["mine-b@example.com"]];
@@ -6488,7 +6512,7 @@ try {
       assert.deepEqual(g.body, iBefore, "the list and rev as saved");
       assert.equal(iRev(), irev, "nothing written");
       assert.deepEqual(iAdded(), []);
-    } finally { sqlRun("DROP TRIGGER IF EXISTS iadd_test_fail"); }
+    } finally { await dropTriggerVerified("iadd_test_fail"); }
     const g = await iGet(ginaKey);
     assert.equal(g.body.rev, irev + 1, "written at the next read");
     assert.equal(g.body.items.length, iBefore.items.length + 1, "the one missing product added");
@@ -6509,7 +6533,7 @@ try {
       BEGIN INSERT INTO interest_list (id, rev, items, updated_at) VALUES (1, ${SEED_REV}, ${iSql(theirs)}, 0); END`);
     let r;
     try { r = await iPut(bobKey, { rev: SEED_REV, items: [iItem("SAMPLE-NEW", "Sample New Worker Box")] }); }
-    finally { sqlRun("DROP TRIGGER IF EXISTS ilist_test_old"); }
+    finally { await dropTriggerVerified("ilist_test_old"); }
     assert.equal(r.status, 409, JSON.stringify(r.body));
     assert.deepEqual(r.body, { error: "changed", rev: SEED_REV + 1 }, "the owner's FAFO reloads the list that was saved, with the additions");
     assert.deepEqual((await iGet(ginaKey)).body, { rev: SEED_REV + 1, owner: false, items: [...theirs.map(iShown), ...ADDED.map(iSeedShown)], sent: null });
@@ -8304,7 +8328,7 @@ try {
       INSERT OR IGNORE INTO billing_line_basis (line_id, basis, basis_from, total) VALUES ('${line.id}', 18000, 'sub', ''); END`);
     const n0 = sx.sessions.size, made = () => stripeCalls.filter((x) => x.method === "POST" && x.path === "/v1/checkout/sessions").length, m0 = made();
     let r;
-    try { r = await checkout(umaKey, { kind: "pay" }); } finally { sqlRun("DROP TRIGGER IF EXISTS pay_race"); }
+    try { r = await checkout(umaKey, { kind: "pay" }); } finally { await dropTriggerVerified("pay_race"); }
     assert.deepEqual([r.status, r.body.error], [409, "Your invoice just changed. Try again."], JSON.stringify(r.body).slice(0, 500));
     const now = r.body.lines.find((l) => l.orderNo === "UR-RACE-1");
     assert.deepEqual([r.body.on, now.amount, now.basis, now.basisFrom], [true, 2000, 18000, "sub"], "the invoice as it is now, for the page to show");
@@ -8473,7 +8497,7 @@ try {
     sqlRun(`CREATE TRIGGER price_ten_rival BEFORE INSERT ON billing_config WHEN NEW.k = 'price_ten' AND NEW.v <> 'rival'
       BEGIN INSERT INTO billing_config (k, v, updated_at) VALUES ('price_ten', 'rival', 0); END`);
     let st;
-    try { st = await billOf(umaKey); } finally { sqlRun("DROP TRIGGER IF EXISTS price_ten_rival"); }
+    try { st = await billOf(umaKey); } finally { await dropTriggerVerified("price_ten_rival"); }
     assert.deepEqual([tenRow(), priceRow(), st.prices.checkout], [[{ v: "rival" }], [{ v: "500" }], 500], "the other call's marker; the price left to it");
     assert.deepEqual(posts(before), [], "nothing posted");
     assert.equal((await billOf(umaKey)).prices.checkout, 500, "and this isolate doesn't try again");
@@ -8487,7 +8511,7 @@ try {
     sqlRun("CREATE TRIGGER price_ten_fail BEFORE UPDATE ON billing_config WHEN NEW.k = 'price:checkout' AND NEW.v = '1000' BEGIN SELECT RAISE(ABORT, 'test'); END");
     try {
       assert.equal(doneOf((await billPost(offLink, { action: "price", price: "8" })).location), "The price when the amount isn't known is $8 now, for checkouts from now on.");
-    } finally { sqlRun("DROP TRIGGER IF EXISTS price_ten_fail"); }
+    } finally { await dropTriggerVerified("price_ten_fail"); }
     assert.deepEqual(posts(before), ["💲 Price when the amount isn't known: $5 → $8 (from now on; checkouts already on an invoice keep their price)"], "the move didn't happen");
     assert.deepEqual([priceRow(), tenRow().length], [[{ v: "800" }], 1], "the Save noted it as done");
     await restart(APPROVAL_PORT + 21);
