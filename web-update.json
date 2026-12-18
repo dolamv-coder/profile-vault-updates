@@ -1,10 +1,10 @@
 {
-  "version": "1.9.176",
-  "url": "index-1.9.176.html",
-  "sha256": "6a369e0d1fad258dbef6c0bd51b3da0004c91c7fd2731dbc887784b130f6ab9d",
-  "signature": "xaS81C5OTiSl5ZbGnbhuqP5xCr3khoQdakqkc+e+TvkIk4bM8b7rA1/kO9rMfI4IInHcw/ALixjfhQDndmWtBw==",
+  "version": "1.9.177",
+  "url": "index-1.9.177.html",
+  "sha256": "088dce236feed6b76ef71bb970b34825cf4ff727127d0980effa3b5b9487eb6a",
+  "signature": "6rTRd2ITvYigPA5iacR7sv4kmeoOiam11UmhjXi/vyk/K6AVyr7ei4RN02EgzSHWgUXCFs+ig94HAlfl/S9xCw==",
   "minAppVersion": "0",
-  "notes": "Import accounts (Store logins) now takes a file. Drag and drop one onto the window, or click to browse: it reads HayhaAIO 2.0, StellarAIO and Hidden AIO account exports, a FAFO logins file, or plain email:password lines, and brings in each login with its inbox (the IMAP email and app password), ready to link to your profiles. Pasting still works, and it fills in the store when the file names one.",
+  "notes": "Costco store logins no longer need an inbox. Like Target, you can leave the app password empty and save the login without one — the Inbox step now says \"Optional for Costco.\" Add an inbox only if you want FAFO to pull that account's orders from its email. Import accounts also accepts email:::password lines (no inbox) now, instead of skipping them.",
   "installerUrl": "",
-  "publishedAt": "2026-12-17T22:05:21.827Z"
+  "publishedAt": "2026-12-18T16:46:46.841Z"
 }
