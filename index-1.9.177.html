@@ -11992,7 +11992,7 @@ function lmUndo(u){
 const loginSetupHTML = (l, small) => { const o = inboxOptional(storeKeyOf(l)), w = o ? "Add inbox" : "Set up inbox", a = `${o ? "Add an inbox to" : "Set up inbox for"} ${esc(l.email || loginTitle(l))}`;
   return small ? `<button type="button" class="link l-setup-link" data-act="edit-login" data-id="${l.id}" aria-label="${a}">${w}</button>`
     : `<button type="button" class="btn btn-sm l-setup" data-act="edit-login" data-id="${l.id}" aria-label="${a}">${ic("plus")}${w}</button>`; };
-const loginNoInboxHTML = (l, short) => { const L = loginLight(l); return `${lightHTML(L, short)}${L.k === "opt" && !short ? `<span class="l-opt">optional for Target</span>` : ""}${loginSetupHTML(l, short)}`; };
+const loginNoInboxHTML = (l, short) => { const L = loginLight(l); return `${lightHTML(L, short)}${L.k === "opt" && !short ? `<span class="l-opt">optional for ${L.optStore}</span>` : ""}${loginSetupHTML(l, short)}`; };
 // The tick that selects a login (1.9.93+), in every layout.
 const loginPick = (l, sel) => `<input type="checkbox" class="l-pick" data-act="login-sel" data-id="${l.id}" ${sel ? "checked" : ""} aria-label="Select ${esc(loginTitle(l))}, ${esc(l.email)}">`;
 function loginCardHTML(l){
@@ -12068,7 +12068,7 @@ function renderLogins(){
   const kpi = (color, label, n) => `<span class="p-kpi"><span class="p-kpi-dot" style="background:${color}"></span>${label} <strong>${n}</strong></span>`;
   const kpiL = (k, label, n) => `<span class="p-kpi">${lightDot(k)}${label} <strong>${n}</strong></span>`;
   const kbtn = (f, dot, label, n) => `<button type="button" class="p-kpi p-kpi-${f}" data-act="login-filter" data-id="${f}" aria-pressed="${UI.loginFilter === f}" title="${UI.loginFilter === f ? "Show all logins" : "Show only these logins"}">${dot}${label} <strong>${n}</strong></button>`;
-  const kpiStrip = S.logins.length ? `<div class="p-kpis">${kpi("var(--info)", "Logins", S.logins.length)}${kpiL("ok", "Inbox OK", cnt.ok)}${cnt.bad ? kbtn("bad", lightDot("bad"), "Can't sign in", cnt.bad) : ""}${cnt.none ? kpiL("none", "Not checked yet", cnt.none) : ""}${cnt.need ? kbtn("need", `<span class="p-kpi-dot" style="background:var(--caution)"></span>`, "Need an inbox", cnt.need) : ""}${cnt.opt ? kpiL("opt", "No inbox, Target", cnt.opt) : ""}${S.inboxes.length ? kpi("var(--info)", "Inboxes", S.inboxes.length) : ""}</div>` : "";
+  const kpiStrip = S.logins.length ? `<div class="p-kpis">${kpi("var(--info)", "Logins", S.logins.length)}${kpiL("ok", "Inbox OK", cnt.ok)}${cnt.bad ? kbtn("bad", lightDot("bad"), "Can't sign in", cnt.bad) : ""}${cnt.none ? kpiL("none", "Not checked yet", cnt.none) : ""}${cnt.need ? kbtn("need", `<span class="p-kpi-dot" style="background:var(--caution)"></span>`, "Need an inbox", cnt.need) : ""}${cnt.opt ? kpiL("opt", "No inbox", cnt.opt) : ""}${S.inboxes.length ? kpi("var(--info)", "Inboxes", S.inboxes.length) : ""}</div>` : "";
   // IMAP's warning (1.9.117), here from 1.9.157, with Show them; and one for the inboxes that can't sign in.
   const showAll = `<button type="button" class="link" data-act="login-filter" data-id="">Show all logins</button>`;
   let notes = "";
@@ -12357,7 +12357,7 @@ function inboxLight(i){
   return L;
 }
 // A login with no inbox: "need", or at Target, where one is optional (1.9.158), "opt" (gray, never counted as needing one).
-const loginLight = (l) => { const i = inboxById(l.inboxId); return i ? Object.assign(inboxLight(i), {inbox:i}) : {k:inboxOptional(storeKeyOf(l)) ? "opt" : "need", at:0, by:"", why:""}; };
+const loginLight = (l) => { const i = inboxById(l.inboxId); return i ? Object.assign(inboxLight(i), {inbox:i}) : {k:inboxOptional(storeKeyOf(l)) ? "opt" : "need", at:0, by:"", why:"", optStore:loginOnly(storeKeyOf(l)) ? "Costco" : "Target"}; };
 function loginLightCounts(){
   const c = {ok:0, bad:0, none:0, need:0, opt:0};
   S.logins.forEach(l => { c[loginLight(l).k]++; });
@@ -12373,7 +12373,7 @@ const lightBadHead = (L) => { const by = L.by ? " " + LIGHT_BY[L.by] : ""; retur
 // What a light says on hover: when it was checked and by what, why it couldn't sign in, and a later try that couldn't tell.
 function lightTitle(L){
   if (L.k === "need") return "This store login has no inbox saved. Set one up so your bot can read its sign-in codes.";
-  if (L.k === "opt") return `This Target login has no inbox, which Target doesn't need. Add one if you want ${DESK ? "FAFO" : "the FAFO desktop app"} to pull its orders from its emails, and your seller to get its inbox access with your slots.`;
+  if (L.k === "opt") return `This ${L.optStore} login has no inbox, which ${L.optStore} doesn't need. Add one if you want ${DESK ? "FAFO" : "the FAFO desktop app"} to pull its orders from its emails, and your seller to get its inbox access with your slots.`;
   const by = L.by ? " " + LIGHT_BY[L.by] : "";
   let t = L.k === "ok" ? `Signed in on its last check (${lightAgo(L.at)}${by}).`
     : L.k === "bad" ? `${lightBadHead(L)}: ${L.why}`

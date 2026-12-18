@@ -4393,6 +4393,37 @@ Hidden AIO, FAFO logins and email:password files, a profile file refused with it
 the newest page has no `id="ba-file"`. Sample data only; a real account export (live passwords and cookies) never goes in the
 repo. Nothing gains a field.
 
+From 1.9.177 a **Costco store login's inbox is optional**, like Target's (the owner, 2026-12-18, of the Costco login editor's
+app password: "for costco, this is optional. can you fix it to where buyer doesn't have to input this in. without an inbox, use
+the format as email:::password."; and, of Import accounts rejecting a pasted `email:::password` line, "also, fix the import
+option to allow accept without imap."). Page only; the worker is unchanged (it already passes a Costco logins file's `:::`
+lines through, `costcoLogins`, and never field-validates a logins file).
+- **Optional** (`inboxOptional(k)` is now `k === "target" || loginOnly(k)`): a Costco login saves with no inbox when the app
+  password is left empty (no error), as Target has since 1.9.158. The store login editor's Inbox tag reads **Optional for
+  Costco** (store-aware, markup and the store-change handler), its line is the Costco variant of Target's (`loginInboxLine`:
+  "Costco doesn't need one: leave the app password empty…"), and the profile editor's note is `GUIDE_IMAP_NOTE_COSTCO` ("An
+  inbox is optional for Costco…"). The old "Costco sends a sign-in code to it, so every Costco login needs one" line is gone.
+  A no-inbox Costco login is the `opt` light (**No inbox**, gray), **optional for Costco** on the Comfortable card; its hover
+  (`lightTitle`) and card line (`loginNoInboxHTML`) are store-aware through the light's new `optStore` ("Costco"/"Target",
+  `loginLight`). It's never counted in **Need an inbox**, the need-warning, the need filter (`loginNeedsInbox`,
+  `loginFilterOk`), or the sidebar/phone red light (`loginsAttention`); the counts strip's optional count is labelled
+  **No inbox** (was "No inbox, Target") since it now covers Target and Costco. Submit's window (`imapSubmitNote`) never warns
+  about a Costco slot with no inbox (its `miss` already skips `inboxOptional` stores). Pokémon Center's login still needs one.
+- **No-inbox logins line** (`slotImap4Line`): a Costco slot whose login has no inbox is sent as `email:::password` (two
+  fields), not the four-field `email:::password::::::`. With an inbox it stays `email:::password:::imap email:::app password`.
+  The worker keeps it as sent (an `fmt:"imap4"` logins file's `:::` lines pass through untouched), and a `email:::password`
+  line is accepted by `/submissions` (logins files aren't field-validated). The worker's own rewrite of an older page's
+  no-inbox Costco line is left as `email:::password::::::` (unreachable for new pages, and older pages required an inbox).
+- **Import accounts accepts `email:::password`** (the owner's second line): `parseAccountLines` rejected a single-`:::` line
+  (the `:::` branch only handled the four-field form and the two-field fallback didn't match, since `:::` splits into four
+  colon-parts). It now reads a line with exactly one `:::` as `email:::password` (no inbox); a password with a single colon is
+  fine, one that itself contains `:::` still needs the CSV form, and an empty password or a half-filled four-field line stays
+  rejected.
+- **Tests:** `target-inbox.test.mjs` (Costco now optional like Target: the editor saves with no inbox, the tag/line/light/
+  counts, Pokémon Center still required), `imap-submit.test.mjs` and `costco.test.mjs` (the no-inbox Costco line is
+  `email:::password`, and Submit no longer warns about a no-inbox Costco slot), and `import-accounts.test.mjs` (a pasted
+  `email:::password` line is accepted, saved with no inbox). Nothing gains a field.
+
 From 1.9.65, Settings → Web version & sync keeps a vault in step across the
 desktop app, the web version and other computers. The license worker stores
 one copy per license (`/vault`, D1 `vaults` and `vault_chunks`), sealed in the

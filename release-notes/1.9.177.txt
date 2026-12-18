@@ -1,0 +1,1 @@
+Costco store logins no longer need an inbox. Like Target, you can leave the app password empty and save the login without one — the Inbox step now says "Optional for Costco." Add an inbox only if you want FAFO to pull that account's orders from its email. Import accounts also accepts email:::password lines (no inbox) now, instead of skipping them.
