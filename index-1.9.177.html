@@ -7572,6 +7572,14 @@ function parseAccountLines(text){
     // Costco's logins file in the seller's channel (2026-11-19): email:::password:::imap email:::app password, the last two
     // empty for a slot with no inbox. Read from both ends, so a password with a colon (or :::) stays whole.
     if (line.includes(":::") && isEmailish(line.slice(0, line.indexOf(":::")).trim())){
+      const first = line.indexOf(":::");
+      // Exactly one ":::" — email:::password with no inbox (Costco's no-inbox line, 1.9.177). A password with a single
+      // colon is fine here; one that itself contains ":::" looks like more fields, so it still needs the CSV form.
+      if (line.lastIndexOf(":::") === first){
+        const email = line.slice(0, first).trim(), pw = line.slice(first + 3).trim();
+        if (isEmailish(email) && pw){ rows.push({email, password:pw, line:n}); return; }
+        bad.push(n); return;
+      }
       const a = line.lastIndexOf(":::"), app = line.slice(a + 3).trim(), rest = line.slice(0, a);
       const b = rest.lastIndexOf(":::"), c = rest.indexOf(":::");
       if (b > 0 && c > 0 && c < b){
