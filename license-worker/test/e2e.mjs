@@ -415,6 +415,27 @@ async function signIn(r, code, extra = "", { accept = true } = {}) {
   return { loc, state, ...await passTerms(state, await fetchAgain(`${BASE}/discord/callback?state=${encodeURIComponent(state)}${code ? "&code=" + code : ""}${extra}`, { redirect: "manual" }), accept) };
 }
 const admin = (path, body) => fetch(BASE + path, { method: body ? "POST" : "GET", headers: { authorization: "Bearer test-admin-token", "content-type": "application/json" }, body: body && JSON.stringify(body) });
+// ctx.waitUntil runs a webhook post — and the UPDATE that records its message id — in the background on the real workerd
+// runtime, which can't be flushed, so a fixed sleep before asserting on webhookPosts/webhookEdits races it. These poll an
+// observable side effect instead (no change to the worker).
+const waitFor = async (fn, label = "a condition", { timeout = 10000, interval = 20 } = {}) => {
+  const end = Date.now() + timeout;
+  for (;;) {
+    const v = await fn();
+    if (v) return v;
+    if (Date.now() >= end) throw new Error("timed out waiting for " + label);
+    await new Promise((ok) => setTimeout(ok, interval));
+  }
+};
+// Wait until a webhook post past `before` has landed, and return the first new one.
+const waitPost = async (before, label = "a webhook post") => { await waitFor(() => webhookPosts.length > before, label); return webhookPosts[before]; };
+const waitEdit = (match, label = "a webhook edit") => waitFor(() => webhookEdits.find((e) => match.test(e.content)), label);
+// Wait until the offered collecting key's row has its webhook_message_id recorded, so a re-offer dedups deterministically
+// instead of racing the background UPDATE (submitKeyPost re-posts while that id is null).
+const waitKeyPosted = (pub) => waitFor(async () => {
+  const d = await (await admin("/admin/submissions")).json();
+  return (d.keys || []).some((k) => k.pub === pub && k.webhook_message_id);
+}, "the collecting key's webhook_message_id");
 // Slot CSVs reach the channel with number cells (and any cell starting with = + - @) as ="…" Excel text.
 // csvRows parses a CSV; asShown parses one and reads each ="…" cell (parts joined with &) as Excel shows it.
 function csvRows(text) {
@@ -1669,27 +1690,28 @@ try {
     const k = await newCollectKey();
     webhookFail.push(500);
     assert.equal((await (await slots("/submit/key", frankKey, { pub: k.pub })).json()).status, "pending");
-    await new Promise((ok) => setTimeout(ok, 400));
+    await waitFor(() => webhookFail.length === 0, "the first post attempt to fail");   // the 500 was consumed, so no message id was recorded
     const before = webhookPosts.length;
     assert.equal((await (await slots("/submit/key", frankKey, { pub: k.pub })).json()).status, "pending");
-    await new Promise((ok) => setTimeout(ok, 400));
+    const m = await waitPost(before, "the re-offered key's post");
     assert.equal(webhookPosts.length, before + 1);
-    await keyPost(keyLink(webhookPosts.at(-1).content), "deny");
+    await keyPost(keyLink(m.content), "deny");
   });
   await test("an offered key is posted to the channel with its key ID, and isn't used yet", async () => {
     const before = webhookPosts.length;
     const r = await (await slots("/submit/key", GH_KEY, { pub: ownerKey.pub, name: "Owner" })).json();
     assert.deepEqual(r, { status: "pending", keyId: ownerKey.keyId });
-    await new Promise((ok) => setTimeout(ok, 400));
+    const m = (await waitPost(before, "the offered key's post")).content;
     assert.equal(webhookPosts.length, before + 1);
-    const m = webhookPosts.at(-1).content;
     assert.match(m, new RegExp("with key " + ownerKey.keyId)); assert.match(m, /Only confirm if the key ID and fingerprint on the review page match your own FAFO/);
     ownerLink = keyLink(m); assert.ok(ownerLink);
     assert.equal((await getJson("/submit/key")).pub, null);
     assert.equal((await getJson("/submit/key?pub=" + ownerKey.pub)).mine, "pending");
+    // Offering again dedups without re-posting only once the first post's message id is recorded; wait for that, and then the
+    // no-post branch queues no ctx.waitUntil, so the count can be checked straight away with no sleep.
+    await waitKeyPosted(ownerKey.pub);
     const again = await (await slots("/submit/key", GH_KEY, { pub: ownerKey.pub })).json();
     assert.equal(again.status, "pending");
-    await new Promise((ok) => setTimeout(ok, 300));
     assert.equal(webhookPosts.length, before + 1, "not posted twice");
   });
   await test("the key review page needs its token and changes nothing by itself", async () => {
@@ -1703,8 +1725,7 @@ try {
     assert.match(await (await keyPost(ownerLink, "confirm")).text(), /Confirmed/);
     assert.deepEqual(await getJson("/submit/key"), { pub: ownerKey.pub, keyId: ownerKey.keyId, fingerprint: ownerKey.fingerprint });
     assert.equal((await getJson("/submit/key?pub=" + ownerKey.pub)).mine, "active");
-    await new Promise((ok) => setTimeout(ok, 300));
-    assert.match(webhookEdits.at(-1).content, /Submissions now arrive here/);
+    assert.match((await waitEdit(/Submissions now arrive here/, "the confirm edit")).content, /Submissions now arrive here/);
     assert.equal((await (await slots("/submit/key", GH_KEY, { pub: ownerKey.pub })).json()).status, "active");
   });
   let code;
@@ -1748,15 +1769,14 @@ try {
     assert.equal(webhookPosts.length, before + 1);
   });
   await test("a new key replaces the old one once confirmed", async () => {
+    const before = webhookPosts.length;
     await slots("/submit/key", frankKey, { pub: otherKey.pub });
-    await new Promise((ok) => setTimeout(ok, 400));
-    const link = keyLink(webhookPosts.at(-1).content);
+    const link = keyLink((await waitPost(before, "the replacing key's post")).content);
     assert.equal((await getJson("/submit/key")).keyId, ownerKey.keyId, "old key stays until confirmed");
     await keyPost(link, "confirm");
     assert.equal((await getJson("/submit/key")).keyId, otherKey.keyId);
     assert.equal((await getJson("/submit/key?pub=" + ownerKey.pub)).mine, "replaced");
-    await new Promise((ok) => setTimeout(ok, 300));
-    assert.ok(webhookEdits.some((e) => /replaced by a newer one/.test(e.content)));
+    await waitEdit(/replaced by a newer one/, "the replaced-key edit");
     await keyPost(ownerLink, "confirm");
     assert.equal((await getJson("/submit/key")).keyId, ownerKey.keyId, "the owner can switch back");
   });
@@ -5861,7 +5881,7 @@ try {
     const before = webhookPosts.length;
     const r = await (await slots("/submit/key", bobKey, { pub: mkPub, name: "Owner" })).json();
     assert.equal(r.status, "pending");
-    mkLink = keyLink(webhookPosts.slice(before).at(-1).content);
+    mkLink = keyLink((await waitPost(before, "the master-list key's post")).content);
     assert.match(await (await keyPost(mkLink, "confirm")).text(), /Confirmed/);
     assert.equal((await getJson("/submit/key")).pub, mkPub);
     const st = await mkStatus();
@@ -6369,7 +6389,7 @@ try {
     const nk = await newCollectKey();
     const before = webhookPosts.length;
     await slots("/submit/key", bobKey, { pub: nk.pub, name: "Owner" });
-    await keyPost(keyLink(webhookPosts.slice(before).at(-1).content), "confirm");
+    await keyPost(keyLink((await waitPost(before, "the new master-list key's post")).content), "confirm");
     const f = await mkFeed();
     assert.equal(f.pub, nk.pub);
     assert.ok(!f.items.some((x) => x.id === s.d.id), "made for the old key");
@@ -6381,7 +6401,7 @@ try {
     // Back to the key above, for the tests after.
     const b2 = webhookPosts.length;
     await slots("/submit/key", bobKey, { pub: mkPub, name: "Owner" });
-    await keyPost(keyLink(webhookPosts.slice(b2).at(-1).content), "confirm");
+    await keyPost(keyLink((await waitPost(b2, "the master-list key's post again")).content), "confirm");
     assert.equal((await getJson("/submit/key")).pub, mkPub);
   });
 
