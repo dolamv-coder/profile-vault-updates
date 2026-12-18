@@ -7572,14 +7572,6 @@ function parseAccountLines(text){
     // Costco's logins file in the seller's channel (2026-11-19): email:::password:::imap email:::app password, the last two
     // empty for a slot with no inbox. Read from both ends, so a password with a colon (or :::) stays whole.
     if (line.includes(":::") && isEmailish(line.slice(0, line.indexOf(":::")).trim())){
-      const first = line.indexOf(":::");
-      // Exactly one ":::" — email:::password with no inbox (Costco's no-inbox line, 1.9.177). A password with a single
-      // colon is fine here; one that itself contains ":::" looks like more fields, so it still needs the CSV form.
-      if (line.lastIndexOf(":::") === first){
-        const email = line.slice(0, first).trim(), pw = line.slice(first + 3).trim();
-        if (isEmailish(email) && pw){ rows.push({email, password:pw, line:n}); return; }
-        bad.push(n); return;
-      }
       const a = line.lastIndexOf(":::"), app = line.slice(a + 3).trim(), rest = line.slice(0, a);
       const b = rest.lastIndexOf(":::"), c = rest.indexOf(":::");
       if (b > 0 && c > 0 && c < b){
@@ -7612,6 +7604,13 @@ function parseAccountLines(text){
     // part missing or mistyped is reported, not saved with the rest as its password.
     // A password that contains a colon needs the CSV form.
     if (parts.length === 2 && isEmailish(parts[0]) && parts[1].trim()){ rows.push({email:parts[0].trim(), password:parts[1].trim(), line:n}); return; }
+    // email:::password with no inbox (Costco's no-inbox line, 1.9.177): exactly one ":::", read only here — after the older
+    // email:::pw:imap:app form (its single colons caught by the split above) has had its chance. A password with a single
+    // colon is fine; one that itself contains ":::" looks like more fields and still needs the CSV form.
+    if (line.includes(":::") && line.indexOf(":::") === line.lastIndexOf(":::")){
+      const i3 = line.indexOf(":::"), em = line.slice(0, i3).trim(), pw = line.slice(i3 + 3).trim();
+      if (isEmailish(em) && pw){ rows.push({email:em, password:pw, line:n}); return; }
+    }
     bad.push(n);
   });
   return {rows, bad};
@@ -10509,7 +10508,7 @@ function openSettings(){
         const msg = $("#st-dc-msg", dc), old = $("#st-dc-go", dc); if (old) old.remove();
         if (!d){ msg.textContent = "Couldn't reach the license server. Check your connection, then open Settings again."; return; }
         if (d.pub === mine){
-          msg.innerHTML = `Version 1.9.52 and later send submitted slots to your Discord channel as files you open directly: an AYCD profile list and a Shikari CSV for each store (for Costco, a Stellar profile list and a Hayha file in their place), named after the person who sent them, and its logins in a separate file (none for Pokémon Center; Costco's as email:::password:::imap email:::app password), then, from 1.9.147, the inbox access (email:app password) for its slots on the sender's own accounts (Costco's is on its logins' lines instead). Each batch has a link to approve or decline it: the sender's FAFO shows those slots as Pending approval until you do, then Success or Declined. People still on an older version send a file encrypted for key ID <strong>${esc(id)}</strong>, which only this vault can open: download it, then drop it into <strong>Import</strong>.`;
+          msg.innerHTML = `Version 1.9.52 and later send submitted slots to your Discord channel as files you open directly: an AYCD profile list and a Shikari CSV for each store (for Costco, a Stellar profile list and a Hayha file in their place), named after the person who sent them, and its logins in a separate file (none for Pokémon Center; Costco's as email:::password:::imap email:::app password, or email:::password with no inbox), then, from 1.9.147, the inbox access (email:app password) for its slots on the sender's own accounts (Costco's is on its logins' lines instead). Each batch has a link to approve or decline it: the sender's FAFO shows those slots as Pending approval until you do, then Success or Declined. People still on an older version send a file encrypted for key ID <strong>${esc(id)}</strong>, which only this vault can open: download it, then drop it into <strong>Import</strong>.`;
           SELLER = {pub:mine, keyId:id}; return;
         }
         const other = d.pub ? ` Right now they're encrypted for a different key, ID <strong>${esc(d.keyId)}</strong>.` : "";
@@ -12091,7 +12090,7 @@ function renderLogins(){
   const inboxBlock = inboxes.length ? `<h2 class="sub-title">Inboxes</h2><p class="view-sub" style="margin:-6px 0 12px">Saved IMAP inboxes. One inbox can serve several store logins.${imapOwnFafo() ? " Its email and app password go " + OWN_COSTCO_IMAP("its") + "." : " Your seller gets an inbox's email and app password with the slots you submit on its accounts, so they can follow your orders."} The light by each one is its last check: green signed in, red couldn't sign in, gray not checked yet.${DESK ? " The desktop app checks it each time it syncs, and Test checks it now." : inboxTestOn() ? " Test signs in from FAFO's server." : ""} Your other devices see it too when your vault syncs.</p>${webNote}
     <div class="grid">${inboxes.map(inboxCardHTML).join("")}</div>` : "";
   let body;
-  if (!S.logins.length) body = `<div class="empty"><h2>No store logins yet</h2><p>Save your Target, Pokémon Center and Costco accounts, with the inbox each one gets sign-in codes at. Then link them to profiles.</p><div style="display:flex;gap:8px;justify-content:center;flex-wrap:wrap"><button class="btn" data-act="import-accounts">${ic("imp")}Import accounts</button><button class="btn btn-primary" data-act="new-login">${ic("plus")}Add store login</button></div></div>${inboxBlock}`;
+  if (!S.logins.length) body = `<div class="empty"><h2>No store logins yet</h2><p>Save your Target, Pokémon Center and Costco accounts, with the inbox each one gets sign-in codes at (optional for Target and Costco). Then link them to profiles.</p><div style="display:flex;gap:8px;justify-content:center;flex-wrap:wrap"><button class="btn" data-act="import-accounts">${ic("imp")}Import accounts</button><button class="btn btn-primary" data-act="new-login">${ic("plus")}Add store login</button></div></div>${inboxBlock}`;
   else if (!logins.length && UI.loginFilter) body = `<div class="empty"><h2>${UI.loginFilter === "need" ? "No logins here need an inbox" : "No logins here can't sign in"}</h2><p>${showAll}</p></div>${inboxBlock}`;
   else if (!logins.length && !q && gname) body = `<div class="empty"><h2>No logins in this group yet</h2><p>Edit a login and pick this group, or select logins and use <strong>Move to group</strong>.</p></div>`;
   else if (!logins.length && !inboxes.length) body = `<div class="empty"><h2>No logins match "${esc(UI.q)}"</h2><p>Search by store, label, email, group or profile name.</p></div>`;
@@ -25520,7 +25519,7 @@ function guideState(){
     body:`<p>Go to <strong>Profiles</strong> and press <strong>New profile</strong>. Pick <strong>Target</strong>, <strong>Pokémon Center</strong> or <strong>Costco</strong>, then fill in the profile name, phone, shipping address and your card, and press <strong>Save profile</strong>.</p>
       <p><strong>How it checks out:</strong> pick one under "How this store checks out". Costco is always your own account.</p>
       <ul><li><strong>Use Assigned Account</strong> (easiest; Target and Pokémon Center only): your seller gives you the account. You don't add a login, an email or an inbox. You won't have access to that account's email; you'll see your order updates here in FAFO.</li>
-      <li><strong>Your own account</strong> (Target or Costco: Store login; Pokémon Center: Own email): your seller needs that email's IMAP access (the email and its app password) to follow your orders. FAFO sends it to your seller with your slots when you submit, so save that email's inbox in FAFO with its app password: on the store login, or on Store logins with Add inbox. At Target it's optional: Target doesn't need an inbox to check out.</li></ul>`,
+      <li><strong>Your own account</strong> (Target or Costco: Store login; Pokémon Center: Own email): your seller needs that email's IMAP access (the email and its app password) to follow your orders. FAFO sends it to your seller with your slots when you submit, so save that email's inbox in FAFO with its app password: on the store login, or on Store logins with Add inbox. At Target and Costco it's optional: neither needs an inbox to check out.</li></ul>`,
     acts:go("make", "Make a profile") + `<button type="button" class="btn btn-sm" data-act="import">Import profiles</button>`});
   steps.push({id:"ready", title:"Check it's Ready to submit", done:ready,
     body:fix ? `<p><strong>${esc(fix.name || "Your profile")}</strong> isn't ready yet: ${esc(profileIssueWords(profileProblems(fix)).label)}. Open it, fix what's marked, and save. Profiles show <strong>Ready to submit</strong> when they're good to go.</p>`

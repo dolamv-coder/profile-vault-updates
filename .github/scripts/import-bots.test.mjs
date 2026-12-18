@@ -288,13 +288,15 @@ try {
       { email: "sam.c4@example.com", password: "pw:::with:::triples", imapEmail: "other.inbox@example.com", imapPassword: "app-pw", line: 4 },
       { email: "sam.c5@example.com", password: "ends-in-colon:", imapEmail: "other.inbox@example.com", imapPassword: "app-pw", line: 5 },
       { email: "sam.c6@example.com", password: "ends-in-colon:", line: 6 },
+      // Two fields, no inbox (email:::password) now imports as a login with no inbox (Costco optional, 1.9.177).
+      { email: "sam.c10@example.com", password: "Pw", line: 10 },
       { email: "plain@example.com", password: "Pw-Plain", line: 12 },
       { email: "four@example.com", password: "Pw4", imapEmail: "four.inbox@gmail.com", imapPassword: "app4", line: 13 },
       { email: "csv@example.com", password: "Pw:::csv", line: 14 },
       // An older form's line whose password starts with "::" (fewer than four ::: fields) reads as before (the review of 1.9.170).
       { email: "older@example.com", password: "::pw", imapEmail: "older.inbox@gmail.com", imapPassword: "app5", line: 15 },
     ]);
-    assert.deepEqual(r.bad, [7, 8, 9, 10, 11], "an inbox without its app password, an app password without its inbox, an inbox that isn't an email, two fields, no password");
+    assert.deepEqual(r.bad, [7, 8, 9, 11], "an inbox without its app password, an app password without its inbox, an inbox that isn't an email, no password (two fields email:::password now import, 1.9.177)");
   });
 
   await test("Import accounts saves Costco's logins with their inboxes and links them to the Costco profiles by email", async () => {
