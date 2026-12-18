@@ -210,6 +210,23 @@ try {
     assert.equal(await page.$eval(LAYER + "#ba-lines", (e) => e.value), "drop1@example.com:::Pw::::::\ndrop2@example.com:::Pw2::::::");
   });
 
+  await test("pasting an email:::password line (no imap) is read as a login with no inbox (1.9.177)", async () => {
+    await openAccounts();
+    await page.click(LAYER + '#ba-pills [data-pick="costco"]');
+    await page.fill(LAYER + "#ba-lines", "sample.costco@example.com:::Sample-Pw-1");
+    await page.$eval(LAYER + "#ba-lines", (e) => e.dispatchEvent(new Event("change", { bubbles: true })));
+    await page.waitForFunction((s) => /1 account ready/.test(document.querySelector(s + "#ba-sum").textContent), LAYER);
+    assert.doesNotMatch(await text(LAYER + "#ba-sum"), /couldn't be read/);
+    assert.match(await text(LAYER + "#ba-sum"), /0 with an inbox/);
+    await page.click(LAYER + "#ba-go");
+    await page.waitForFunction(() => !document.querySelector("#layers .layer.is-open"));
+    const got = await ev(() => {
+      const S = window.__t.S, l = S.logins.find((x) => x.email === "sample.costco@example.com" && x.store === "costco");
+      return l ? [l.password, l.inboxId] : "not saved";
+    });
+    assert.deepEqual(got, ["Sample-Pw-1", null], "saved as a Costco login with no inbox");
+  });
+
   assert.deepEqual(errors, [], "no errors on the page");
   console.log(`\n${passed} passed`);
 } finally {

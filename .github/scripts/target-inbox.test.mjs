@@ -127,7 +127,7 @@ const loginOf = (email) => ev((email) => { const l = window.__t.S.logins.find((x
 const inboxCount = () => ev(() => window.__t.S.inboxes.length);
 
 const TARGET_LINE = "Target doesn't need one: leave the app password empty to save this login without an inbox. Add it if you want the FAFO desktop app to pull this account's orders from its emails, and your seller to get its inbox access with your slots.";
-const COSTCO_LINE = "Where this account's sign-in codes and order emails arrive. Costco sends a sign-in code to it, so every Costco login needs one.";
+const COSTCO_LINE = "Costco doesn't need one: leave the app password empty to save this login without an inbox. Add it if you want the FAFO desktop app to pull this account's orders from its emails, and your seller to get its inbox access with your slots.";
 const PC_LINE = "Where this account's sign-in codes and order emails arrive. The FAFO desktop app reads it to add the account's orders, so every Pokémon Center login needs one.";
 const NEED_PW = "Enter this inbox's app password, or tick Use a saved inbox. Not sure how? Press Set it up step by step.";
 // From 1.9.159 Costco's logins file has each login's inbox on its line (email:::password:::imap email:::app password, fmt
@@ -181,11 +181,12 @@ try {
       assert.equal(l[3], "optional for Target");
       assert.deepEqual(l.slice(4), ["Add inbox", `Add an inbox to ${id === "lt-none" ? "t.none" : "t.gone"}@example.com`]);
     }
-    // Costco's still needs one: Needs an inbox, Set up inbox.
+    // Costco's is optional now too (1.9.177): No inbox, optional for Costco, Add inbox.
     const c = await inboxLine("lc-none");
-    assert.deepEqual(c.slice(0, 2), ["Needs an inbox", "gray"]);
-    assert.equal(c[3], "", "no optional words");
-    assert.deepEqual(c.slice(4), ["Set up inbox", "Set up inbox for c.none@example.com"]);
+    assert.deepEqual(c.slice(0, 2), ["No inbox", "gray"]);
+    assert.equal(c[2], "This Costco login has no inbox, which Costco doesn't need. Add one if you want the FAFO desktop app to pull its orders from its emails, and your seller to get its inbox access with your slots.");
+    assert.equal(c[3], "optional for Costco");
+    assert.deepEqual(c.slice(4), ["Add inbox", "Add an inbox to c.none@example.com"]);
     // A Target login with an inbox: its light, as before.
     assert.deepEqual((await inboxLine("lt-ibx")).slice(0, 2), ["Not checked yet", "gray"]);
   });
@@ -194,7 +195,7 @@ try {
       await layout(v);
       const l = await inboxLine("lt-none");
       assert.deepEqual([l[0], l[1], l[3], l[4]], ["No inbox", "gray", "", "Add inbox"], v);
-      assert.deepEqual((await inboxLine("lc-none")).slice(0, 2), ["Needs an inbox", "gray"], v);
+      assert.deepEqual((await inboxLine("lc-none")).slice(0, 2), ["No inbox", "gray"], v);
     }
     await layout("comfortable");
   });
@@ -208,27 +209,20 @@ try {
     await page.click(`${P} [data-close]`);
     await closed();
   });
-  await test("the counts add up to Logins with No inbox, Target; the warning and Need an inbox leave Target out", async () => {
-    assert.equal(await kpis(), "Logins 6 | Inbox OK 0 | Not checked yet 3 | Need an inbox 1 | No inbox, Target 2 | Inboxes 2");
+  await test("the counts add up to Logins with No inbox (Target and Costco, both optional); no Need an inbox and no warning", async () => {
+    // lc-none (Costco) is optional now (1.9.177), so No inbox counts it (3), nothing Needs an inbox, and the KPI/warning are gone.
+    assert.equal(await kpis(), "Logins 6 | Inbox OK 0 | Not checked yet 3 | No inbox 3 | Inboxes 2");
     assert.equal(await page.$('#main .p-kpis [data-act="login-filter"][data-id="opt"]'), null, "not a filter");
-    assert.equal(await text("#l-need-note"), "1 store login still needs an inbox. Without one, your bot can't read the sign-in code to log into the account, so 1 profile may not get pulled. Show them");
-    await page.click('#main .p-kpis [data-act="login-filter"][data-id="need"]');
-    await page.waitForSelector('#main .p-kpis [data-id="need"][aria-pressed="true"]');
-    assert.deepEqual(await visibleEmails(), ["c.none@example.com"]);
-    await page.click('#main .p-kpis [data-act="login-filter"][data-id="need"]');
-    await page.waitForSelector('#main .p-kpis [data-id="need"][aria-pressed="false"]');
+    assert.equal(await page.$('#main .p-kpis [data-act="login-filter"][data-id="need"]'), null, "no Need an inbox KPI/filter now");
+    assert.equal(await page.$("#l-need-note"), null, "no warning: nothing needs an inbox");
     assert.equal((await visibleEmails()).length, 6);
   });
-  await test("the sidebar's and the phone tab's light: on while the Costco login needs one, off when only Target logins have none", async () => {
-    assert.deepEqual(await navLogins(), { n: "1 store login needs an inbox: 6", light: true });
-    assert.match(await page.$eval('#mnav [data-id="logins"]', (b) => b.innerHTML), /lt lt-bad/);
-    await ev(() => { const T = window.__t; T.S.logins.find((l) => l.id === "lc-none").inboxId = "ib1"; T.persist(); T.render(); });
+  await test("the sidebar's and the phone tab's light: off now that no login needs an inbox (Target and Costco are optional)", async () => {
     assert.deepEqual(await navLogins(), { n: "6", light: false });
     assert.doesNotMatch(await page.$eval('#mnav [data-id="logins"]', (b) => b.innerHTML), /lt-bad/);
     assert.equal(await page.$("#l-need-note"), null, "no warning");
-    assert.equal(await kpis(), "Logins 6 | Inbox OK 0 | Not checked yet 4 | No inbox, Target 2 | Inboxes 2");
     assert.equal(await page.$('#main .p-kpis [data-act="login-filter"][data-id="need"]'), null);
-    await ev(() => { const T = window.__t; T.S.logins.find((l) => l.id === "lc-none").inboxId = null; T.persist(); T.render(); });
+    // A no-inbox Pokémon Center login would still turn it on; Target and Costco no longer do.
   });
 
   // ======================== The store login editor ========================
@@ -247,36 +241,32 @@ try {
     await until(async () => (await ev(() => window.__toasts.slice())).includes("Login added"), "the toast");
     assert.deepEqual((await inboxLine(l.id)).slice(0, 4).filter((x, i) => i !== 2), ["No inbox", "gray", "optional for Target"]);
   });
-  await test("at Costco and Pokémon Center the inbox is required, as in 1.9.157; the tag and line follow the store pills", async () => {
-    await newLogin("sam.c2.sample@gmail.com", "costco");
-    assert.deepEqual(await editor(), { tag: "", line: COSTCO_LINE, errs: [] });
+  await test("at Pokémon Center the inbox is required; Costco is optional now (1.9.177), like Target; the tag and line follow the store pills", async () => {
+    await newLogin("sam.pc2.sample@gmail.com", "pokemoncenter");
+    // Pokémon Center still requires an inbox.
+    assert.deepEqual([(await editor()).tag, (await editor()).line], ["", PC_LINE]);
     await page.click("#layers #l-save");
     await page.waitForFunction(() => /app password/.test((document.querySelector('#layers [data-field="i_password"] .err') || {}).textContent || ""));
     assert.deepEqual((await editor()).errs, [NEED_PW]);
-    assert.equal(await loginOf("sam.c2.sample@gmail.com"), null, "not saved");
+    assert.equal(await loginOf("sam.pc2.sample@gmail.com"), null, "not saved");
     // With no inbox email either: add one.
     await page.fill('#layers [name="i_email"]', "");
     await page.click("#layers #l-save");
     await page.waitForFunction(() => /Add the inbox/.test((document.querySelector('#layers [data-field="i_email"] .err') || {}).textContent || ""));
     assert.equal((await editor()).errs[0], "Add the inbox this account's emails go to. Not sure how? Press Set it up step by step.");
-    await page.fill('#layers [name="i_email"]', "sam.c2.sample@gmail.com");
-    // Pokémon Center: its own line, and the same error.
-    await page.click(`${P} #l-pills .spick[data-pick="pokemoncenter"]`);
-    assert.deepEqual([(await editor()).tag, (await editor()).line], ["", PC_LINE]);
-    await page.click("#layers #l-save");
-    await page.waitForFunction(() => /app password/.test((document.querySelector('#layers [data-field="i_password"] .err') || {}).textContent || ""));
-    assert.equal(await loginOf("sam.c2.sample@gmail.com"), null, "not saved");
-    // Target: the tag and its line, and the errors go; Save saves it with no inbox.
+    // Costco: optional now — its own tag and line, and no error.
+    await page.click(`${P} #l-pills .spick[data-pick="costco"]`);
+    assert.deepEqual(await editor(), { tag: "Optional for Costco", line: COSTCO_LINE, errs: [] });
+    // Target: optional too.
     await page.click(`${P} #l-pills .spick[data-pick="target"]`);
     assert.deepEqual(await editor(), { tag: "Optional for Target", line: TARGET_LINE, errs: [] });
-    // Back to Costco: required again.
+    // Back to Costco and Save with no inbox: saved with no inbox and no error.
     await page.click(`${P} #l-pills .spick[data-pick="costco"]`);
-    assert.deepEqual([(await editor()).tag, (await editor()).line], ["", COSTCO_LINE]);
-    await page.click(`${P} #l-pills .spick[data-pick="target"]`);
+    assert.deepEqual([(await editor()).tag, (await editor()).line], ["Optional for Costco", COSTCO_LINE]);
     await page.click("#layers #l-save");
     await closed();
-    const l = await loginOf("sam.c2.sample@gmail.com");
-    assert.deepEqual([l.store, l.inboxId], ["target", null]);
+    const l = await loginOf("sam.pc2.sample@gmail.com");
+    assert.deepEqual([l.store, l.inboxId], ["costco", null]);
   });
   await test("a password typed at Target means an inbox: checked as before, then saved and linked", async () => {
     const n = await inboxCount();
@@ -372,19 +362,19 @@ try {
     assert.equal(W.subs.length, n + 1);
     return W.subs.at(-1);
   };
-  await test("Submit's window: no warning for Target slots with no inbox or no app password; a Costco one still warned; a Target slot waiting for its login still counted", async () => {
+  await test("Submit's window: no warning for Target or Costco slots with no inbox or no app password (both optional); a Target slot waiting for its login still counted", async () => {
     await ev(() => window.__t.refreshSlotAllow(true));
     const said = await openSubmit([["t1", "target"], ["t2", "target"], ["t3", "target"], ["t4", "target"], ["tw", "target"], ["c1", "costco"]]);
     assert.equal(said.ok, "Your inbox access for 1 of these slots (each inbox's email and app password) goes to your seller with it, so they can follow your orders.");
-    assert.equal(said.miss, "1 slot has no inbox app password saved in FAFO (Costco: Sam C1), so your seller can't follow its orders: add it in Store logins.");
+    assert.equal(said.miss, "", "Costco's inbox is optional now (1.9.177), so a no-inbox Costco slot isn't warned");
     assert.equal(said.nologin, "1 slot has no store login linked (Target: Sam TW), so your seller gets no login or inbox access for it: link its store login in Store logins.");
     // What the channel gets: Costco's go as Stellar (AYCD before 1.9.169) and Hayha (the license worker makes both).
     assert.equal(said.files, `Goes to the seller's private Discord channel: an AYCD profile list and a Shikari CSV for each store (for Costco, ${CO_JSON === "Stellar" ? "a Stellar profile list and a Hayha file in their place" : "a Hayha file in place of the Shikari CSV"}), and its logins in a separate file (none for Pokémon Center). Your slots show Pending approval here until the seller approves or declines them.`);
     // The inbox a Target login has still goes with its slot; none for the others.
     const b = await send();
     assert.deepEqual(b.files.filter((f) => f.kind === "imap").map((f) => [f.storeKey, f.text]), [["target", "saved.sample@gmail.com:abcdefghijklmnop"]]);
-    // Target's logins as before; Costco's from 1.9.159 with empty inbox fields, as Sam C1's login has none.
-    assert.deepEqual(loginsOf(b), [["Costco", FOUR ? "imap4" : undefined, FOUR ? "c.none@example.com:::Store-Pw-Sample::::::" : "c.none@example.com:Store-Pw-Sample"],
+    // Target's logins as before; Costco's with no inbox is the two-field email:::password (1.9.177), as Sam C1's login has none.
+    assert.deepEqual(loginsOf(b), [["Costco", FOUR ? "imap4" : undefined, FOUR ? "c.none@example.com:::Store-Pw-Sample" : "c.none@example.com:Store-Pw-Sample"],
       ["Target", undefined, "t.none@example.com:Store-Pw-Sample\r\nt.ibx@example.com:Store-Pw-Sample\r\nt.gone@example.com:Store-Pw-Sample\r\nnopw.sample@example.com:Store-Pw-Sample"]]);
   });
   await test("only Target slots with no inbox: nothing about inboxes, and the channel gets AYCD and Shikari files", async () => {
@@ -395,7 +385,7 @@ try {
     const b = await send();
     assert.deepEqual(b.files.filter((f) => f.kind === "imap"), []);
   });
-  await test("only Costco slots: one store's warning without its name, and the channel gets Stellar (AYCD before 1.9.169) and Hayha files", async () => {
+  await test("only Costco slots: no inbox warning (optional now, 1.9.177), and the channel gets Stellar (AYCD before 1.9.169) and Hayha files", async () => {
     await ev(() => {
       const S = window.__t.S;
       S.addresses.push({ id: "ac2", first: "Sam", last: "Sample", line1: "2 Sample St", city: "Austin", state: "TX", zip: "78701", country: "US" });
@@ -403,16 +393,16 @@ try {
       window.__t.persist();
     });
     const said = await openSubmit([["c1", "costco"], ["c2", "costco"]]);
-    assert.equal(said.miss, "2 slots have no inbox app password saved in FAFO (Sam C1, Sam C2), so your seller can't follow those orders: add it in Store logins.");
+    assert.equal(said.miss, "", "Costco's inbox is optional now (1.9.177): no warning for no-inbox Costco slots");
     assert.ok(said.files.startsWith(`Goes to the seller's private Discord channel: ${CO_LIST} and a Hayha file for Costco, and its logins`), said.files);
     await page.click(`${P} [data-close]`);
     await closed();
     // The panel's line too.
     assert.ok((await text("#main .sub-act")).includes(`Going straight to the seller's Discord channel as AYCD and Shikari files (${CO_JSON} and Hayha for Costco).`), await text("#main .sub-act"));
   });
-  await test("a Target login saved with no inbox never sends the inbox saved for its mailbox; a Costco login with none linked, or linked to one that's gone, still does", async () => {
-    // The review of 1.9.158: a Target login on a +tag of a saved inbox's mailbox, with Use a saved inbox (ticked for it)
-    // unticked and no app password, is saved with no inbox and shows No inbox, so none goes with its slots.
+  await test("a Target or Costco login saved with no inbox (or linked to one that's gone) never sends the inbox saved for its mailbox (both optional, 1.9.177)", async () => {
+    // The review of 1.9.158 (Target), now Costco too (1.9.177): a login on a +tag of a saved inbox's mailbox, with Use a saved
+    // inbox unticked and no app password, is saved with no inbox and shows No inbox, so none goes with its slots.
     await toLogins();
     await newLogin("saved.sample+t7@gmail.com");
     assert.equal(await page.$eval('#layers [name="useSaved"]', (e) => e.checked), true, "ticked for it");
@@ -428,8 +418,8 @@ try {
       S.inboxes.push({ id: "ib-fb", email: "fb.sample@example.com", password: "Sample-Fb-Pw", provider: "custom", host: "imap.example.com", port: "993" },
         { id: "ib-fb2", email: "fb2.sample@example.com", password: "Sample-Fb2-Pw", provider: "custom", host: "imap.example.com", port: "993" });
       const L = (id, store, email, inboxId) => ({ id, store, storeName: "", label: "", email, password: "Store-Pw-Sample", inboxId, groupId: null });
-      // Each on a +tag of a saved inbox's mailbox: at Target, one linked to an inbox that's gone; at Costco, whose logins need
-      // an inbox, one with none linked and one linked to an inbox that's gone, which still send the one saved for it (1.9.147).
+      // Each on a +tag of a saved inbox's mailbox: at Target and, from 1.9.177, at Costco, a login with none linked and one
+      // linked to an inbox that's gone no longer fall back to the one saved for the mailbox — their inbox is optional.
       S.logins.push(L("lt-fbgone", "target", "fb.sample+t9@example.com", "ib-deleted"), L("lc-fb", "costco", "fb.sample+c8@example.com", null),
         L("lc-fb2", "costco", "fb2.sample+c9@example.com", "ib-deleted"));
       const add = (id, name, e) => {
@@ -443,18 +433,20 @@ try {
       T.persist(); T.render();
     }, l.id);
     const said = await openSubmit([["t7", "target"], ["t9", "target"], ["c8", "costco"], ["c9", "costco"]]);
-    assert.deepEqual([said.ok, said.miss, said.nologin], ["Your inbox access for 2 of these slots (each inbox's email and app password) goes to your seller with them, so they can follow your orders.", "", ""]);
+    assert.deepEqual([said.ok, said.miss, said.nologin], ["", "", ""], "all optional, none falls back to a mailbox inbox");
     const b = await send();
-    // From 1.9.159 Costco's go on its logins' lines (the inbox's address without the login's +tag), with no imap file.
-    assert.deepEqual(b.files.filter((f) => f.kind === "imap").map((f) => [f.storeKey, f.text]), FOUR ? [] : [["costco", "fb.sample@example.com:Sample-Fb-Pw\r\nfb2.sample@example.com:Sample-Fb2-Pw"]]);
-    assert.ok(!JSON.stringify(b.files.filter((f) => f.kind === "imap")).includes("saved.sample"), "not the inbox saved for the Target login's mailbox");
-    assert.deepEqual(loginsOf(b), [["Costco", FOUR ? "imap4" : undefined, FOUR ? "fb.sample+c8@example.com:::Store-Pw-Sample:::fb.sample@example.com:::Sample-Fb-Pw\r\nfb2.sample+c9@example.com:::Store-Pw-Sample:::fb2.sample@example.com:::Sample-Fb2-Pw"
+    // No inbox goes for any of them: no imap file, and the saved mailbox inboxes never appear in any file.
+    assert.deepEqual(b.files.filter((f) => f.kind === "imap"), []);
+    assert.ok(!JSON.stringify(b.files).includes("fb.sample@example.com") && !JSON.stringify(b.files).includes("fb2.sample@example.com"),
+      "not the inbox saved for the logins' mailboxes");
+    // Costco's logins are the two-field email:::password (1.9.177), with no inbox; Target's as before.
+    assert.deepEqual(loginsOf(b), [["Costco", FOUR ? "imap4" : undefined, FOUR ? "fb.sample+c8@example.com:::Store-Pw-Sample\r\nfb2.sample+c9@example.com:::Store-Pw-Sample"
         : "fb.sample+c8@example.com:Store-Pw-Sample\r\nfb2.sample+c9@example.com:Store-Pw-Sample"],
       ["Target", undefined, "saved.sample+t7@gmail.com:Store-Pw-Sample\r\nfb.sample+t9@example.com:Store-Pw-Sample"]]);
   });
 
   // ======================== The profile editor ========================
-  await test("the profile editor's note on a store login: optional at Target, Costco's as before", async () => {
+  await test("the profile editor's note on a store login: optional at Target and (1.9.177) at Costco", async () => {
     await page.click('#side [data-id="profiles"]');
     await page.click('#main [data-act="new-profile"] >> nth=0');
     await page.waitForSelector(`${P} #pl-list`);
@@ -465,7 +457,7 @@ try {
     await page.click(`${P} #pl-list .spick[data-pick="costco"]`);
     const c = page.locator(`${P} .ret-cfg[data-key="costco"] .ret-imap`);
     assert.ok(await c.isVisible());
-    assert.equal(await c.textContent(), "FAFO sends your seller this email's IMAP access (the email and its app password) with your slots when you submit, so they can follow your orders. It's the inbox saved on the store login: make sure it has its app password.");
+    assert.equal(await c.textContent(), "An inbox is optional for Costco. If this store login has one, with its app password, FAFO sends your seller its inbox access with your slots.");
     await ev(() => window.__t.closeAllLayers());
   });
 

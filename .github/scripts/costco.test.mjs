@@ -427,9 +427,9 @@ try {
     await s.page.click('#main [data-act="submit-slots"]');
     await s.page.fill("#ss-from", "Sam Sample");
     assert.match(await s.text(`${P} .note`), /^Costco: Costco One, Costco Stale Sub Target: Submit Target 1 slot uses an assigned account, so the seller provides the login\.$/);
-    // Costco One's login has no inbox saved (that's what it lacks); Costco Stale Sub has no store login at all, which the
-    // window says apart (the review of 1.9.148).
-    assert.equal(await s.text("#ss-imap-miss"), "1 slot has no inbox app password saved in FAFO (Costco: Costco One), so your seller can't follow its orders: add it in Store logins.");
+    // Costco One's login has no inbox saved, but Costco's inbox is optional now (1.9.177), so it isn't warned. Costco Stale Sub
+    // has no store login at all, which the window still says apart (the review of 1.9.148).
+    assert.equal(await s.page.$("#ss-imap-miss"), null, "no app-password warning: Costco's inbox is optional");
     assert.equal(await s.text("#ss-imap-nologin"), "1 slot has no store login linked (Costco: Costco Stale Sub), so your seller gets no login or inbox access for it: link its store login in Store logins.");
     await s.page.click("#ss-go");
     await s.page.waitForFunction(() => document.querySelector("#ss-sent") && !document.querySelector("#ss-sent").hidden);
@@ -442,8 +442,8 @@ try {
     assert.equal(rows.length, 3);
     assert.match(rows[1], /^Costco One,Sam,Sample,sam\.costco@example\.com,5125550100,4111111111111111,07,2031,123,/);
     assert.match(rows[2], /^Costco Stale Sub,Sam,Sample,,5125550100,/, "after the slots with a login, with no account in its email");
-    // Its login has no inbox saved: the last two fields are empty (1.9.159).
-    assert.equal(costco[2].text, FOUR ? "sam.costco@example.com:::pw-lc1::::::" : "sam.costco@example.com:pw-lc1");
+    // Its login has no inbox saved: the two-field email:::password, with no inbox (1.9.177; before, the four-field …::::::).
+    assert.equal(costco[2].text, FOUR ? "sam.costco@example.com:::pw-lc1" : "sam.costco@example.com:pw-lc1");
     assert.deepEqual(JSON.parse(costco[1].text).map((x) => [x.name, x.shippingAddress.email]), [["Costco One", "sam.costco@example.com"], ["Costco Stale Sub", ""]]);
     const target = b.files.filter((f) => f.store === "Target");
     assert.deepEqual(target.map((f) => [f.kind, f.assigned]), [["profiles", 1], ["aycd", undefined]], "Target's slot on Use Assigned Account, no logins file");
@@ -494,9 +494,10 @@ try {
       nologin: "2 slots have no store login linked (Costco: Costco Waits; Target: Target Gone), so your seller gets no login or inbox access for them: link their store logins in Store logins." });
     let b = await send();
     assert.deepEqual(b.files.filter((f) => f.kind === "imap"), [], "no inbox access without a login");
-    // Its Costco login added and linked (no inbox linked on it: the one saved for its email's mailbox), and sent again.
+    // Its Costco login added and linked, with its inbox linked, and sent again — the inbox goes on its line. (Costco's inbox is
+    // optional now, 1.9.177: a Costco login with none linked no longer falls back to the saved one; target-inbox.test.mjs covers that.)
     await addLogins(s, [costcoLogin("lcw", "wait.sample@example.com")]);
-    await s.ev(() => { const { S, persist, render } = window.__t; S.profiles.find((p) => p.id === "pcw").stores[0].loginId = "lcw"; delete S.subs["pcw@costco"]; persist(); render(); });
+    await s.ev(() => { const { S, persist, render } = window.__t; S.profiles.find((p) => p.id === "pcw").stores[0].loginId = "lcw"; S.logins.find((l) => l.id === "lcw").inboxId = "ibw"; delete S.subs["pcw@costco"]; persist(); render(); });
     assert.deepEqual(await open([]), { ok: "Your inbox access for this slot (each inbox's email and app password) goes to your seller with it, so they can follow your orders.", miss: "", nologin: "" });
     b = await send();
     // From 1.9.159 on its login's line, with no inbox access file; before, in Costco's imap file.

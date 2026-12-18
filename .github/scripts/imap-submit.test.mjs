@@ -70,10 +70,11 @@ async function worker(route, req, u) {
       return p.length !== 1 || files.filter((x) => x.kind === "imap" && x.storeKey === f.storeKey).length > 1 || lines.length > rows(p[0])
         || !lines.every((x) => { const m = WORKER_LINE.exec(x); return !!m && m[1].length <= 254 && m[2].length <= 200; });
     });
-    // A logins file with its inboxes on its lines (1.9.159, fmt "imap4"): only Costco's, each line four fields.
+    // A logins file with its inboxes on its lines (1.9.159, fmt "imap4"): only Costco's; each line is four fields with an inbox
+    // or two fields (email:::password) with none (1.9.177).
     const four = files.filter((f) => f.kind === "logins" && f.fmt !== undefined).some((f) => f.fmt !== "imap4"
       || !files.some((x) => x.kind === "profiles" && x.store === f.store && (x.storeKey === "costco" || x.storeKey === "other:costco"))
-      || !f.text.split("\r\n").every((x) => x.split(":::").length === 4));
+      || !f.text.split("\r\n").every((x) => { const n = x.split(":::").length; return n === 2 || n === 4; }));
     if (bad || four) { W.refused.push(body); return json(route, 400, { error: "files" }); }
     W.subs.push(body); return json(route, 200, { ok: true, id: "batch" + W.subs.length, review: "pending" });
   }
@@ -145,7 +146,7 @@ const filesOf = (body, store) => body.files.filter((f) => f.store === store);
 const C_SLOTS = ["c1", "c2", "c3", "c4", "c5", "c6"].map((p) => [p, "costco"]);
 const C_LOGINS = FOUR
   ? ["costco.one@example.com:::Store-C-1:::costco.one@example.com:::Costco-Pw-A", "costco.one+c2@example.com:::Store-C-2:::costco.one@example.com:::Costco-Pw-A",
-    "buyer.costco@example.com:::Store:C-3:::sam.sample@gmail.com:::abcdefghijklmnop", "nopw.costco@example.com:::Store-C-4::::::",
+    "buyer.costco@example.com:::Store:C-3:::sam.sample@gmail.com:::abcdefghijklmnop", "nopw.costco@example.com:::Store-C-4",
     "tag.sample+c5@example.com:::Store-C-5:::tag.sample@example.com:::Sample-Tag-Pw-6"].join("\r\n")
   : ["costco.one@example.com:Store-C-1", "costco.one+c2@example.com:Store-C-2", "buyer.costco@example.com:Store:C-3", "nopw.costco@example.com:Store-C-4",
     "tag.sample+c5@example.com:Store-C-5"].join("\r\n");
@@ -310,9 +311,10 @@ try {
       T.persist(); T.render();
     });
     const said = await openSubmit(C_SLOTS.concat([["t1", "target"], ["p2", "pokemoncenter"]]));
-    // The window as before: Costco's slots with an inbox count, C4's lacks its app password (C6 waits for its login).
+    // Costco's slots with an inbox count; C4 has no app password but Costco's inbox is optional now (1.9.177), so it isn't warned
+    // (C6 waits for its login, which the nologin line — unchanged — covers).
     assert.deepEqual(said, { ok: "Your inbox access for 6 of these slots (each inbox's email and app password) goes to your seller with them, so they can follow your orders.",
-      miss: "1 slot has no inbox app password saved in FAFO (Costco: Sam C4), so your seller can't follow its orders: add it in Store logins." });
+      miss: "" });
     const body = await send();
     assert.deepEqual(filesOf(body, "Costco").map((f) => [f.kind, f.storeKey || "", f.fmt]),
       [["profiles", "costco", undefined], ["aycd", "costco", undefined], ["logins", "", FOUR ? "imap4" : undefined]].concat(FOUR ? [] : [["imap", "costco", undefined]]));
@@ -421,7 +423,7 @@ try {
       const byStore = (a, b) => (a[0] < b[0] ? -1 : 1);
       assert.deepEqual(body.files.filter((f) => f.kind === "logins").map((f) => [f.store, f.fmt, f.text]).sort(byStore), [
         ["Costco", FOUR ? "imap4" : undefined, OWN4
-          ? "costco.one@example.com:::Store-C-1:::costco.one@example.com:::Costco-Pw-A\r\nbuyer.costco@example.com:::Store:C-3:::sam.sample@gmail.com:::abcdefghijklmnop\r\nnopw.costco@example.com:::Store-C-4::::::"
+          ? "costco.one@example.com:::Store-C-1:::costco.one@example.com:::Costco-Pw-A\r\nbuyer.costco@example.com:::Store:C-3:::sam.sample@gmail.com:::abcdefghijklmnop\r\nnopw.costco@example.com:::Store-C-4"
           : FOUR ? "costco.one@example.com:::Store-C-1::::::\r\nbuyer.costco@example.com:::Store:C-3::::::\r\nnopw.costco@example.com:::Store-C-4::::::"
           : "costco.one@example.com:Store-C-1\r\nbuyer.costco@example.com:Store:C-3\r\nnopw.costco@example.com:Store-C-4"],
         ["Target", undefined, "sam.sample+t1@gmail.com:Store-Pw-1"]]);
