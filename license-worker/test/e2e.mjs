@@ -226,6 +226,11 @@ let buyerHookDown = false;   // a buyer's webhook whose path has /flaky/ answers
 let buyerHookHold = null;   // {held, until}: the next post to a buyer's webhook calls held(), then waits for until before answering
 let webhookHang = null;   // {ms, code}: the next webhook post waits ms, then fails with code (if given)
 let ghDown = false;   // /gh-flaky.json can't be read
+// A pretend Microsoft identity token endpoint for Outlook OAuth (1.9.178): the inbox worker's MS_TOKEN_URL points here, and
+// it trades a refresh token for an access token for IMAP XOAUTH2. Sample, made-up values only — never a real token.
+const MS_REFRESH_OK = "M.sample-refresh-token-ok-not-real";
+const MS_ACCESS_OK = "sample-outlook-access-token-not-real";
+const msTokenCalls = [];
 const discord = createServer(async (req, res) => {
   const chunks = []; for await (const c of req) chunks.push(c);
   const raw = Buffer.concat(chunks), body = raw.toString();
@@ -304,6 +309,16 @@ const discord = createServer(async (req, res) => {
     buyerHookPosts.push({ path: u.pathname, ...JSON.parse(body) }); return send(200, {});
   }
   if (u.pathname.startsWith("/stripe/v1/")) return send(...stripeRoute(req, u, body));
+  // Microsoft's token endpoint (Outlook OAuth, 1.9.178): /ms-token/<tenant>, POST form. The good refresh token gets an
+  // access token; anything else is an invalid_grant, as an expired or revoked token would be.
+  if (req.method === "POST" && u.pathname.startsWith("/ms-token/")) {
+    const p = new URLSearchParams(body);
+    msTokenCalls.push({ tenant: u.pathname.slice("/ms-token/".length), clientId: p.get("client_id"), hasSecret: p.has("client_secret"),
+      refresh: p.get("refresh_token"), scope: p.get("scope"), grant: p.get("grant_type") });
+    if (p.get("grant_type") !== "refresh_token" || !p.get("client_id")) return send(400, { error: "invalid_request", error_description: "sample: missing client_id or grant_type" });
+    if (p.get("refresh_token") !== MS_REFRESH_OK) return send(400, { error: "invalid_grant", error_description: "AADSTS70000: The provided value for the 'refresh_token' is not valid (sample)." });
+    return send(200, { token_type: "Bearer", scope: p.get("scope"), expires_in: 3600, ext_expires_in: 3600, access_token: MS_ACCESS_OK });
+  }
   send(404, {});
 });
 
@@ -8828,7 +8843,7 @@ try {
     const SAM = { email: "sam.sample@gmail.com", password: "abcdefghijklmnop" };
     const imapLog = [], imapConns = {}, imapRaw = {};
     const gate = { open: false, held: [] };
-    const CAPS = { gmail: "IMAP4rev1 SASL-IR AUTH=PLAIN", outlook: "IMAP4rev1", nologin: "IMAP4rev1 LOGINDISABLED", authlogin: "IMAP4rev1 AUTH=LOGIN LOGINDISABLED" };
+    const CAPS = { gmail: "IMAP4rev1 SASL-IR AUTH=PLAIN", outlook: "IMAP4rev1 SASL-IR AUTH=XOAUTH2", nologin: "IMAP4rev1 LOGINDISABLED", authlogin: "IMAP4rev1 AUTH=LOGIN LOGINDISABLED" };
     const GMAIL_NO = {
       "webalert.sample@gmail.com": "NO [WEBALERT https://accounts.google.com/sample] Web login required.",
       "browser.sample@gmail.com": "NO [ALERT] Please log in via your web browser: https://support.google.com/mail/sample (Failure)",
@@ -8836,7 +8851,7 @@ try {
       "throttle.sample@gmail.com": "NO [ALERT] Too many simultaneous connections. (Failure)",
     };
     const imapSession = (sock, port, kind) => {
-      let buf = Buffer.alloc(0), want = null, pending = null, authed = false, saslLogin = null;
+      let buf = Buffer.alloc(0), want = null, pending = null, authed = false, saslLogin = null, saslXoauth = null;
       const send = (s) => { try { sock.write(s); } catch {} };
       send(kind === "gmail" ? "* OK Gimap ready for requests from 127.0.0.1 sample\r\n"
         : kind === "outlook" ? "* OK The Microsoft Exchange IMAP4 service is ready.\r\n" : `* OK [CAPABILITY ${CAPS[kind]}] Sample IMAP ready\r\n`);
@@ -8857,6 +8872,14 @@ try {
         if (cmd === "AUTHENTICATE" && /PLAIN/.test(CAPS[kind]) && String(args[0]).toUpperCase() === "PLAIN" && args[1]) {
           const [, u, pw] = Buffer.from(args[1], "base64").toString("utf8").split("\0");
           return signIn(tag, u, pw);
+        }
+        if (cmd === "AUTHENTICATE" && /AUTH=XOAUTH2/.test(CAPS[kind]) && String(args[0]).toUpperCase() === "XOAUTH2") {
+          // SASL XOAUTH2 (SASL-IR): the base64 is user=<email>^Aauth=Bearer <token>^A^A. A good access token signs in;
+          // anything else gets a base64 error continuation, and the client's blank line then draws the tagged NO.
+          const mm = /^user=(.+?)\x01auth=Bearer (.+?)\x01\x01$/.exec(args[1] ? Buffer.from(args[1], "base64").toString("utf8") : "");
+          if (mm && mm[2] === MS_ACCESS_OK) { authed = mm[1]; return send(`${tag} OK Signed in (Success)\r\n`); }
+          saslXoauth = tag;
+          return send("+ " + Buffer.from(JSON.stringify({ status: "401", schemes: "Bearer", scope: "https://outlook.office365.com/.default" })).toString("base64") + "\r\n");
         }
         if ((cmd === "EXAMINE" || cmd === "SELECT") && authed) {
           if (authed === "noinbox.sample@gmail.com") return send(`${tag} NO User is authenticated but not connected.\r\n`);
@@ -8881,6 +8904,11 @@ try {
             const s = saslLogin; saslLogin = null;
             imapLog.push({ port, cmd: "AUTHENTICATE", args: s.args, forms: [] });
             signIn(s.tag, Buffer.from(s.args[1], "base64").toString("utf8"), Buffer.from(s.args[2], "base64").toString("utf8"));
+            continue;
+          }
+          if (saslXoauth) {   // XOAUTH2 error continuation: the client's blank line draws the tagged NO (already logged)
+            const t = saslXoauth; saslXoauth = null;
+            send(`${t} NO [AUTHENTICATIONFAILED] Invalid credentials (Failure)\r\n`);
             continue;
           }
           if (!pending) {
@@ -8951,6 +8979,7 @@ try {
       await startWorker("inbox", APPROVAL_PORT + 22, [
         "REQUIRE_APPROVAL=", "REQUIRED_GUILD_ID=", "MIN_ACCOUNT_AGE_DAYS=0",
         "INBOX_TEST_TIMEOUT_MS=6000", "INBOX_TESTS_PER_DAY=8", "INBOX_TEST_FAILS_PER_DAY=3", "INBOX_TESTS_ALL_PER_DAY=200",
+        `MS_TOKEN_URL=http://127.0.0.1:${DISCORD_PORT}/ms-token/{tenant}`,
         "INBOX_TEST_CONNECT=imap.gmail.com=localhost:8830,outlook.office365.com=localhost:8831,mail.bye-sample.com=localhost:8832,mail.silent-sample.com=localhost:8833,mail.huge-sample.com=localhost:8834,mail.smtp-sample.com=localhost:8835,mail.self-sample.com=localhost:8836,mail.wrongname-sample.com=localhost:8837,mail.notls-sample.com=localhost:8838,mail.nologin-sample.com=localhost:8840,mail.authlogin-sample.com=localhost:8841,mail.plain-sample.com=localhost:8842,mail.gate-sample.com=localhost:8843,*=localhost:8839",
       ]);
     } finally {
@@ -9209,12 +9238,68 @@ try {
       } finally { await ibxSql("DELETE FROM inbox_tests WHERE key_hash = 'filler'"); }
       for (const k of [K["11a"], K["11b"]]) assert.deepEqual((await ibx(k, good("imap.gmail.com"))).body, { ok: true, messages: 42 });
     });
+    // Outlook OAuth (1.9.178): the account-manager export carries a Client ID and a refresh token, not an app password, so
+    // the web version's Test sends {authMethod:"oauth", clientId, refreshToken, clientSecret, tenant}. The worker trades the
+    // refresh token for an access token at Microsoft's endpoint (MS_TOKEN_URL here), then signs in to IMAP with XOAUTH2.
+    await test("inbox test: Outlook OAuth trades a refresh token for an access token and signs in with XOAUTH2", async () => {
+      imapLog.length = 0; msTokenCalls.length = 0;
+      const r = await ibx(K["3"], { email: "oauth.sample@outlook.com", authMethod: "oauth", clientId: "sample-client-id-not-real", refreshToken: MS_REFRESH_OK, clientSecret: "", tenant: "consumers" });
+      assert.deepEqual([r.status, r.body], [200, { ok: true, messages: 7 }]);
+      assert.deepEqual(msTokenCalls, [{ tenant: "consumers", clientId: "sample-client-id-not-real", hasSecret: false, refresh: MS_REFRESH_OK,
+        scope: "https://outlook.office365.com/IMAP.AccessAsUser.All offline_access", grant: "refresh_token" }], "the token endpoint got the refresh token, the IMAP scope and the consumers tenant, no secret");
+      // It signed in with XOAUTH2 (never the password LOGIN command) and opened INBOX read-only.
+      assert.deepEqual(logOf(8831).map((x) => x.cmd), ["CAPABILITY", "AUTHENTICATE", "EXAMINE", "LOGOUT"]);
+      const auth = logOf(8831).find((x) => x.cmd === "AUTHENTICATE");
+      assert.equal(auth.args[0], "XOAUTH2");
+      assert.equal(Buffer.from(auth.args[1], "base64").toString("utf8"), "user=oauth.sample@outlook.com\x01auth=Bearer " + MS_ACCESS_OK + "\x01\x01");
+    });
+    await test("inbox test: Outlook OAuth with a client secret and the organizations tenant", async () => {
+      msTokenCalls.length = 0;
+      const r = await ibx(K["3"], { email: "work.sample@outlook.com", authMethod: "oauth", clientId: "sample-client-id-not-real", refreshToken: MS_REFRESH_OK, clientSecret: "sample-secret-not-real", tenant: "organizations" });
+      assert.deepEqual([r.status, r.body], [200, { ok: true, messages: 7 }]);
+      assert.deepEqual([msTokenCalls[0].tenant, msTokenCalls[0].hasSecret], ["organizations", true]);
+      // An unknown tenant falls back to consumers (as the worker's MS_TENANTS allow-list decides).
+      msTokenCalls.length = 0;
+      await ibx(K["3"], { email: "oauth.sample@outlook.com", authMethod: "oauth", clientId: "sample-client-id-not-real", refreshToken: MS_REFRESH_OK, tenant: "bogus" });
+      assert.equal(msTokenCalls[0].tenant, "consumers");
+    });
+    await test("inbox test: a refused refresh token is a 200 that says auth, counts as a failed sign-in, and never reaches IMAP", async () => {
+      const before = (await rowOf(K["3"])).fails, conns0 = imapConns[8831];
+      msTokenCalls.length = 0;
+      const r = await ibx(K["3"], { email: "oauth.sample@outlook.com", authMethod: "oauth", clientId: "sample-client-id-not-real", refreshToken: "M.sample-refresh-token-bad-not-real", clientSecret: "", tenant: "consumers" });
+      assert.equal(r.status, 200);
+      assert.equal(r.body.ok, false);
+      assert.equal(r.body.why, "auth");
+      assert.match(r.body.text, /AADSTS70000/);
+      assert.equal(msTokenCalls.length, 1, "the token endpoint was asked");
+      assert.equal(imapConns[8831], conns0, "the token exchange failed first, so no IMAP connection");
+      assert.equal((await rowOf(K["3"])).fails, before + 1, "a refused token counts as a failed sign-in");
+    });
+    await test("inbox test: Outlook OAuth fields are checked before any connection or token call", async () => {
+      const conns0 = allConns(); msTokenCalls.length = 0;
+      const base = { email: "oauth.sample@outlook.com", authMethod: "oauth", clientId: "sample-client-id-not-real", refreshToken: MS_REFRESH_OK, clientSecret: "", tenant: "consumers" };
+      const cases = [
+        [{ ...base, clientId: "" }, "clientId"],
+        [{ ...base, clientId: "x".repeat(201) }, "clientId"],
+        [{ ...base, refreshToken: "" }, "refreshToken"],
+        [{ ...base, refreshToken: "x".repeat(8001) }, "refreshToken"],
+        [{ ...base, clientSecret: "x".repeat(1001) }, "clientSecret"],
+        [{ ...base, email: "not-an-email" }, "email"],
+      ];
+      for (const [body, err] of cases) {
+        const r = await ibx(GH_KEY, body);
+        assert.deepEqual([r.status, r.body.error], [400, err], err);
+      }
+      assert.equal(allConns(), conns0, "nothing connected");
+      assert.equal(msTokenCalls.length, 0, "no token call");
+    });
     await test("inbox test: nothing about the inbox is kept or logged, and wrangler.toml sets none of the test settings", async () => {
       const tables = (await ibxRows("SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' AND name NOT LIKE '_cf_%' AND name NOT LIKE 'd1_%'")).map((x) => x.name);
       assert.ok(tables.includes("inbox_tests") && tables.includes("licenses"), tables.join(","));
       const dump = JSON.stringify(JSON.parse(await ibxSql(tables.map((t) => `SELECT * FROM "${t}"`).join("; "))).map((x) => x.results));
       const secrets = ["sam.sample", "quote.sample", "utf.sample", "webalert.sample", "browser.sample", "busy.sample", "throttle.sample", "noinbox.sample",
-        "abcdefghijklmnop", 'pa"ss', "pässwörd", "wrongwrongwrong1", "nope-nope", "anything-sample", "wrong-sample-", "secret.sample.pw"];
+        "abcdefghijklmnop", 'pa"ss', "pässwörd", "wrongwrongwrong1", "nope-nope", "anything-sample", "wrong-sample-", "secret.sample.pw",
+        MS_REFRESH_OK, MS_ACCESS_OK, "oauth.sample", "work.sample", "sample-secret-not-real", "sample-client-id-not-real"];
       for (const x of secrets) assert.ok(!dump.includes(x) && !dump.includes(JSON.stringify(x).slice(1, -1)), "not kept: " + x);
       const log = workerLog();
       assert.ok(log.includes("/inbox/test"), "the log is the inbox worker's");
@@ -9224,7 +9309,7 @@ try {
       }
       assert.deepEqual((await ibxRows("SELECT name FROM pragma_table_info('inbox_tests') ORDER BY cid")).map((x) => x.name), ["key_hash", "day", "n", "fails", "busy_until"]);
       const toml = readFileSync(join(root, "wrangler.toml"), "utf8");
-      for (const v of ["INBOX_TEST_CONNECT", "INBOX_TEST_TIMEOUT_MS", "INBOX_TESTS_PER_DAY", "INBOX_TEST_FAILS_PER_DAY", "INBOX_TESTS_ALL_PER_DAY"]) {
+      for (const v of ["INBOX_TEST_CONNECT", "INBOX_TEST_TIMEOUT_MS", "INBOX_TESTS_PER_DAY", "INBOX_TEST_FAILS_PER_DAY", "INBOX_TESTS_ALL_PER_DAY", "MS_TOKEN_URL"]) {
         assert.ok(!new RegExp("^\\s*" + v + "\\s*=", "m").test(toml), v + " isn't set in wrangler.toml");
       }
     });
