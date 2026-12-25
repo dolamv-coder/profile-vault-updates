@@ -41,7 +41,7 @@ const b64 = (bytes) => {
 const printable = (s) => /^[\x20-\x7e]*$/.test(s);
 const quoted = (s) => enc.encode('"' + s.replace(/[\\"]/g, "\\$&") + '"');
 
-export async function imapSignIn({ to, email, password, ms }) {
+export async function imapSignIn({ to, email, password, accessToken, ms }) {
   let socket = null, reader = null, writer = null, timer = null;
   let stage = "connect", greeted = false, dead = false, n = 0;
   const late = new Promise((_, no) => { timer = setTimeout(() => { dead = true; no(new Stop("timeout")); }, ms); });
@@ -147,7 +147,21 @@ export async function imapSignIn({ to, email, password, ms }) {
     //    LOGINDISABLED. A tagged answer where a + was expected is the answer.
     const t = tag();
     let r;
-    if (caps.has("AUTH=PLAIN")) {
+    if (accessToken) {
+      // Outlook OAuth (1.9.178): SASL XOAUTH2. On failure the server sends a + continuation with a base64 error, then an
+      // empty line gets the tagged NO.
+      if (!caps.has("AUTH=XOAUTH2")) throw new Stop("method");
+      const token = b64(enc.encode("user=" + email + "\x01auth=Bearer " + accessToken + "\x01\x01"));
+      if (caps.has("SASL-IR")) {
+        await write(join(enc.encode(t + " AUTHENTICATE XOAUTH2 "), token, CRLF));
+        r = await answer(t, { cont: true });
+      } else {
+        await write(enc.encode(t + " AUTHENTICATE XOAUTH2\r\n"));
+        r = await answer(t, { cont: true });
+        if (r.cont) { await write(join(token, CRLF)); r = await answer(t, { cont: true }); }
+      }
+      if (r.cont) { await write(CRLF); r = await answer(t); }   // an error continuation: empty line → tagged NO
+    } else if (caps.has("AUTH=PLAIN")) {
       const token = b64(enc.encode("\0" + email + "\0" + password));
       if (caps.has("SASL-IR")) {
         await write(join(enc.encode(t + " AUTHENTICATE PLAIN "), token, CRLF));

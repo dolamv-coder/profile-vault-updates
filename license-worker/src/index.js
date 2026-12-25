@@ -8491,8 +8491,26 @@ async function cappedBody(request, max) {
 const inboxBody = (request) => cappedBody(request, INBOX_BODY_MAX);
 const INBOX_PW_BAD = /[\0\r\n\u2028\u2029]/;
 const untilMidnight = (now) => Math.max(1, Math.ceil((Math.floor(now / 86400000) * 86400000 + 86400000 - now) / 1000));
-// POST /inbox/test {email, password, host, port} (license Bearer): {ok:true, messages} or {ok:false, why, text}, as
-// src/imap.js answers. A wrong mailbox password is a 200 too: 401 is the license's.
+// Outlook OAuth (1.9.178): trade a refresh token for an access token for IMAP XOAUTH2. The token endpoint is
+// login.microsoftonline.com; MS_TOKEN_URL (with {tenant}) overrides it for tests. Returns {ok, token} or {ok:false, why, text}.
+const MS_TENANTS = new Set(["consumers", "organizations", "common"]);
+async function msAccessToken(env, { clientId, clientSecret, refreshToken, tenant }) {
+  const base = env.MS_TOKEN_URL || "https://login.microsoftonline.com/{tenant}/oauth2/v2.0/token";
+  const url = base.replace("{tenant}", encodeURIComponent(MS_TENANTS.has(tenant) ? tenant : "consumers"));
+  const form = new URLSearchParams({ client_id: clientId, grant_type: "refresh_token", refresh_token: refreshToken,
+    scope: "https://outlook.office365.com/IMAP.AccessAsUser.All offline_access" });
+  if (clientSecret) form.set("client_secret", clientSecret);
+  let res;
+  try { res = await fetch(url, { method: "POST", headers: { "content-type": "application/x-www-form-urlencoded" }, body: form.toString() }); }
+  catch { return { ok: false, why: "connect", text: "" }; }
+  let j = null; try { j = await res.json(); } catch {}
+  if (res.ok && j && typeof j.access_token === "string" && j.access_token) return { ok: true, token: j.access_token };
+  const msg = j && (j.error_description || j.error) ? String(j.error_description || j.error) : "Couldn't get an access token (HTTP " + res.status + ")";
+  return { ok: false, why: "auth", text: msg.replace(/[\u0000-\u001f\u007f-\u009f]/g, " ").replace(/\s+/g, " ").trim().slice(0, 200) };
+}
+// POST /inbox/test (license Bearer): {email, password, host, port} for IMAP, or {email, authMethod:"oauth", clientId,
+// refreshToken, clientSecret, tenant} for Outlook OAuth. {ok:true, messages} or {ok:false, why, text}, as src/imap.js
+// answers. A wrong mailbox password (or a refused token) is a 200 too: 401 is the license's.
 async function inboxTestPost(request, env, ctx) {
   const lic = await readLicense(request, env);
   if (lic === "unknown") return json({ error: GH_LIST_DOWN }, 503, NO_STORE);
@@ -8506,13 +8524,25 @@ async function inboxTestPost(request, env, ctx) {
     if (!body || typeof body !== "object" || Array.isArray(body)) return json({ error: "bad request" }, 400, NO_STORE);
     const email = typeof body.email === "string" ? body.email.trim() : "";
     if (!imapAddrOk(email)) return json({ error: "email" }, 400, NO_STORE);
-    const password = body.password;
-    if (typeof password !== "string" || password.length < 1 || password.length > IMAP_PW_MAX || !/\S/.test(password) || INBOX_PW_BAD.test(password)) {
-      return json({ error: "password" }, 400, NO_STORE);
+    const oauth = body.authMethod === "oauth";
+    let host, password, oa = null;
+    if (oauth) {
+      const str = (x) => typeof x === "string" ? x.trim() : "";
+      const clientId = str(body.clientId), refreshToken = str(body.refreshToken), clientSecret = typeof body.clientSecret === "string" ? body.clientSecret : "";
+      if (!clientId || clientId.length > 200) return json({ error: "clientId" }, 400, NO_STORE);
+      if (!refreshToken || refreshToken.length > 8000) return json({ error: "refreshToken" }, 400, NO_STORE);
+      if (clientSecret.length > 1000) return json({ error: "clientSecret" }, 400, NO_STORE);
+      oa = { clientId, refreshToken, clientSecret, tenant: MS_TENANTS.has(body.tenant) ? body.tenant : "consumers" };
+      host = "outlook.office365.com";
+    } else {
+      password = body.password;
+      if (typeof password !== "string" || password.length < 1 || password.length > IMAP_PW_MAX || !/\S/.test(password) || INBOX_PW_BAD.test(password)) {
+        return json({ error: "password" }, 400, NO_STORE);
+      }
+      if (String(body.port).trim() !== "993") return json({ error: "port" }, 400, NO_STORE);
+      host = typeof body.host === "string" ? body.host.toLowerCase().replace(/\.$/, "") : "";
+      if (!imapHostOk(host)) return json({ error: "host" }, 400, NO_STORE);
     }
-    if (String(body.port).trim() !== "993") return json({ error: "port" }, 400, NO_STORE);
-    const host = typeof body.host === "string" ? body.host.toLowerCase().replace(/\.$/, "") : "";
-    if (!imapHostOk(host)) return json({ error: "host" }, 400, NO_STORE);
 
     // The limits, in one statement: it counts the test and takes the hold (its value is the hold's token), unless this
     // license is busy or at a cap, or every license together is. When the SELECT yields no row there's neither an insert
@@ -8545,7 +8575,12 @@ async function inboxTestPost(request, env, ctx) {
       ctx.waitUntil(env.DB.prepare("DELETE FROM inbox_tests WHERE day < ? AND busy_until < ?").bind(day(now - 2 * 86400000), now).run()
         .catch((e) => console.error("inbox test purge", e && e.message)));
     }
-    r = await imapSignIn({ to: inboxTestTarget(env, host), email, password, ms });
+    if (oa) {
+      const tok = await msAccessToken(env, oa);
+      r = tok.ok ? await imapSignIn({ to: inboxTestTarget(env, host), email, accessToken: tok.token, ms }) : { ok: false, why: tok.why, text: tok.text || "" };
+    } else {
+      r = await imapSignIn({ to: inboxTestTarget(env, host), email, password, ms });
+    }
     return json(r.ok ? (typeof r.messages === "number" ? { ok: true, messages: r.messages } : { ok: true }) : { ok: false, why: r.why, text: r.text }, 200, NO_STORE);
   } catch (e) {
     console.error("inbox test", e && e.name);   // never its message or stack: they could hold the body
