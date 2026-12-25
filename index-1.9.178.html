@@ -7617,6 +7617,108 @@ function parseAccountLines(text){
 }
 function lineList(ns){ return ns.length > 8 ? ns.slice(0, 8).join(", ") + ` and ${ns.length - 8} more` : ns.join(", "); }
 
+// The account-manager export (1.9.178): a CSV with a header row naming columns like Username, Password, App Password,
+// Host, Port, Login Type, OAuth2 Client ID / Refresh Token / Client Secret. Each row is a mailbox → a FAFO inbox:
+// Outlook (OAuth) when Login Type is OAuth2 with a Client ID + refresh token, else IMAP (a Stacked host picks the Stacked
+// preset). Returns null when the text isn't an export, so Import inboxes can say so.
+function parseAccountExport(text){
+  let rows; try { rows = parseCSV(String(text || "")); } catch { return null; }
+  if (!rows || !rows.length) return null;
+  const head = (rows[0] || []).map(c => String(c || "").trim().toLowerCase().replace(/[\s_]+/g, " "));
+  const col = (names) => { for (const n of names){ const k = head.indexOf(n); if (k >= 0) return k; } return -1; };
+  const cUser = col(["username", "email", "e-mail", "email address"]);
+  const cLogin = col(["login type", "auth type", "type"]);
+  const cClient = col(["oauth2 client id", "client id", "clientid"]);
+  const cRefresh = col(["oauth2 refresh token", "refresh token", "refreshtoken"]);
+  const cSecret = col(["oauth2 client secret", "client secret"]);
+  const cPass = col(["password"]);
+  const cApp = col(["app password", "apppassword"]);
+  const cHost = col(["host", "imap host", "server"]);
+  const cPort = col(["port", "imap port"]);
+  const cProv = col(["provider"]);
+  // Only a real export: a Username column plus OAuth2, or Host/Password, columns.
+  if (cUser < 0 || (cRefresh < 0 && cHost < 0 && cPass < 0)) return null;
+  const at = (r, k) => k >= 0 ? String(r[k] || "").trim() : "";
+  const inboxes = [], skipped = [];
+  for (let i = 1; i < rows.length; i++){
+    const r = rows[i]; if (!r || !r.length || r.every(c => !String(c || "").trim())) continue;
+    const email = at(r, cUser);
+    if (!isEmailish(email)){ skipped.push(i + 1); continue; }
+    const login = at(r, cLogin).toLowerCase(), client = at(r, cClient), refresh = at(r, cRefresh);
+    if (client && refresh && (login.includes("oauth") || !at(r, cPass))){
+      inboxes.push({ email, authMethod:"oauth", clientId:client, refreshToken:refresh, clientSecret:at(r, cSecret),
+        tenant:"consumers", provider:"outlook", host:"outlook.office365.com", port:"993" });
+    } else {
+      const pw = at(r, cApp) || at(r, cPass);
+      if (!pw){ skipped.push(i + 1); continue; }
+      const host = at(r, cHost).toLowerCase();
+      let pv = PROVIDER_BY_DOMAIN[(email.split("@")[1] || "").toLowerCase()] || "";
+      if (host){ const byHost = PROVIDERS.find(p => p[2] && p[2].toLowerCase() === host); pv = byHost ? byHost[0] : (pv || "custom"); }
+      else if (at(r, cProv)){ const pn = at(r, cProv).toLowerCase(); const byName = PROVIDERS.find(p => p[0] === pn || (p[0] !== "custom" && p[1].toLowerCase().includes(pn))); if (byName) pv = byName[0]; }
+      if (!pv) pv = "custom";
+      const pd = PROVIDERS.find(p => p[0] === pv);
+      inboxes.push({ email, authMethod:"imap", password:cleanAppPw(pv, pw), provider:pv,
+        host:pv === "custom" ? (host || "") : (pd ? pd[2] : ""), port:/^\d{1,5}$/.test(at(r, cPort)) ? at(r, cPort) : "993" });
+    }
+  }
+  return { inboxes, skipped };
+}
+// Import inboxes (1.9.178): read an account-manager export and add each mailbox as a FAFO inbox (Outlook OAuth or IMAP),
+// deduped by mailbox. Separate from Import accounts (which makes store logins for one store).
+function openImportInboxes(){
+  let plan = null;
+  openLayer({
+    title:"Import inboxes", dismiss:false,
+    body:`<p style="margin:0 0 14px;color:var(--ink-2)">Drop your account export (.csv) or paste it. FAFO reads the OAuth2, server and password columns and adds each mailbox as an inbox — <strong style="color:var(--ink)">Outlook (OAuth)</strong> or <strong style="color:var(--ink)">IMAP</strong>. Rows that can't be read are skipped.</p>
+      <div class="dz dz-drop" id="ii-dz" tabindex="0" role="button" aria-label="Choose an account export" style="margin-bottom:14px">
+        <input type="file" id="ii-file" accept=".csv,.txt,text/csv,text/plain" class="sr" tabindex="-1">
+        ${ic("imp").replace("<svg", '<svg style="width:30px;height:30px"')}
+        <div class="dz-title" id="ii-fname">Drop a file or click to browse</div>
+        <div class="dz-sub">An account-manager export (.csv) with Username, OAuth2 and server columns</div>
+      </div>
+      <label for="ii-lines" class="flabel">Export (or paste instead)</label>
+      <textarea id="ii-lines" spellcheck="false" autocomplete="off" style="min-height:140px;width:100%" placeholder="Paste the CSV, including its header row"></textarea>
+      <div id="ii-sum"></div>`,
+    foot:`<button class="btn" data-close>Cancel</button><button class="btn btn-primary" id="ii-go" disabled>${ic("plus")}Import inboxes</button>`,
+    mount:(panel, close) => {
+      const go = $("#ii-go", panel), sum = $("#ii-sum", panel), box = $("#ii-lines", panel);
+      const analyze = () => {
+        plan = null; go.disabled = true; sum.innerHTML = "";
+        const text = box.value; if (!text.trim()) return;
+        const res = parseAccountExport(text);
+        if (!res){ sum.innerHTML = `<div class="note note-warn" style="margin-top:14px">This doesn't look like an account export. It needs a header row with <strong>Username</strong> and either OAuth2 or Host / Password columns.</div>`; return; }
+        const have = new Set(S.inboxes.map(i => mailboxKey(i.email)));
+        const seen = new Set(), fresh = [], dupes = [];
+        res.inboxes.forEach(i => { const k = mailboxKey(i.email); if (have.has(k) || seen.has(k)){ dupes.push(i.email); return; } seen.add(k); fresh.push(i); });
+        const oauth = fresh.filter(i => i.authMethod === "oauth").length, stacked = fresh.filter(i => i.provider === "stacked").length, imap = fresh.length - oauth - stacked;
+        sum.innerHTML = `<div class="note" style="margin-top:14px">
+          <strong style="color:var(--ink)">${fresh.length ? plural(fresh.length, "inbox", "inboxes") + " ready" : "No inboxes ready"}</strong>
+          <ul class="summary-list">
+            ${fresh.length ? `<li>${oauth} Outlook (OAuth) · ${stacked} Stacked · ${imap} app password</li>` : ""}
+            ${dupes.length ? `<li>${plural(dupes.length, "inbox", "inboxes")} already saved or repeated, skipped</li>` : ""}
+            ${res.skipped.length ? `<li>Line ${lineList(res.skipped)} couldn't be read and will be skipped</li>` : ""}
+          </ul>
+          <p style="margin:6px 0 0;color:var(--ink-2);font-size:calc(13px*var(--fs))">Refresh tokens, secrets and passwords are kept encrypted in your vault.</p></div>`;
+        if (fresh.length){ plan = fresh; go.disabled = false; go.innerHTML = `${ic("plus")}Import ${plural(fresh.length, "inbox", "inboxes")}`; }
+      };
+      let t0; box.addEventListener("input", () => { clearTimeout(t0); t0 = setTimeout(analyze, 200); });
+      const dz = $("#ii-dz", panel), file = $("#ii-file", panel), fname = $("#ii-fname", panel);
+      const loadFile = async (f) => { if (!f) return; let text; try { text = await readTextFile(f); } catch { toast("Couldn't read that file", "err"); return; } fname.textContent = f.name; box.value = text; analyze(); };
+      dz.addEventListener("click", () => file.click());
+      dz.addEventListener("keydown", (e) => { if (e.key === "Enter" || e.key === " "){ e.preventDefault(); file.click(); } });
+      file.addEventListener("change", () => loadFile(file.files[0]));
+      dz.addEventListener("dragover", (e) => { e.preventDefault(); dz.classList.add("drag"); });
+      dz.addEventListener("dragleave", () => dz.classList.remove("drag"));
+      dz.addEventListener("drop", (e) => { e.preventDefault(); dz.classList.remove("drag"); loadFile(e.dataTransfer.files[0]); });
+      go.addEventListener("click", () => {
+        if (!plan) return;
+        plan.forEach(i => S.inboxes.push(Object.assign({ id:uid(), createdAt:Date.now() }, i)));
+        persist(); render(); toast(`Added ${plural(plan.length, "inbox", "inboxes")}`); close();
+      });
+    }
+  });
+}
+
 function openBulkAccounts(){
   let plan = null;
   openLayer({
@@ -12186,7 +12288,7 @@ function renderLogins(){
       : `<div class="grid">${logins.map(loginCardHTML).join("")}</div>`}
     ${inboxBlock}`;
   return `<div class="view-head"><div><h1 class="view-title">Store logins</h1><p class="view-sub">${gname ? `${esc(gname)} · ${plural(logins.length, "login")} of ${S.logins.length}` : `${plural(S.logins.length, "login")}, ${plural(S.inboxes.length, "inbox", "inboxes")}`}</p></div>
-    <div class="view-tools">${S.logins.length ? `<div class="seg" role="group" aria-label="Layout">${LOGIN_VIEWS.map(([v, n]) => `<button type="button" data-act="login-view" data-id="${v}" aria-pressed="${UI.loginView === v}">${n}</button>`).join("")}</div>` : ""}${logins.length ? `<label class="selall"><input type="checkbox" data-act="login-sel-all" ${allSel ? "checked" : ""} style="width:17px;height:17px;accent-color:var(--accent);margin:0">Select all</label>` : ""}<button class="btn" data-act="new-inbox-only">${ic("plus")}Add inbox</button><button class="btn" data-act="import-accounts">${ic("imp")}Import accounts</button><button class="btn btn-primary" data-act="new-login">${ic("plus")}Add store login</button></div></div>${kpiStrip}${S.logins.length ? notes : ""}${unlinkedAlertHTML()}${groupChips}${body}`;
+    <div class="view-tools">${S.logins.length ? `<div class="seg" role="group" aria-label="Layout">${LOGIN_VIEWS.map(([v, n]) => `<button type="button" data-act="login-view" data-id="${v}" aria-pressed="${UI.loginView === v}">${n}</button>`).join("")}</div>` : ""}${logins.length ? `<label class="selall"><input type="checkbox" data-act="login-sel-all" ${allSel ? "checked" : ""} style="width:17px;height:17px;accent-color:var(--accent);margin:0">Select all</label>` : ""}<button class="btn" data-act="new-inbox-only">${ic("plus")}Add inbox</button><button class="btn" data-act="import-inboxes">${ic("imp")}Import inboxes</button><button class="btn" data-act="import-accounts">${ic("imp")}Import accounts</button><button class="btn btn-primary" data-act="new-login">${ic("plus")}Add store login</button></div></div>${kpiStrip}${S.logins.length ? notes : ""}${unlinkedAlertHTML()}${groupChips}${body}`;
 }
 
 
@@ -25899,6 +26001,7 @@ document.addEventListener("click", async (e) => {
     case "submit-slots": openSubmitSlots(); break;
     case "new-login": openLoginEditor(null); break;
     case "import-accounts": openBulkAccounts(); break;
+    case "import-inboxes": openImportInboxes(); break;
     case "review-unlinked": openUnlinked(); break;
     case "split-seen": S.settings._storeSplitSeen = true; persist(); renderMain(); break;
     case "edit-login": { const l = loginById(id); if (l) openLoginEditor(l); break; }
