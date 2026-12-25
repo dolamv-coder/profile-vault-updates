@@ -11232,10 +11232,24 @@ function retailerList(p, pemail, keep){
 }
 
 // A new inbox (requirePw) starts with the box that opens the step-by-step setup (1.9.112), and #i-ready says what it filled in.
-function imapFields(i, requirePw){
-  return `${requirePw ? `<div class="ig-start"><p><strong>Not sure how?</strong> FAFO walks you through it one step at a time: which inbox, the app password your provider wants${(DESK && window.pvDesktop.testInbox) || inboxTestOn() ? ", and a check that it signs in" : ""}.</p><button type="button" class="btn btn-sm btn-primary" data-ig-start>Set it up step by step</button></div>
+// allowOauth (the standalone Add/Edit inbox editor, 1.9.178) adds a connect-method toggle: App password (IMAP, incl. the
+// Stacked bridge preset) or Outlook (OAuth — Client ID + refresh token from the account export, no sign-in). The store
+// login editor's inline inbox stays IMAP-only; it can still link to a saved OAuth inbox with "Use a saved inbox".
+function imapFields(i, requirePw, allowOauth){
+  const oauth = allowOauth && i.authMethod === "oauth";
+  const lb = 'style="background:none;border:0;color:var(--accent);font-weight:700;cursor:pointer;padding:0;font:inherit;text-decoration:underline"';
+  return `<div class="form-grid">
+    ${fieldHTML({name:"i_email", label:"Email", value:i.email, type:"email", placeholder:"you@outlook.com", showOpt:false, attrs:'inputmode="email"'})}
+  </div>
+  ${allowOauth ? `<div class="seg i-auth-seg" role="group" aria-label="How this inbox connects" style="margin:12px 0 4px">
+    <button type="button" data-i-auth="imap" aria-pressed="${!oauth}">App password <small>IMAP</small></button>
+    <button type="button" data-i-auth="oauth" aria-pressed="${oauth}">Outlook <small>OAuth</small></button>
+  </div>
+  <p class="hint" style="margin:0 0 12px">Stacked accounts use <strong>App password</strong> — pick <strong>Stacked</strong> in the provider list.</p>
+  <input type="hidden" name="i_auth" value="${oauth ? "oauth" : "imap"}">` : `<input type="hidden" name="i_auth" value="imap">`}
+  <div id="i-imap"${oauth ? ' style="display:none"' : ""}>
+  ${requirePw ? `<div class="ig-start"><p><strong>Not sure how?</strong> FAFO walks you through it one step at a time: which inbox, the app password your provider wants${(DESK && window.pvDesktop.testInbox) || inboxTestOn() ? ", and a check that it signs in" : ""}.</p><button type="button" class="btn btn-sm btn-primary" data-ig-start>Set it up step by step</button></div>
   <p class="note ig-ready" id="i-ready" hidden></p>` : ""}<div class="form-grid">
-    ${fieldHTML({name:"i_email", label:"Email", value:i.email, type:"email", placeholder:"you@gmail.com", showOpt:false, attrs:'inputmode="email"'})}
     ${fieldHTML({name:"i_password", label:"App password", type:"password", ac:"new-password", placeholder:requirePw ? ((APP_PW[i.provider] || {}).placeholder || "App password") : "Leave blank to keep the current one", showOpt:false, hint:"Gmail, Yahoo, iCloud and AOL need an app password here, not your normal password."})}
     ${fieldHTML({type:"select", name:"i_provider", label:"Provider", options:opt(PROVIDERS.map(p => [p[0], p[1]]), i.provider || "", "Detected from your email"), showOpt:false})}
     <div class="c6" id="i-custom" style="display:${i.provider === "custom" ? "contents" : "none"}">
@@ -11244,7 +11258,17 @@ function imapFields(i, requirePw){
     </div>
   </div>
   <p class="note note-warn" id="i-pw-warn" hidden style="margin:10px 0 0"></p>
-  <div class="how-card" id="i-guide" style="margin:14px 0 0">${appPwGuideHTML(i.provider || "", {email:i.email})}</div>`;
+  <div class="how-card" id="i-guide" style="margin:14px 0 0">${appPwGuideHTML(i.provider || "", {email:i.email})}</div>
+  </div>
+  ${allowOauth ? `<div id="i-oauth"${oauth ? "" : ' style="display:none"'}>
+    <div class="form-grid">
+    ${fieldHTML({name:"i_clientid", label:"Client ID", value:i.clientId, cls:"c6", showOpt:false, placeholder:"00000000-0000-0000-0000-000000000000", hint:"From your account export’s OAuth2 Client ID, or register your own app."})}
+    ${fieldHTML({name:"i_refresh", label:"Refresh token", type:"password", ac:"new-password", cls:"c6", showOpt:false, placeholder:requirePw ? "Paste the OAuth2 refresh token" : "Leave blank to keep the current one"})}
+    ${fieldHTML({name:"i_secret", label:"Client secret", type:"password", ac:"new-password", cls:"c6", placeholder:requirePw ? "Only if your export includes one" : "Leave blank to keep the current one"})}
+    ${fieldHTML({type:"select", name:"i_tenant", label:"Account type", options:opt([["consumers","Personal (Outlook.com / Hotmail)"],["organizations","Work or school (Microsoft 365)"],["common","Either / not sure"]], i.tenant || "consumers"), cls:"c6", showOpt:false})}
+    </div>
+    <p class="note note-info" id="i-oauth-note" style="margin:12px 0 0"><strong>Outlook (OAuth)</strong> reads the mailbox with no password, using the Client ID + refresh token (kept encrypted in your vault). <button type="button" data-i-guide="clientid" ${lb}>Get your Client ID</button> · <button type="button" data-i-guide="refresh" ${lb}>Get your Refresh Token</button></p>
+  </div>` : ""}`;
 }
 // o.account(): the store login's email, which the step-by-step setup starts from when no inbox email is typed yet.
 // o.useSaved(inbox): picks an inbox already saved with the address the setup was given (the store login editor).
@@ -11277,6 +11301,22 @@ function wireImap(panel, o = {}){
   });
   pw.addEventListener("change", checkPw);
   showGuide();
+  // Connect-method toggle (1.9.178, the standalone inbox editor only): App password (IMAP) vs Outlook (OAuth). The Test
+  // button is hidden in OAuth mode on the page until the worker/desktop can check an OAuth inbox.
+  const authIn = $('[name="i_auth"]', panel), imapBox = $("#i-imap", panel), oauthBox = $("#i-oauth", panel);
+  if (authIn && oauthBox){
+    const testBtn = $("#i-test", panel);
+    const setAuth = (m) => {
+      authIn.value = m;
+      imapBox.style.display = m === "oauth" ? "none" : "";
+      oauthBox.style.display = m === "oauth" ? "" : "none";
+      $$("[data-i-auth]", panel).forEach(b => b.setAttribute("aria-pressed", String(b.dataset.iAuth === m)));
+      if (testBtn) testBtn.style.display = m === "oauth" ? "none" : "";
+    };
+    $$("[data-i-auth]", panel).forEach(b => b.addEventListener("click", () => setAuth(b.dataset.iAuth)));
+    setAuth(authIn.value);
+  }
+  $$("[data-i-guide]", panel).forEach(b => b.addEventListener("click", () => { if (b.dataset.iGuide === "refresh") openRefreshGuide(); else openClientIdGuide(); }));
   // The step-by-step setup (1.9.112) fills these fields in; changing one by hand afterwards takes back its note.
   const start = $("[data-ig-start]", panel), ready = $("#i-ready", panel);
   if (!start) return;
@@ -11298,9 +11338,25 @@ function wireImap(panel, o = {}){
     }
   }));
 }
-// say: other words for the errors (the store login editor's, 1.9.112).
-function readImap(panel, existingPw, say = {}){
-  const i = { email:val(panel,"i_email"), password:$('[name="i_password"]', panel).value, provider:val(panel,"i_provider"), host:val(panel,"i_host"), port:val(panel,"i_port") };
+// say: other words for the errors (the store login editor's, 1.9.112). existingRec (1.9.178) lets the OAuth branch keep a
+// blank refresh token / client secret as the saved one, the way existingPw keeps a blank password.
+function readImap(panel, existingPw, say = {}, existingRec){
+  const authEl = $('[name="i_auth"]', panel);
+  if (authEl && authEl.value === "oauth"){
+    const o = { email:val(panel,"i_email"), authMethod:"oauth", clientId:val(panel,"i_clientid"),
+      refreshToken:$('[name="i_refresh"]', panel).value.trim(), clientSecret:$('[name="i_secret"]', panel).value.trim(),
+      tenant:val(panel,"i_tenant") || "consumers", provider:"outlook", host:"outlook.office365.com", port:"993" };
+    if (!(o.email || o.clientId || o.refreshToken)) return {inbox:null, bad:false, empty:true};
+    const ex = existingRec && existingRec.authMethod === "oauth" ? existingRec : {};
+    let bad = false, e;
+    e = !o.email ? (say.email || "Enter the mailbox email.") : !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(o.email) ? "Check the email address." : ""; setErr(panel,"i_email",e); if (e) bad = true;
+    e = !o.clientId ? "Enter the Client ID." : ""; setErr(panel,"i_clientid",e); if (e) bad = true;
+    e = !o.refreshToken && !ex.refreshToken ? "Paste the refresh token." : ""; setErr(panel,"i_refresh",e); if (e) bad = true;
+    if (!o.refreshToken) o.refreshToken = ex.refreshToken || "";
+    if (!o.clientSecret) o.clientSecret = ex.clientSecret || "";
+    return {inbox:o, bad};
+  }
+  const i = { email:val(panel,"i_email"), password:$('[name="i_password"]', panel).value, provider:val(panel,"i_provider"), host:val(panel,"i_host"), port:val(panel,"i_port"), authMethod:"imap", clientId:"", refreshToken:"", clientSecret:"", tenant:"" };
   i.password = cleanAppPw(i.provider, i.password);
   let bad = false;
   const any = i.email || i.password;
@@ -11314,6 +11370,37 @@ function readImap(panel, existingPw, say = {}){
   } else { const p = PROVIDERS.find(x => x[0] === i.provider); i.host = p ? p[2] : ""; i.port = "993"; }
   if (!i.password) i.password = existingPw || "";
   return {inbox:i, bad};
+}
+// In-app guides for the Outlook (OAuth) fields (1.9.178). Content matches the mockups the owner approved.
+function openClientIdGuide(){
+  openLayer({ title:"Get your Client ID", small:false, dismiss:true,
+    body:`<p class="note note-ok" style="margin:0 0 14px"><strong>Bought the account with OAuth?</strong> It's already done — copy the <strong>OAuth2 Client ID</strong> from your account export and paste it into FAFO. Skip the rest.</p>
+    <p style="margin:0 0 10px;color:var(--ink-2);font-weight:700">Or register your own app · about 5 minutes, once</p>
+    <ol style="margin:0;padding-left:20px;line-height:1.6;color:var(--ink)">
+      <li>Open <a href="https://entra.microsoft.com" target="_blank" rel="noopener">entra.microsoft.com</a> and sign in with a Microsoft account.</li>
+      <li><strong>Applications → App registrations → New registration.</strong></li>
+      <li>Name it <code>FAFO mail</code>. Supported accounts: <strong>any org directory + personal Microsoft accounts</strong>. Redirect URI: <strong>Public client</strong> → <code>http://localhost</code>. Press <strong>Register</strong>.</li>
+      <li>On the <strong>Overview</strong> page, copy <strong>Application (client) ID</strong> — that GUID is your Client ID.</li>
+      <li><strong>Authentication</strong> → set <strong>Allow public client flows</strong> to <strong>Yes</strong>.</li>
+      <li><strong>API permissions</strong> → Microsoft Graph → <strong>Delegated</strong> → add <code>offline_access</code>, <code>Mail.Read</code>, <code>Mail.ReadWrite</code>, <code>Mail.Send</code>.</li>
+    </ol>
+    <p class="note note-info" style="margin:14px 0 0">Paste that Client ID into FAFO. The <strong>refresh token</strong> comes from your export, or is made when the mailbox signs in once. A self-registered personal-account app shows as "unverified" on the consent screen — that's expected; you can still Accept.</p>`,
+    foot:`<button class="btn" data-close>Close</button><a class="btn btn-primary" href="https://entra.microsoft.com" target="_blank" rel="noopener">Open entra.microsoft.com</a>` });
+}
+function openRefreshGuide(){
+  openLayer({ title:"Get your Refresh Token", small:false, dismiss:true,
+    body:`<p style="margin:0 0 14px;color:var(--ink-2)">The long-lived key that keeps the mailbox connected without a password. You can't find it in Outlook — it's <strong style="color:var(--ink)">created by signing in once</strong>.</p>
+    <p class="note note-ok" style="margin:0 0 14px"><strong>Bought the account with OAuth?</strong> It's already made — copy the <strong>OAuth2 Refresh Token</strong> from your account export and paste it in. Skip the rest.</p>
+    <p style="margin:0 0 10px;color:var(--ink-2);font-weight:700">Or let FAFO make it · easiest</p>
+    <ol style="margin:0;padding-left:20px;line-height:1.6;color:var(--ink)">
+      <li>In <strong>Add inbox</strong>, choose <strong>Outlook</strong> and type the mailbox email.</li>
+      <li>Press <strong>Connect Outlook account</strong>.</li>
+      <li>Sign in to that mailbox on Microsoft's page and tap <strong>Accept</strong>. The "unverified app" notice is expected — it's safe to continue.</li>
+      <li>FAFO captures the refresh token and keeps it encrypted in your vault. Nothing to copy.</li>
+    </ol>
+    <p class="note" style="margin:14px 0 0"><strong>Prefer to generate it yourself?</strong> Run the Microsoft sign-in with your Client ID and the <code>offline_access</code> scope to get a code, then exchange it at the token endpoint for a refresh token (any OAuth helper does this).</p>
+    <p class="note note-warn" style="margin:10px 0 0">A refresh token lasts a long time but can stop working — if the mailbox password changes, it sits unused too long, or Microsoft locks the app. FAFO renews it automatically; if it ever dies, press <strong>Connect</strong> again.</p>`,
+    foot:`<button class="btn" data-close>Close</button>` });
 }
 // 1.9.112: a store login needs its inbox (the owner's request), so this window walks anyone who doesn't know how
 // through setting one up: which inbox gets the account's emails, the app password its provider wants (APP_PW's steps
@@ -11715,7 +11802,7 @@ function openInboxEditor(existing){
   const isNew = existing._new;
   openLayer({
     title: isNew ? "Add inbox" : "Edit inbox", small:false, dismiss:false,
-    body:`<p style="margin:0 0 16px;color:var(--ink-2)">${isNew ? "Enter your email and an app password. Your provider is detected from the address." : "Leave the password blank to keep the current one."}</p>${!isNew && existing.syncError ? `<p class="note note-warn" style="margin:0 0 16px">${esc(mailError(existing.provider, existing.syncError, existing.email).text)}</p>` : ""}${!DESK && !isNew && (r => r && !r.ok)(ibxResult(existing)) ? `<p class="note note-warn" style="margin:0 0 16px">${esc(webTestText(existing, ibxResult(existing)))}</p>` : ""}${!isNew && !(DESK && existing.syncError) && !(!DESK && (r => r && !r.ok)(ibxResult(existing))) && (L => L.k === "bad")(inboxLight(existing)) ? (L => `<p class="note note-warn" style="margin:0 0 16px">${esc(`${lightBadHead(L)}: ${L.why}`)}</p>`)(inboxLight(existing)) : ""}<form id="i-form" novalidate>${imapFields(isNew ? {} : existing, isNew)}</form><p class="note" id="i-test-out" hidden style="margin:12px 0 0"></p>`,
+    body:`<p style="margin:0 0 16px;color:var(--ink-2)">${isNew ? "Enter your email and an app password. Your provider is detected from the address." : "Leave the password blank to keep the current one."}</p>${!isNew && existing.syncError ? `<p class="note note-warn" style="margin:0 0 16px">${esc(mailError(existing.provider, existing.syncError, existing.email).text)}</p>` : ""}${!DESK && !isNew && (r => r && !r.ok)(ibxResult(existing)) ? `<p class="note note-warn" style="margin:0 0 16px">${esc(webTestText(existing, ibxResult(existing)))}</p>` : ""}${!isNew && !(DESK && existing.syncError) && !(!DESK && (r => r && !r.ok)(ibxResult(existing))) && (L => L.k === "bad")(inboxLight(existing)) ? (L => `<p class="note note-warn" style="margin:0 0 16px">${esc(`${lightBadHead(L)}: ${L.why}`)}</p>`)(inboxLight(existing)) : ""}<form id="i-form" novalidate>${imapFields(isNew ? {} : existing, isNew, true)}</form><p class="note" id="i-test-out" hidden style="margin:12px 0 0"></p>`,
     foot:`<button class="btn" data-close>Cancel</button>${DESK || inboxTestOn() ? `<button class="btn" id="i-test">Test</button>` : ""}<button class="btn btn-primary" id="i-save">${isNew && DESK ? "Save and sync" : "Save inbox"}</button>`,
     mount:(panel, close) => {
       // The last check here (the web version's from FAFO's server, 1.9.149; from 1.9.157 the desktop's too), kept for the
@@ -11723,8 +11810,8 @@ function openInboxEditor(existing){
       let last = null;
       wireImap(panel, {filled: (r) => { if (r.res) last = {cred:r, res:r.res, by:DESK ? "desktop" : "server"}; }});
       const save = () => {
-        const r = readImap(panel, existing.password);
-        if (!r.inbox){ setErr(panel,"i_email","Enter the IMAP email."); return; }
+        const r = readImap(panel, existing.password, {}, existing);
+        if (!r.inbox){ setErr(panel,"i_email","Enter the mailbox email."); return; }
         if (r.bad) return;
         // A new inbox matches saved ones by mailbox (1.9.112), as the step-by-step setup does: a Gmail address's dot and +tag versions are one inbox.
         if (S.inboxes.some(i => i.id !== existing.id && (isNew ? mailboxKey(i.email) === mailboxKey(r.inbox.email) : norm(i.email) === norm(r.inbox.email)))){ setErr(panel,"i_email","You already saved this inbox."); return; }
@@ -12122,7 +12209,9 @@ const LIC_LIST_DOWN = "the list of keys made by hand can't be read just now";   
 const webTestSix = (c) => c.provider !== "custom" && PROVIDERS.some(p => p[0] === c.provider);
 const webTestHost = (c) => c.provider === "custom" ? String(c.host || "").trim().toLowerCase() : ((PROVIDERS.find(p => p[0] === c.provider) || [])[2] || String(c.host || ""));
 // The email, server, port and password a result belongs to.
-const ibxFp = (c) => syncHash([norm(baseMailAddr(c.email)), webTestHost(c), String(c.port || "993").trim(), cleanAppPw(c.provider, c.password)].join("|"));
+const ibxFp = (c) => c.authMethod === "oauth"
+  ? syncHash([norm(baseMailAddr(c.email)), "oauth", (c.clientId || "").trim(), (c.tenant || "consumers").trim(), (c.refreshToken || "").trim(), (c.clientSecret || "").trim()].join("|"))
+  : syncHash([norm(baseMailAddr(c.email)), webTestHost(c), String(c.port || "993").trim(), cleanAppPw(c.provider, c.password)].join("|"));
 function ibxResult(i){
   const all = S && S._local && S._local.ibx && typeof S._local.ibx === "object" ? S._local.ibx : null, r = all && all[i.id];
   return r && r.f === ibxFp(i) ? r : null;
