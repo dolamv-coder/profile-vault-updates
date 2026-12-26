@@ -82,7 +82,10 @@ function pageApi(path) {
     + block("// Important mail the cleaner must never offer", "function renderClean(){")
     + block("const FOLDER_NAME = ", "// Auto-clean: while the vault is unlocked")
     + block("const autoCleanCfg = ", "function autoCleanHTML(){")
-    + block("const norm = ", "\n") + "\n" + block("function syncHash(str){", "\n}\n") + "\n}\n" + block("function mailboxKey(email){", "\n}\n") + "\n}\n";
+    + block("const norm = ", "\n") + "\n" + block("function syncHash(str){", "\n}\n") + "\n}\n" + block("function mailboxKey(email){", "\n}\n") + "\n}\n"
+    // 1.9.178: the clean/sync cfg carries OAuth creds via deskAuth; older pages built it inline (plain app-password cfg).
+    + (html.includes("const deskAuth = ") ? block("const deskAuth = ", "const storeLabel = ")
+        : "const deskAuth = (i) => ({ email: i.email, password: i.password, host: i.host, port: i.port });\n");
   const prelude = `let S = null; const DESK = true, CAN_CLEAN = true, CAN_CLEAN_SPAM = true, UI = {view:"orders"};
     const CLEAN_OLD_APP = !(window.pvDesktop.version >= 10);
     const CLEAN = { inboxId:"", days:30, folder:"all", busy:"", progress:"", phase:"", result:null, sel:new Set() };
