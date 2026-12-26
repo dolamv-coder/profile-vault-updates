@@ -1,7 +1,7 @@
 // Exposes a small, fixed API to the page. The page never gets Node access.
 const { contextBridge, ipcRenderer } = require("electron");
 contextBridge.exposeInMainWorld("pvDesktop", {
-  version: 17,
+  version: 18,
   focusApp: () => ipcRenderer.invoke("app:focus"),
   attention: () => ipcRenderer.invoke("app:attention"),
   rescueSpam: (cfg) => ipcRenderer.invoke("imap:rescue-spam", cfg),
@@ -22,6 +22,11 @@ contextBridge.exposeInMainWorld("pvDesktop", {
   findRaffleWins: (cfg, opts) => ipcRenderer.invoke("imap:find-raffle-wins", cfg, opts),
   connectOutlookStart: (opts) => ipcRenderer.invoke("imap:device-start", opts),
   connectOutlookPoll: (opts) => ipcRenderer.invoke("imap:device-poll", opts),
+  // IMAP bridge (desktop 18): a bot on this PC reads verification codes through FAFO.
+  bridgeStart: (opts) => ipcRenderer.invoke("bridge:start", opts),
+  bridgeStop: () => ipcRenderer.invoke("bridge:stop"),
+  bridgeStatus: () => ipcRenderer.invoke("bridge:status"),
+  bridgeTest: (opts) => ipcRenderer.invoke("bridge:test", opts),
   appReady: () => ipcRenderer.invoke("app:ready"),
   updateInfo: () => ipcRenderer.invoke("update:info"),
   checkForUpdates: () => ipcRenderer.invoke("update:check"),

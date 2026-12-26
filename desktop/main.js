@@ -2,6 +2,7 @@ const { app, BrowserWindow, shell, Menu, ipcMain, dialog } = require("electron")
 const path = require("path");
 const fs = require("fs");
 const imap = require("./imap-sync");
+const bridge = require("./imap-bridge");
 const { Updater } = require("./updater");
 const { ensureShortcuts } = require("./shortcuts");
 
@@ -156,6 +157,18 @@ ipcMain.handle("imap:device-poll", async (_e, opts) => {
   return imap.devicePoll({ clientId: String(o.clientId || "").trim().slice(0, 200), deviceCode: String(o.deviceCode || "").slice(0, 4000), tenant: String(o.tenant || "") });
 });
 
+// --- IMAP bridge (desktop 18): a bot on this PC reads verification codes through FAFO. The renderer, which holds the
+// unlocked vault, starts it after unlock (if on) with the saved inboxes' credentials and a bridge password, and stops it
+// on lock; main runs the localhost server (127.0.0.1 only) and proxies to each real account (app password or OAuth). ---
+ipcMain.handle("bridge:start", async (_e, opts) => {
+  const o = opts && typeof opts === "object" ? opts : {};
+  const inboxes = (Array.isArray(o.inboxes) ? o.inboxes : []).slice(0, 500).map(clean).filter(haveCreds);
+  return bridge.start({ port: Number(o.port) || 1143, password: String(o.password || ""), inboxes });
+});
+ipcMain.handle("bridge:stop", async () => bridge.stop());
+ipcMain.handle("bridge:status", async () => bridge.status());
+ipcMain.handle("bridge:test", async (_e, opts) => bridge.test(opts && typeof opts === "object" ? opts : {}));
+
 // --- updates ---
 ipcMain.handle("update:info", () => ({ appVersion: app.getVersion(), version: updater.currentVersion(), source: updater.manifestUrl(), builtInSource: !!updater.cfg.manifestUrl, signed: !!updater.pubKey, status: updater.status }));
 ipcMain.handle("update:check", () => updater.check(true));
@@ -192,4 +205,5 @@ app.whenReady().then(() => {
   updater.start();
   ensureStartMenuShortcut();
 });
+app.on("will-quit", () => { try { bridge.stop(); } catch {} });
 app.on("window-all-closed", () => app.quit());
