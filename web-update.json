@@ -1,10 +1,10 @@
 {
-  "version": "1.9.179",
-  "url": "index-1.9.179.html",
+  "version": "1.9.180",
+  "url": "index-1.9.180.html",
   "sha256": "0b188ee05da195ef80e821fd7d51c3d3c52646f58e3ffb1019d73a07e217ad1a",
-  "signature": "hlggKpDgIrilMuiP7IdUBzJkLwAccCyzrgtkJuT1zgo4l/CaWz6TAE37645jVGy65xoPWZTiBntVt8K0/QJ+DA==",
+  "signature": "kE7h4iGyNSKd0+cwjle6hsQS4+uRauv/JL3SpEvFJZP9TeI5g5dkWhOFySW9Tvxm+uzkYWlLT5F6R5oXz131BA==",
   "minAppVersion": "0",
-  "notes": "New: an IMAP bridge so a checkout bot on this PC can read verification codes straight from FAFO. Turn it on under Settings, then IMAP bridge, point your bot's inbox at 127.0.0.1 with the password FAFO shows, and FAFO signs in to the real account for you — including Outlook accounts — and relays it read-only, so the account's own password never leaves FAFO. It runs only while FAFO is open and unlocked, and needs the newest FAFO download to work; your vault, license and inboxes are kept.",
+  "notes": "This fixes the Windows download: version 1.9.179's download wouldn't open (it closed with a \"Cannot find module\" error the moment it started). If FAFO was already running, nothing in the app changes — it's the same as 1.9.179, with the IMAP bridge under Settings → IMAP bridge. If you downloaded 1.9.179 and it didn't open, get this download instead; your vault, license and inboxes are kept.",
   "installerUrl": "",
-  "publishedAt": "2026-12-26T06:28:10.553Z"
+  "publishedAt": "2026-12-26T09:21:02.169Z"
 }
