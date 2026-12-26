@@ -1262,7 +1262,13 @@ stops it. The real account's password/token never reaches the bot, and nothing i
 `desktop/test/imap-bridge.test.cjs` runs the proxy against a pretend upstream and bot: login proxying (password and XOAUTH2,
 the bridge password swapped for the real one), the SELECT→EXAMINE rewrite, SEARCH/FETCH relay, that no mutation ever reaches
 upstream, wrong-password and unknown-email refusals, a literal password, and Test-from-here. Page 1.9.179 below. Sample values
-only — never a real token or password in the repo.
+only — never a real token or password in the repo. The v1.9.179 download didn't open (the owner's screenshot, 2026-12-26:
+"A JavaScript error occurred in the main process … Cannot find module './imap-bridge'"): `main.js` requires `./imap-bridge`,
+but `imap-bridge.js` wasn't in `build.mjs`'s `APP_FILES`, so it was never packaged into `resources/app.asar`. The fixed
+download is **v1.9.180** (still desktop 18: the app code is unchanged, only the packaging). `build.mjs` now runs
+`checkBundledRequires` before packaging, and `desktop/test/bundle.test.cjs` checks the same thing, each failing when a
+first-party `require("./x")` reachable from `main.js` or `preload.js` isn't in `APP_FILES`, so a forgotten module can't ship
+again.
 
 Email connections check the mail server's certificate before signing in. From
 desktop 11 they also trust Windows' trusted root certificates (`trust.js`,
@@ -4566,6 +4572,12 @@ connection details and lifecycle.
   Regenerate, Test, Turn off calling `bridgeStop`, the setting being in `LOCAL_SETTINGS`, an older desktop's note, and no
   bridge on the web. The desktop server itself is `desktop/test/imap-bridge.test.cjs` (above). Settings gain `bridge` (this
   device's own).
+
+1.9.180's page is byte for byte 1.9.179's: it re-releases it because the v1.9.179 **download** didn't open (the desktop fix
+is above, in the desktop 18 entry — `imap-bridge.js` wasn't bundled). Nothing in the page changed, so installed apps and the
+web version update to an identical page; the point of the bump is that the desktop download needs a published page of its
+version (`build.mjs` refuses a build newer than `update.json`). The note (`release-notes/1.9.180.txt`) says it fixes the
+Windows download.
 
 From 1.9.65, Settings → Web version & sync keeps a vault in step across the
 desktop app, the web version and other computers. The license worker stores
