@@ -10814,6 +10814,12 @@ function mailError(provider, err, email){
 }
 const loginById = (id) => (S.logins || []).find(l => l.id === id) || null;
 const inboxById = (id) => (S.inboxes || []).find(i => i.id === id) || null;
+// The sign-in fields for a desktop IMAP/SMTP cfg (sync, clean, forward, raffle, trash, Test). An app-password inbox gets
+// exactly {email, password, host, port}, as before; an Outlook OAuth inbox gets its Client ID, refresh token, secret and
+// tenant instead of a password, so the desktop app (v17) signs in with XOAUTH2.
+const deskAuth = (i) => i && i.authMethod === "oauth"
+  ? { email:i.email, host:i.host || "outlook.office365.com", port:i.port || "993", authMethod:"oauth", clientId:i.clientId || "", refreshToken:i.refreshToken || "", clientSecret:i.clientSecret || "", tenant:i.tenant || "consumers" }
+  : { email:i.email, password:i.password, host:i.host, port:i.port };
 const storeLabel = (l) => l.store === "other" ? (l.storeName || "Other store") : ((STORES.find(s => s[0] === l.store) || [0, l.store])[1]);
 const storeKeyOf = (l) => l.store === "other" ? "other:" + norm(l.storeName) : l.store;
 // Logo mark for a store filter pill: Target's red bullseye, and from 1.9.90 Pokémon Center's Pokéball (the owner's
@@ -12334,6 +12340,13 @@ function ibxNote(id, cred, res, at){
 }
 // What the page says itself, before sending anything (as the license worker refuses, and as imapLineOf sends).
 function webTestPre(c){
+  if (c.authMethod === "oauth"){
+    const email = baseMailAddr(c.email);
+    if (!/\S/.test(String(c.clientId || ""))) return "This inbox's Outlook Client ID is missing. Reconnect its Outlook sign-in first.";
+    if (!/\S/.test(String(c.refreshToken || ""))) return "This inbox's Outlook refresh token is missing. Reconnect its Outlook sign-in first.";
+    if (email.length > 254 || !/^[^\s@:]+@[^\s@:]+\.[^\s@:]+$/.test(email)) return "Check this inbox's email address.";
+    return "";
+  }
   const email = baseMailAddr(c.email), pw = cleanAppPw(c.provider, c.password);
   if (!/\S/.test(pw)) return "Add this inbox's app password first.";
   if (email.length > 254 || !/^[^\s@:]+@[^\s@:]+\.[^\s@:]+$/.test(email)) return "Check this inbox's email address.";
@@ -12347,8 +12360,10 @@ function webTestPre(c){
 async function webInboxTest(c){
   const ac = new AbortController(), timer = setTimeout(() => ac.abort(), 30000);
   try {
-    const r = await alertApi("/inbox/test", {method:"POST", signal:ac.signal,
-      body:JSON.stringify({email:baseMailAddr(c.email), password:cleanAppPw(c.provider, c.password), host:webTestHost(c), port:"993"})});
+    const body = c.authMethod === "oauth"
+      ? {email:baseMailAddr(c.email), authMethod:"oauth", clientId:String(c.clientId || "").trim(), refreshToken:String(c.refreshToken || "").trim(), clientSecret:typeof c.clientSecret === "string" ? c.clientSecret : "", tenant:c.tenant || "consumers"}
+      : {email:baseMailAddr(c.email), password:cleanAppPw(c.provider, c.password), host:webTestHost(c), port:"993"};
+    const r = await alertApi("/inbox/test", {method:"POST", signal:ac.signal, body:JSON.stringify(body)});
     let d = null;
     try { d = await r.json(); } catch(e){}
     const obj = !!d && typeof d === "object" && !Array.isArray(d);
@@ -12642,12 +12657,12 @@ async function testInboxHere(i){
   if (INBOX_TESTING.size){ toast("Another inbox is being tested. Try again in a moment."); return; }
   if (desk){
     if (SYNCING.has(i.id)){ toast(`${i.email} is syncing just now. Try again in a moment.`); return; }
-    if (!i.password){ toast(`Add the app password for ${i.email} first.`, "err"); return; }
+    if (i.authMethod !== "oauth" && !i.password){ toast(`Add the app password for ${i.email} first.`, "err"); return; }
     const S0 = S, id = i.id, tok = {asking:false};
-    const cred = {email:i.email, password:i.password, provider:i.provider, host:i.host, port:i.port};
+    const auth = deskAuth(i), cred = {provider:i.provider || "", ...auth};
     INBOX_TESTING.set(id, tok); inboxViews();
     let res;
-    try { res = await window.pvDesktop.testInbox({email:cred.email, password:cred.password, host:cred.host, port:cred.port}); }
+    try { res = await window.pvDesktop.testInbox(auth); }
     catch(e){ res = {ok:false, error:String(e && e.message || e)}; }
     if (INBOX_TESTING.get(id) === tok) INBOX_TESTING.delete(id);
     if (S !== S0) return;   // locked meanwhile
@@ -12667,7 +12682,7 @@ async function testInboxHere(i){
   INBOX_TESTING.set(id, tok); inboxViews();
   const yes = await inboxTestFirst();
   if (!yes || S !== S0 || !inboxTestOn()){ unmark(); inboxViews(); return; }
-  const cur = inboxById(id), cred = cur ? {email:cur.email, password:cur.password, provider:cur.provider, host:cur.host, port:cur.port} : null;
+  const cur = inboxById(id), cred = cur ? {provider:cur.provider || "", ...deskAuth(cur)} : null;
   const pre2 = cred ? webTestPre(cred) : "";
   if (!cred || pre2){ unmark(); inboxViews(); if (pre2) toast(pre2, "err"); return; }
   tok.asking = false; inboxViews();
@@ -13004,7 +13019,7 @@ function openDeleteCanceled(ids){
               prog.hidden = false;
               prog.innerHTML = `<span class="spin" aria-hidden="true"></span><span>Moving their emails to Trash in ${esc(ib.email)}${fresh.inboxes.length > 1 ? ` (${i + 1} of ${fresh.inboxes.length})` : ""}${parts.length > 1 ? `, part ${j + 1} of ${parts.length}` : ""}…</span>`;
               let r;
-              try { r = await window.pvDesktop.trashOrderMail({id:ib.id, email:ib.email, password:ib.password, host:ib.host, port:ib.port}, part, fresh.keep); }
+              try { r = await window.pvDesktop.trashOrderMail({id:ib.id, ...deskAuth(ib)}, part, fresh.keep); }
               catch(e){ r = {ok:false, error:String(e && e.message || e)}; }
               moved += +(r && r.moved) || 0;   // what moved before a failure counts too
               if (!r || !r.ok){ err = (r && r.error) || "something went wrong"; break; }
@@ -14395,7 +14410,7 @@ const CAN_FORWARD = !!(window.pvDesktop && window.pvDesktop.findOrderMail && win
 const FWD = {running:null, timer:null, soon:null, err:{}, hold:{}, want:false, checked:{}, lastAt:0, after:null, afterAt:0, picked:new Map()};
 const FWD_HOLD_MS = 60 * 60000;   // a mailbox the mail server is limiting is left an hour
 const FWD_CHUNK = 10;   // claimed and sent at a time, so FAFO closing mid-send sends few twice
-const fwdCfg = (ib) => ({id:ib.id, email:ib.email, password:ib.password, host:ib.host, port:ib.port});
+const fwdCfg = (ib) => ({id:ib.id, ...deskAuth(ib)});
 function fwdSoon(ms){
   clearTimeout(FWD.soon);
   FWD.soon = setTimeout(() => { FWD.soon = null; if (S) forwardSharedMail(); }, ms);
@@ -16225,12 +16240,12 @@ async function syncOneInbox(inbox, quiet){
   // Move verified order emails out of Spam first (the sync reads Spam either way).
   let rescued = 0, searched = 0;
   if (window.pvDesktop.rescueSpam && S.settings.rescueSpam !== false){
-    try { const rr = await window.pvDesktop.rescueSpam({id:inbox.id, email:inbox.email, password:inbox.password, host:inbox.host, port:inbox.port, days:Math.max(days, 7)}); if (rr && rr.ok) rescued = rr.moved || 0; } catch(e){}
+    try { const rr = await window.pvDesktop.rescueSpam({id:inbox.id, ...deskAuth(inbox), days:Math.max(days, 7)}); if (rr && rr.ok) rescued = rr.moved || 0; } catch(e){}
   }
   // Then what Find in Spam's saved searches match (1.9.136), whoever sent it.
   try { searched = await spamMovesRun(inbox, Math.max(days, 7)); } catch(e){}
   let res;
-  try { res = await window.pvDesktop.syncInbox({id:inbox.id, email:inbox.email, password:inbox.password, host:inbox.host, port:inbox.port, days}); }
+  try { res = await window.pvDesktop.syncInbox({id:inbox.id, ...deskAuth(inbox), days}); }
   catch(e){ res = {ok:false, error:"The sync stopped unexpectedly."}; }
   SYNCING.delete(inbox.id);
   const live = inboxById(inbox.id) || inbox;
@@ -18855,7 +18870,7 @@ function applyCleanSafety(r, spam){
 // ignore the rules, so they get none; one that fails or finds the folder rebuilt adds nothing (r.codesMissed), and those
 // emails wait for the next scan. noCount: the kept-safe count isn't shown (auto-clean), so no third scan for it.
 async function cleanScanFolder(ib, folder, days, codeDays, noCount){
-  const cfg = {id:ib.id, email:ib.email, password:ib.password, host:ib.host, port:ib.port, days, folder, loose:folder === "spam" && cleanSpamAll()};
+  const cfg = {id:ib.id, ...deskAuth(ib), days, folder, loose:folder === "spam" && cleanSpamAll()};
   const codeCfg = Object.assign({}, cfg, {rules:CLEAN_CODE_RULES, days:codeDays || days}), counts = (codeDays || days) === days;
   let c = null;
   if (!CLEAN_OLD_APP) try { c = await window.pvDesktop.scanPromos(codeCfg); } catch(e){}
@@ -19142,7 +19157,7 @@ async function cleanTrash(){
       let res;
       if (!ib) res = {ok:false, error:"This inbox isn't connected any more."};
       else {
-        try { res = await window.pvDesktop.trashPromos({id:ib.id, email:ib.email, password:ib.password, host:ib.host, port:ib.port, folder}, uids, r.uidValidity[k]); }
+        try { res = await window.pvDesktop.trashPromos({id:ib.id, ...deskAuth(ib), folder}, uids, r.uidValidity[k]); }
         catch(e){ res = {ok:false, error:"Moving stopped unexpectedly."}; }
       }
       if (!res.ok){ errs.push(`${r.all ? (email || "An inbox") + ", " : ""}${FOLDER_NAME[folder]}: ${res.error}`); if (r.all) continue; break; }
@@ -19228,7 +19243,7 @@ async function spamSearch(){
         emails[ib.id] = ib.email;
         CLEAN.progress = `Searching ${ib.email}'s Spam…`; const el = document.getElementById("clean-progress"); if (el) el.textContent = CLEAN.progress;
         let r;
-        try { r = await window.pvDesktop.listSpam({id:ib.id, email:ib.email, password:ib.password, host:ib.host, port:ib.port, days}); }
+        try { r = await window.pvDesktop.listSpam({id:ib.id, ...deskAuth(ib), days}); }
         catch(e){ r = {ok:false, error:"The search stopped unexpectedly."}; }
         if (S !== vault) return;
         if (!r || !r.ok){ if (n < copies.length - 1) continue; failed.push({email:ib.email, error:(r && r.error) || "The search stopped."}); break; }
@@ -19274,7 +19289,7 @@ async function spamMove(){
       let res;
       if (!ib) res = {ok:false, error:"This inbox isn't connected any more."};
       else {
-        try { res = await window.pvDesktop.spamToInbox({id:ib.id, email:ib.email, password:ib.password, host:ib.host, port:ib.port}, items.map(i => i.uid), r.uv[id]); }
+        try { res = await window.pvDesktop.spamToInbox({id:ib.id, ...deskAuth(ib)}, items.map(i => i.uid), r.uv[id]); }
         catch(e){ res = {ok:false, error:"Moving stopped unexpectedly."}; }
       }
       if (!res || !res.ok){ errs.push(`${email || "An inbox"}: ${(res && res.error) || "Moving stopped."}`); continue; }
@@ -19312,7 +19327,7 @@ async function spamMovesRun(inbox, days, out){
   const box = cleanBoxKey(inbox.email);
   if (SPAM_MOVING.has(box)) return 0;   // already running on this mailbox (a sync and the 10 minutes' run)
   const vault = S, key = spamMovesKey(qs), swept = SPAM_MOVES_SWEPT.get(inbox.id) === key;
-  const cfg = {id:inbox.id, email:inbox.email, password:inbox.password, host:inbox.host, port:inbox.port};
+  const cfg = {id:inbox.id, ...deskAuth(inbox)};
   SPAM_MOVING.add(box);
   const started = Date.now();
   days = Math.max(days, spamMovesDays(box, key, started));   // back to the mailbox's last run that went through, at least
@@ -19516,7 +19531,7 @@ async function runAutoClean(phone){
         const codes = cleanCodeSort(ib.id, folder, r, codeDays, codeGen), uids = codes.go;
         if (!uids.length){ codes.done(true); if (folder === "spam" && !r.codesMissed) delete owed[ib.id]; continue; }
         let res = {ok:false};
-        try { res = await window.pvDesktop.trashPromos({id:ib.id, email:ib.email, password:ib.password, host:ib.host, port:ib.port, folder}, uids, r.uidValidity); }
+        try { res = await window.pvDesktop.trashPromos({id:ib.id, ...deskAuth(ib), folder}, uids, r.uidValidity); }
         finally { codes.done(!!(res && res.ok)); }
         if (!res.ok){ err = err || `${ib.email}: ${res.error}`; ok = false; break; }
         moved += res.moved || 0;
@@ -20221,7 +20236,7 @@ function raffleSynced(){
 }
 
 // ---- Desktop 16's check of a mailbox
-const raffleCfg = (ib, days) => ({id:ib.id, email:ib.email, password:ib.password, host:ib.host, port:ib.port, days});
+const raffleCfg = (ib, days) => ({id:ib.id, ...deskAuth(ib), days});
 // This device's last check of a mailbox that went through (raffleOk, per device): on every inbox saved with it.
 function raffleOkSet(box, at){ for (const ib of S.inboxes || []) if (cleanBoxKey(ib.email) === box) ib.raffleOk = {at, k:RAFFLE_RULES_KEY, b:box}; }
 function raffleOkOf(box){
