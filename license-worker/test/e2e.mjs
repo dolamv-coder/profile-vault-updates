@@ -231,6 +231,14 @@ let ghDown = false;   // /gh-flaky.json can't be read
 const MS_REFRESH_OK = "M.sample-refresh-token-ok-not-real";
 const MS_ACCESS_OK = "sample-outlook-access-token-not-real";
 const msTokenCalls = [];
+// Connect Outlook account (device code flow, 1.9.178): a pretend device-code endpoint. start returns a device code; polling
+// it is pending once, then mints a refresh token. Sample, made-up values only. Separate arrays so the refresh-token tests'
+// msTokenCalls stay clean.
+const MS_DEVICE_CODE_OK = "sample-device-code-ok-not-real";
+const MS_DEVICE_REFRESH = "M.sample-device-refresh-not-real";
+const MS_FAFO_CLIENT_ID = "11111111-1111-1111-1111-111111111111";   // the inbox worker's MS_CLIENT_ID in these tests
+const msDeviceCalls = [];       // device-code start calls
+const msDevicePolls = {};       // device_code -> how many times it was polled
 const discord = createServer(async (req, res) => {
   const chunks = []; for await (const c of req) chunks.push(c);
   const raw = Buffer.concat(chunks), body = raw.toString();
@@ -313,11 +321,31 @@ const discord = createServer(async (req, res) => {
   // access token; anything else is an invalid_grant, as an expired or revoked token would be.
   if (req.method === "POST" && u.pathname.startsWith("/ms-token/")) {
     const p = new URLSearchParams(body);
+    // Device-code polling (Connect, 1.9.178): pending the first poll of a device code, then mints a refresh token. Kept out
+    // of msTokenCalls so the refresh-token tests' assertions on it stay clean.
+    if (p.get("grant_type") === "urn:ietf:params:oauth:grant-type:device_code") {
+      if (!p.get("client_id")) return send(400, { error: "invalid_request", error_description: "sample: missing client_id" });
+      const dc = p.get("device_code") || "";
+      msDevicePolls[dc] = (msDevicePolls[dc] || 0) + 1;
+      if (dc === "DENY") return send(400, { error: "authorization_declined", error_description: "sample: the user declined" });
+      if (dc === "EXPIRE") return send(400, { error: "expired_token", error_description: "sample: the code expired" });
+      if (dc !== MS_DEVICE_CODE_OK) return send(400, { error: "expired_token", error_description: "sample: unknown device code" });
+      if (msDevicePolls[dc] < 2) return send(400, { error: "authorization_pending", error_description: "sample: still waiting" });
+      return send(200, { token_type: "Bearer", scope: p.get("scope"), expires_in: 3600, ext_expires_in: 3600, access_token: MS_ACCESS_OK, refresh_token: MS_DEVICE_REFRESH });
+    }
     msTokenCalls.push({ tenant: u.pathname.slice("/ms-token/".length), clientId: p.get("client_id"), hasSecret: p.has("client_secret"),
       refresh: p.get("refresh_token"), scope: p.get("scope"), grant: p.get("grant_type") });
     if (p.get("grant_type") !== "refresh_token" || !p.get("client_id")) return send(400, { error: "invalid_request", error_description: "sample: missing client_id or grant_type" });
     if (p.get("refresh_token") !== MS_REFRESH_OK) return send(400, { error: "invalid_grant", error_description: "AADSTS70000: The provided value for the 'refresh_token' is not valid (sample)." });
     return send(200, { token_type: "Bearer", scope: p.get("scope"), expires_in: 3600, ext_expires_in: 3600, access_token: MS_ACCESS_OK });
+  }
+  // Microsoft's device-code endpoint (Connect, 1.9.178): /ms-device/<tenant>, POST form -> a device code and user code.
+  if (req.method === "POST" && u.pathname.startsWith("/ms-device/")) {
+    const p = new URLSearchParams(body);
+    msDeviceCalls.push({ tenant: u.pathname.slice("/ms-device/".length), clientId: p.get("client_id"), scope: p.get("scope") });
+    if (!p.get("client_id")) return send(400, { error: "invalid_request", error_description: "sample: missing client_id" });
+    return send(200, { device_code: MS_DEVICE_CODE_OK, user_code: "ABCD-1234", verification_uri: "https://microsoft.com/devicelogin",
+      interval: 1, expires_in: 900, message: "To sign in, use a web browser to open the page https://microsoft.com/devicelogin and enter the code ABCD-1234 to authenticate." });
   }
   send(404, {});
 });
@@ -8980,6 +9008,8 @@ try {
         "REQUIRE_APPROVAL=", "REQUIRED_GUILD_ID=", "MIN_ACCOUNT_AGE_DAYS=0",
         "INBOX_TEST_TIMEOUT_MS=6000", "INBOX_TESTS_PER_DAY=8", "INBOX_TEST_FAILS_PER_DAY=3", "INBOX_TESTS_ALL_PER_DAY=200",
         `MS_TOKEN_URL=http://127.0.0.1:${DISCORD_PORT}/ms-token/{tenant}`,
+        `MS_DEVICE_URL=http://127.0.0.1:${DISCORD_PORT}/ms-device/{tenant}`,
+        `MS_CLIENT_ID=${MS_FAFO_CLIENT_ID}`, "OAUTH_DEVICE_STARTS_PER_DAY=3",
         "INBOX_TEST_CONNECT=imap.gmail.com=localhost:8830,outlook.office365.com=localhost:8831,mail.bye-sample.com=localhost:8832,mail.silent-sample.com=localhost:8833,mail.huge-sample.com=localhost:8834,mail.smtp-sample.com=localhost:8835,mail.self-sample.com=localhost:8836,mail.wrongname-sample.com=localhost:8837,mail.notls-sample.com=localhost:8838,mail.nologin-sample.com=localhost:8840,mail.authlogin-sample.com=localhost:8841,mail.plain-sample.com=localhost:8842,mail.gate-sample.com=localhost:8843,*=localhost:8839",
       ]);
     } finally {
@@ -9001,6 +9031,13 @@ try {
     };
     const good = (host, who = SAM, port = "993") => ({ email: who.email, password: who.password, host, port });
     const as = (email, password = "abcdefghijklmnop") => ({ email, password });
+    // Connect Outlook account's device-code endpoints (1.9.178).
+    const dev = async (path, key, body) => {
+      const r = await fetchOnce(BASE + path, { method: "POST", signal: AbortSignal.timeout(20000),
+        headers: { ...(key ? { authorization: "Bearer " + key } : {}), "content-type": "application/json" }, body: JSON.stringify(body) });
+      let parsed; const text = await r.text(); try { parsed = JSON.parse(text); } catch { parsed = text; }
+      return { status: r.status, body: parsed };
+    };
     // The inbox worker's database, read while it runs (asynchronously, so the pretend servers and requests in flight go on).
     const execFileP = (cmd, args, opts) => new Promise((ok, no) => execFile(cmd, args, opts, (e, out, err) => e ? no(Object.assign(e, { stdout: out, stderr: err })) : ok(out)));
     const ibxSql = async (sql, tries = 5) => {
@@ -9293,13 +9330,48 @@ try {
       assert.equal(allConns(), conns0, "nothing connected");
       assert.equal(msTokenCalls.length, 0, "no token call");
     });
+    // Connect Outlook account (device code flow, 1.9.178): the worker proxies Microsoft's two device-code steps so a buyer
+    // signs in once and FAFO fills in the refresh token, with the account's own Client ID or FAFO's own app.
+    await test("Connect Outlook: start returns a code; polling it is pending, then mints a refresh token", async () => {
+      msDeviceCalls.length = 0; for (const k of Object.keys(msDevicePolls)) delete msDevicePolls[k];
+      const start = await dev("/oauth/device/start", K["3"], { clientId: "sample-client-id-not-real", tenant: "consumers" });
+      assert.equal(start.status, 200);
+      assert.deepEqual([start.body.userCode, start.body.deviceCode, start.body.verificationUri, start.body.interval],
+        ["ABCD-1234", MS_DEVICE_CODE_OK, "https://microsoft.com/devicelogin", 1]);
+      assert.match(start.body.message, /ABCD-1234/);
+      assert.deepEqual(msDeviceCalls, [{ tenant: "consumers", clientId: "sample-client-id-not-real",
+        scope: "offline_access https://outlook.office365.com/IMAP.AccessAsUser.All https://outlook.office365.com/SMTP.Send" }], "the device endpoint got the Client ID and the IMAP+SMTP+offline_access scope");
+      const p1 = await dev("/oauth/device/poll", K["3"], { deviceCode: start.body.deviceCode, clientId: "sample-client-id-not-real", tenant: "consumers" });
+      assert.deepEqual([p1.status, p1.body], [200, { status: "pending" }], "pending while the user hasn't finished");
+      const p2 = await dev("/oauth/device/poll", K["3"], { deviceCode: start.body.deviceCode, clientId: "sample-client-id-not-real", tenant: "consumers" });
+      assert.deepEqual([p2.status, p2.body], [200, { status: "ok", refreshToken: MS_DEVICE_REFRESH }], "then the refresh token, never the access token");
+    });
+    await test("Connect Outlook: start falls back to FAFO's own app (MS_CLIENT_ID) when no Client ID is sent", async () => {
+      msDeviceCalls.length = 0;
+      const start = await dev("/oauth/device/start", K["4"], {});
+      assert.equal(start.status, 200);
+      assert.equal(msDeviceCalls[0].clientId, MS_FAFO_CLIENT_ID, "FAFO's own app's Client ID was used");
+    });
+    await test("Connect Outlook: poll answers denied and expired, and no license is 401", async () => {
+      assert.deepEqual((await dev("/oauth/device/poll", K["4"], { deviceCode: "DENY", clientId: "c" })).body, { status: "denied" });
+      assert.deepEqual((await dev("/oauth/device/poll", K["4"], { deviceCode: "EXPIRE", clientId: "c" })).body, { status: "expired" });
+      assert.equal((await dev("/oauth/device/start", null, { clientId: "c" })).status, 401);
+      assert.equal((await dev("/oauth/device/poll", null, { deviceCode: "x", clientId: "c" })).status, 401);
+    });
+    await test("Connect Outlook: the daily start cap is per license (OAUTH_DEVICE_STARTS_PER_DAY=3)", async () => {
+      for (let i = 0; i < 3; i++) assert.equal((await dev("/oauth/device/start", K["5a"], { clientId: "c" })).status, 200, "start " + (i + 1));
+      const over = await dev("/oauth/device/start", K["5a"], { clientId: "c" });
+      assert.deepEqual([over.status, over.body.error], [429, "limit"], "the 4th is refused");
+      // Polling isn't capped (it runs every few seconds), so it still works at the cap.
+      assert.equal((await dev("/oauth/device/poll", K["5a"], { deviceCode: "EXPIRE", clientId: "c" })).status, 200);
+    });
     await test("inbox test: nothing about the inbox is kept or logged, and wrangler.toml sets none of the test settings", async () => {
       const tables = (await ibxRows("SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' AND name NOT LIKE '_cf_%' AND name NOT LIKE 'd1_%'")).map((x) => x.name);
       assert.ok(tables.includes("inbox_tests") && tables.includes("licenses"), tables.join(","));
       const dump = JSON.stringify(JSON.parse(await ibxSql(tables.map((t) => `SELECT * FROM "${t}"`).join("; "))).map((x) => x.results));
       const secrets = ["sam.sample", "quote.sample", "utf.sample", "webalert.sample", "browser.sample", "busy.sample", "throttle.sample", "noinbox.sample",
         "abcdefghijklmnop", 'pa"ss', "pässwörd", "wrongwrongwrong1", "nope-nope", "anything-sample", "wrong-sample-", "secret.sample.pw",
-        MS_REFRESH_OK, MS_ACCESS_OK, "oauth.sample", "work.sample", "sample-secret-not-real", "sample-client-id-not-real"];
+        MS_REFRESH_OK, MS_ACCESS_OK, "oauth.sample", "work.sample", "sample-secret-not-real", "sample-client-id-not-real", MS_DEVICE_REFRESH, MS_DEVICE_CODE_OK];
       for (const x of secrets) assert.ok(!dump.includes(x) && !dump.includes(JSON.stringify(x).slice(1, -1)), "not kept: " + x);
       const log = workerLog();
       assert.ok(log.includes("/inbox/test"), "the log is the inbox worker's");
@@ -9309,7 +9381,7 @@ try {
       }
       assert.deepEqual((await ibxRows("SELECT name FROM pragma_table_info('inbox_tests') ORDER BY cid")).map((x) => x.name), ["key_hash", "day", "n", "fails", "busy_until"]);
       const toml = readFileSync(join(root, "wrangler.toml"), "utf8");
-      for (const v of ["INBOX_TEST_CONNECT", "INBOX_TEST_TIMEOUT_MS", "INBOX_TESTS_PER_DAY", "INBOX_TEST_FAILS_PER_DAY", "INBOX_TESTS_ALL_PER_DAY", "MS_TOKEN_URL"]) {
+      for (const v of ["INBOX_TEST_CONNECT", "INBOX_TEST_TIMEOUT_MS", "INBOX_TESTS_PER_DAY", "INBOX_TEST_FAILS_PER_DAY", "INBOX_TESTS_ALL_PER_DAY", "MS_TOKEN_URL", "MS_DEVICE_URL", "OAUTH_DEVICE_STARTS_PER_DAY"]) {
         assert.ok(!new RegExp("^\\s*" + v + "\\s*=", "m").test(toml), v + " isn't set in wrangler.toml");
       }
     });

@@ -14,13 +14,32 @@ const t = async (name, fn) => { try { await fn(); pass++; } catch (e) { console.
 
 const GOOD_REFRESH = "M.sample-refresh-token-ok-not-real";
 const ACCESS = "sample-outlook-access-token-not-real";
-const calls = [];
+// Connect Outlook account (device code flow, 1.9.178). Sample values only.
+const DEVICE_CODE_OK = "sample-device-code-ok-not-real";
+const DEVICE_REFRESH = "M.sample-device-refresh-not-real";
+const calls = [], deviceCalls = [], devicePolls = {};
 const server = http.createServer(async (req, res) => {
   const chunks = []; for await (const c of req) chunks.push(c);
   const p = new URLSearchParams(Buffer.concat(chunks).toString());
+  const j = (code, o) => { res.writeHead(code, { "content-type": "application/json" }); res.end(JSON.stringify(o)); };
+  // Device-code start (/devicecode/<tenant>) and polling (the device_code grant on /token): kept out of `calls` so the
+  // refresh-token tests' assertions on it stay clean. Polling a code is pending once, then mints a refresh token.
+  if (/^\/devicecode\//.test(req.url)) {
+    deviceCalls.push({ tenant: req.url.replace(/^\/devicecode\//, ""), clientId: p.get("client_id"), scope: p.get("scope") });
+    if (!p.get("client_id")) return j(400, { error: "invalid_request", error_description: "sample: missing client_id" });
+    return j(200, { device_code: DEVICE_CODE_OK, user_code: "ABCD-1234", verification_uri: "https://microsoft.com/devicelogin",
+      interval: 1, expires_in: 900, message: "To sign in, open https://microsoft.com/devicelogin and enter the code ABCD-1234." });
+  }
+  if (p.get("grant_type") === "urn:ietf:params:oauth:grant-type:device_code") {
+    const dc = p.get("device_code") || "";
+    devicePolls[dc] = (devicePolls[dc] || 0) + 1;
+    if (dc === "DENY") return j(400, { error: "authorization_declined", error_description: "sample: the user declined" });
+    if (dc !== DEVICE_CODE_OK) return j(400, { error: "expired_token", error_description: "sample: unknown or expired device code" });
+    if (devicePolls[dc] < 2) return j(400, { error: "authorization_pending", error_description: "sample: still waiting" });
+    return j(200, { token_type: "Bearer", scope: p.get("scope"), expires_in: 3600, access_token: ACCESS, refresh_token: DEVICE_REFRESH });
+  }
   calls.push({ tenant: req.url.replace(/^\/token\//, ""), clientId: p.get("client_id"), hasSecret: p.has("client_secret"),
     refresh: p.get("refresh_token"), scope: p.get("scope"), grant: p.get("grant_type") });
-  const j = (code, o) => { res.writeHead(code, { "content-type": "application/json" }); res.end(JSON.stringify(o)); };
   if (p.get("grant_type") !== "refresh_token" || !p.get("client_id")) return j(400, { error: "invalid_request", error_description: "sample: missing client_id or grant_type" });
   if (p.get("refresh_token") !== GOOD_REFRESH) return j(400, { error: "invalid_grant", error_description: "AADSTS70000: The provided value for the 'refresh_token' is not valid (sample)." });
   j(200, { token_type: "Bearer", scope: p.get("scope"), expires_in: 3600, ext_expires_in: 3600, access_token: ACCESS });
@@ -29,6 +48,7 @@ const server = http.createServer(async (req, res) => {
 (async () => {
   await new Promise((r) => server.listen(0, "127.0.0.1", r));
   const tokenUrl = `http://127.0.0.1:${server.address().port}/token/{tenant}`;
+  const deviceUrl = `http://127.0.0.1:${server.address().port}/devicecode/{tenant}`;
   const base = (o = {}) => Object.assign({ email: "sam.sample@outlook.com", authMethod: "oauth", clientId: "sample-client-id-not-real",
     refreshToken: GOOD_REFRESH, clientSecret: "", tenant: "consumers", host: "outlook.office365.com", port: "993", msTokenUrl: tokenUrl }, o);
 
@@ -127,6 +147,38 @@ const server = http.createServer(async (req, res) => {
     const c = await _oauth.open(base());
     assert.ok(c && typeof c.connect === "function" && typeof c.getMailboxLock === "function", "a real ImapFlow, not the 4-key stub");
     try { c.close(); } catch {}
+  });
+
+  // Connect Outlook account (device code flow, 1.9.178): the desktop polls Microsoft directly.
+  await t("deviceStart: returns a user code and device code, asking for offline_access + IMAP + SMTP", async () => {
+    deviceCalls.length = 0; for (const k of Object.keys(devicePolls)) delete devicePolls[k];
+    const r = await _oauth.deviceStart({ clientId: "fafo-app-id", tenant: "consumers", msDeviceUrl: deviceUrl });
+    assert.ok(r.ok);
+    assert.deepEqual([r.userCode, r.deviceCode, r.verificationUri, r.interval], ["ABCD-1234", DEVICE_CODE_OK, "https://microsoft.com/devicelogin", 1]);
+    assert.match(r.message, /ABCD-1234/);
+    assert.deepEqual(deviceCalls, [{ tenant: "consumers", clientId: "fafo-app-id", scope: _oauth.MS_DEVICE_SCOPE }]);
+    assert.ok(/offline_access/.test(_oauth.MS_DEVICE_SCOPE) && /IMAP\.AccessAsUser\.All/.test(_oauth.MS_DEVICE_SCOPE) && /SMTP\.Send/.test(_oauth.MS_DEVICE_SCOPE), _oauth.MS_DEVICE_SCOPE);
+  });
+
+  await t("devicePoll: pending while the user signs in, then the refresh token (never the access token)", async () => {
+    for (const k of Object.keys(devicePolls)) delete devicePolls[k];
+    const start = await _oauth.deviceStart({ clientId: "c", msDeviceUrl: deviceUrl });
+    assert.deepEqual(await _oauth.devicePoll({ clientId: "c", deviceCode: start.deviceCode, msTokenUrl: tokenUrl }), { status: "pending" });
+    const ok = await _oauth.devicePoll({ clientId: "c", deviceCode: start.deviceCode, msTokenUrl: tokenUrl });
+    assert.deepEqual(ok, { status: "ok", refreshToken: DEVICE_REFRESH });
+  });
+
+  await t("devicePoll: denied, expired, and a network failure each have their own status", async () => {
+    assert.deepEqual(await _oauth.devicePoll({ clientId: "c", deviceCode: "DENY", msTokenUrl: tokenUrl }), { status: "denied" });
+    assert.deepEqual(await _oauth.devicePoll({ clientId: "c", deviceCode: "bogus", msTokenUrl: tokenUrl }), { status: "expired" });
+    assert.deepEqual(await _oauth.devicePoll({ clientId: "c", deviceCode: "x", msTokenUrl: "http://127.0.0.1:1/token/{tenant}" }), { status: "connect" });
+  });
+
+  await t("deviceStart: no Client ID is an error with no request; a network failure is an error too", async () => {
+    deviceCalls.length = 0;
+    assert.equal((await _oauth.deviceStart({ clientId: "", msDeviceUrl: deviceUrl })).ok, false);
+    assert.equal(deviceCalls.length, 0, "nothing was sent");
+    assert.equal((await _oauth.deviceStart({ clientId: "c", msDeviceUrl: "http://127.0.0.1:1/devicecode/{tenant}" })).ok, false);
   });
 
   server.close();

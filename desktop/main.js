@@ -47,6 +47,13 @@ const clean = (cfg) => ({
   password: String(cfg && cfg.password || ""),
   host: String(cfg && cfg.host || "").trim(),
   port: Number(cfg && cfg.port) || 993,
+  // Outlook OAuth (desktop 17): an inbox signs in with a Client ID + refresh token instead of an app password. These must
+  // reach imap-sync (isOauth / msAccessToken read them), so clean() carries them through.
+  authMethod: (cfg && cfg.authMethod) === "oauth" ? "oauth" : "imap",
+  clientId: String(cfg && cfg.clientId || "").trim(),
+  refreshToken: String(cfg && cfg.refreshToken || ""),
+  clientSecret: String(cfg && cfg.clientSecret || ""),
+  tenant: String(cfg && cfg.tenant || ""),
   days: Math.min(365, Math.max(1, Number(cfg && cfg.days) || 90)),
   id: String(cfg && cfg.id || ""),
   folder: String(cfg && cfg.folder || "inbox") === "spam" ? "spam" : "inbox",
@@ -54,41 +61,44 @@ const clean = (cfg) => ({
   // Clean emails rules from the page (regex sources); imap-sync checks them and falls back to its own.
   rules: { promoSubject: String(cfg && cfg.rules && cfg.rules.promoSubject || "").slice(0, 4000), surveyFrom: String(cfg && cfg.rules && cfg.rules.surveyFrom || "").slice(0, 4000) }
 });
+// An inbox is ready to sign in with either an app password or Outlook OAuth (Client ID + refresh token).
+const haveCreds = (c) => !!(c.email && c.host && (c.password || (c.authMethod === "oauth" && c.clientId && c.refreshToken)));
+const credErr = (c) => ({ ok: false, error: c.authMethod === "oauth" ? "Email, Client ID, refresh token and server are all needed." : "Email, app password and server are all needed." });
 
 ipcMain.handle("imap:test", async (_e, cfg) => {
   const c = clean(cfg);
-  if (!c.email || !c.password || !c.host) return { ok: false, error: "Email, app password and server are all needed." };
+  if (!haveCreds(c)) return credErr(c);
   return imap.test(c);
 });
 ipcMain.handle("imap:sync", async (e, cfg) => {
   const c = clean(cfg);
-  if (!c.email || !c.password || !c.host) return { ok: false, error: "Email, app password and server are all needed." };
+  if (!haveCreds(c)) return credErr(c);
   return imap.sync(c, (p) => { if (!e.sender.isDestroyed()) e.sender.send("imap:progress", Object.assign({ id: c.id }, p)); });
 });
 
 ipcMain.handle("imap:scan-promos", async (e, cfg) => {
   const c = clean(cfg);
-  if (!c.email || !c.password || !c.host) return { ok: false, error: "Email, app password and server are all needed." };
+  if (!haveCreds(c)) return credErr(c);
   c.days = Math.min(365, Math.max(1, Number(cfg && cfg.days) || 30));
   return imap.scanPromos(c, (p) => { if (!e.sender.isDestroyed()) e.sender.send("imap:progress", Object.assign({ id: c.id, clean: true }, p)); });
 });
 ipcMain.handle("imap:trash-promos", async (_e, cfg, uids, uidValidity) => {
   const c = clean(cfg);
-  if (!c.email || !c.password || !c.host) return { ok: false, error: "Email, app password and server are all needed." };
+  if (!haveCreds(c)) return credErr(c);
   return imap.trashPromos(c, uids, uidValidity);
 });
 
 // A canceled order's emails to Trash (pages from 1.9.105): orders [{no, since}], keep [order numbers that stay].
 ipcMain.handle("imap:trash-order-mail", async (_e, cfg, orders, keep) => {
   const c = clean(cfg);
-  if (!c.email || !c.password || !c.host) return { ok: false, error: "Email, app password and server are all needed." };
+  if (!haveCreds(c)) return credErr(c);
   const list = (Array.isArray(orders) ? orders : []).slice(0, 500).map(o => ({ no: String(o && o.no || "").slice(0, 40), since: String(o && o.since || "").slice(0, 10) }));
   return imap.trashOrderMail(c, list, (Array.isArray(keep) ? keep : []).slice(0, 50000).map(n => String(n || "").slice(0, 40)));
 });
 
 ipcMain.handle("imap:rescue-spam", async (_e, cfg) => {
   const c = clean(cfg);
-  if (!c.email || !c.password || !c.host) return { ok: false, error: "Email, app password and server are all needed." };
+  if (!haveCreds(c)) return credErr(c);
   c.days = Math.min(90, Math.max(1, Number(cfg && cfg.days) || 30));
   return imap.rescueSpam(c);
 });
@@ -96,20 +106,20 @@ ipcMain.handle("imap:rescue-spam", async (_e, cfg) => {
 // Find in Spam (pages from 1.9.136): Spam's emails for the page to search, and the ones it picked moved to the Inbox.
 ipcMain.handle("imap:list-spam", async (_e, cfg) => {
   const c = clean(cfg);
-  if (!c.email || !c.password || !c.host) return { ok: false, error: "Email, app password and server are all needed." };
+  if (!haveCreds(c)) return credErr(c);
   c.days = Math.min(90, Math.max(1, Number(cfg && cfg.days) || 30));
   return imap.listSpam(c);
 });
 ipcMain.handle("imap:spam-to-inbox", async (_e, cfg, uids, uidValidity) => {
   const c = clean(cfg);
-  if (!c.email || !c.password || !c.host) return { ok: false, error: "Email, app password and server are all needed." };
+  if (!haveCreds(c)) return credErr(c);
   return imap.spamToInbox(c, uids, String(uidValidity || "").slice(0, 40));
 });
 
 // An order's emails on to a buyer (pages from 1.9.139): found by order number, then the ones the page picked forwarded by SMTP.
 ipcMain.handle("imap:find-order-mail", async (_e, cfg, orders, others, opts) => {
   const c = clean(cfg);
-  if (!c.email || !c.password || !c.host) return { ok: false, error: "Email, app password and server are all needed." };
+  if (!haveCreds(c)) return credErr(c);
   const list = (Array.isArray(orders) ? orders : []).slice(0, 500).map(o => ({ no: String(o && o.no || "").slice(0, 40), since: String(o && o.since || "").slice(0, 10) }));
   const strs = (a, max, len) => (Array.isArray(a) ? a : []).slice(0, max).map(x => String(x || "").slice(0, len));
   const o = opts && typeof opts === "object" ? opts : {};
@@ -117,7 +127,7 @@ ipcMain.handle("imap:find-order-mail", async (_e, cfg, orders, others, opts) => 
 });
 ipcMain.handle("imap:forward-mail", async (_e, cfg, items, to) => {
   const c = clean(cfg);
-  if (!c.email || !c.password || !c.host) return { ok: false, error: "Email, app password and server are all needed." };
+  if (!haveCreds(c)) return credErr(c);
   const list = (Array.isArray(items) ? items : []).slice(0, 50).map(x => ({ id: String(x && x.id || "").slice(0, 64), folder: String(x && x.folder || "").slice(0, 300),
     uid: Math.max(0, Math.floor(Number(x && x.uid) || 0)), uidValidity: String(x && x.uidValidity || "").slice(0, 40) }));
   return imap.forwardMail(c, list, String(to || "").slice(0, 200));
@@ -125,13 +135,25 @@ ipcMain.handle("imap:forward-mail", async (_e, cfg, items, to) => {
 // Target Raffle (pages from 1.9.167): Target's drawing-win emails in an inbox, for the page to read. Read-only.
 ipcMain.handle("imap:find-raffle-wins", async (_e, cfg, opts) => {
   const c = clean(cfg);   // days 1–365, default 90
-  if (!c.email || !c.password || !c.host) return { ok: false, error: "Email, app password and server are all needed." };
+  if (!haveCreds(c)) return credErr(c);
   const o = opts && typeof opts === "object" ? opts : {}, r = o.rules && typeof o.rules === "object" ? o.rules : {};
   const whole = (x, max) => typeof x === "string" && x.length <= max ? x : "";   // a rule cut short could match something else
   return imap.findRaffleWins(c, {
     rules: { from: whole(r.from, 2000), subject: whole(r.subject, 2000), gmail: whole(r.gmail, 500),
       words: (Array.isArray(r.words) ? r.words : []).slice(0, 3).map((w) => whole(w, 40)) },
     skip: (Array.isArray(o.skip) ? o.skip : []).slice(0, 20000).map((x) => String(x || "")).filter((x) => /^[0-9a-f]{24}$/.test(x)) });
+});
+
+// Connect Outlook account (device code flow, 1.9.178): the desktop polls Microsoft directly. The page drives the two steps
+// and shows the code; these just forward the Client ID, tenant and device code. Production always uses Microsoft's own
+// endpoints (no override from the renderer).
+ipcMain.handle("imap:device-start", async (_e, opts) => {
+  const o = opts && typeof opts === "object" ? opts : {};
+  return imap.deviceStart({ clientId: String(o.clientId || "").trim().slice(0, 200), tenant: String(o.tenant || "") });
+});
+ipcMain.handle("imap:device-poll", async (_e, opts) => {
+  const o = opts && typeof opts === "object" ? opts : {};
+  return imap.devicePoll({ clientId: String(o.clientId || "").trim().slice(0, 200), deviceCode: String(o.deviceCode || "").slice(0, 4000), tenant: String(o.tenant || "") });
 });
 
 // --- updates ---

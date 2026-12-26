@@ -10707,6 +10707,11 @@ function openRestore(unlocked){
 const STORES = [["target","Target"],["walmart","Walmart"],["bestbuy","Best Buy"],["amazon","Amazon"],["gamestop","GameStop"],["pokemoncenter","Pokémon Center"],["costco","Costco"],["samsclub","Sam's Club"],["nike","Nike"],["other","Other store…"]];
 const PROVIDERS = [["gmail","Gmail","imap.gmail.com"],["outlook","Outlook / Hotmail","outlook.office365.com"],["yahoo","Yahoo","imap.mail.yahoo.com"],["icloud","iCloud","imap.mail.me.com"],["aol","AOL","imap.aol.com"],["zoho","Zoho","imap.zoho.com"],["stacked","Stacked (IMAP bridge)","imap.stacked.supply"],["custom","Other (custom IMAP server)",""]];
 const PROVIDER_BY_DOMAIN = {"gmail.com":"gmail","googlemail.com":"gmail","outlook.com":"outlook","hotmail.com":"outlook","live.com":"outlook","msn.com":"outlook","yahoo.com":"yahoo","ymail.com":"yahoo","icloud.com":"icloud","me.com":"icloud","mac.com":"icloud","aol.com":"aol","zoho.com":"zoho","stacked.supply":"stacked"};
+// Connect Outlook account (1.9.178): FAFO's own registered Microsoft app, so a buyer with no Client ID of their own can still
+// sign in. A Client ID is public (safe to ship). Empty until the seller registers the app in Azure and it's filled in here,
+// the worker's MS_CLIENT_ID and the desktop's constant; until then Connect needs the account's own Client ID (from its
+// export). The flow signs in with the account's Client ID when one is entered, else this one.
+const FAFO_MS_CLIENT_ID = "";
 // How to get the password each provider wants from mail apps. `shape` is what its app
 // passwords look like with spaces removed (only used for a gentle warning), `strip` marks
 // providers whose app passwords never contain spaces (people paste them with some), and
@@ -11369,6 +11374,11 @@ function imapFields(i, requirePw, allowOauth){
   <div class="how-card" id="i-guide" style="margin:14px 0 0">${appPwGuideHTML(i.provider || "", {email:i.email})}</div>
   </div>
   ${allowOauth ? `<div id="i-oauth"${oauth ? "" : ' style="display:none"'}>
+    <div class="how-card" id="i-connect" style="margin:0 0 12px">
+      <p style="margin:0 0 8px"><strong>Connect Outlook account</strong> — sign in to this mailbox once and FAFO fills in the refresh token. Nothing to paste.</p>
+      <button type="button" class="btn btn-sm btn-primary" data-i-connect>Connect Outlook account</button>
+      <p class="hint" style="margin:8px 0 0">Uses the Client ID below${FAFO_MS_CLIENT_ID ? ", or FAFO’s own app if you leave it blank" : " (from your account export)"}. Or paste a refresh token yourself.</p>
+    </div>
     <div class="form-grid">
     ${fieldHTML({name:"i_clientid", label:"Client ID", value:i.clientId, cls:"c6", showOpt:false, placeholder:"00000000-0000-0000-0000-000000000000", hint:"From your account export’s OAuth2 Client ID, or register your own app."})}
     ${fieldHTML({name:"i_refresh", label:"Refresh token", type:"password", ac:"new-password", cls:"c6", showOpt:false, placeholder:requirePw ? "Paste the OAuth2 refresh token" : "Leave blank to keep the current one"})}
@@ -11425,6 +11435,18 @@ function wireImap(panel, o = {}){
     setAuth(authIn.value);
   }
   $$("[data-i-guide]", panel).forEach(b => b.addEventListener("click", () => { if (b.dataset.iGuide === "refresh") openRefreshGuide(); else openClientIdGuide(); }));
+  const connectBtn = $("[data-i-connect]", panel);
+  if (connectBtn) connectBtn.addEventListener("click", () => openConnectOutlook({
+    clientId: val(panel, "i_clientid"), tenant: val(panel, "i_tenant") || "consumers",
+    onToken: (refreshToken, clientIdUsed, tn) => {
+      const rf = $('[name="i_refresh"]', panel), ci = $('[name="i_clientid"]', panel), tnEl = $('[name="i_tenant"]', panel);
+      if (rf) rf.value = refreshToken;
+      if (ci && clientIdUsed) ci.value = clientIdUsed;
+      if (tnEl && tn) tnEl.value = tn;
+      ["i_clientid", "i_refresh"].forEach(n => setErr(panel, n, ""));
+      toast("Outlook connected — save to keep it");
+    }
+  }));
   // The step-by-step setup (1.9.112) fills these fields in; changing one by hand afterwards takes back its note.
   const start = $("[data-ig-start]", panel), ready = $("#i-ready", panel);
   if (!start) return;
@@ -11498,15 +11520,103 @@ function openClientIdGuide(){
 function openRefreshGuide(){
   openLayer({ title:"Get your Refresh Token", small:false, dismiss:true,
     body:`<p style="margin:0 0 14px;color:var(--ink-2)">The long-lived key that keeps the mailbox connected without a password. You can't find it in Outlook — it's <strong style="color:var(--ink)">created by signing in once</strong>.</p>
-    <p class="note note-ok" style="margin:0 0 14px"><strong>Bought the account with OAuth?</strong> It's already made — copy the <strong>OAuth2 Refresh Token</strong> from your account export and paste it in. Skip the rest.</p>
+    <p class="note note-ok" style="margin:0 0 14px"><strong>Easiest:</strong> close this and press <strong>Connect Outlook account</strong>. Sign in to the mailbox once and FAFO fills in the refresh token for you — nothing to paste.</p>
+    <p class="note note-info" style="margin:0 0 14px"><strong>Already have one?</strong> If your account export has an <strong>OAuth2 Refresh Token</strong>, paste it into the box. Skip the rest.</p>
     <p style="margin:0 0 10px;color:var(--ink-2);font-weight:700">Or make one yourself · once per mailbox</p>
     <ol style="margin:0;padding-left:20px;line-height:1.6;color:var(--ink)">
-      <li>Run a Microsoft sign-in with your <strong>Client ID</strong> and the scopes <code>offline_access</code>, <code>IMAP.AccessAsUser.All</code> and <code>SMTP.Send</code> (any OAuth helper, or a one-time script, does this).</li>
+      <li>Run a Microsoft sign-in with your <strong>Client ID</strong> and the scopes <code>offline_access</code>, <code>IMAP.AccessAsUser.All</code> and <code>SMTP.Send</code> (Connect does exactly this; any OAuth helper or one-time script works too).</li>
       <li>Sign in to that mailbox and tap <strong>Accept</strong>. A self-registered personal-account app shows as "unverified" — that's expected; continue.</li>
       <li>Exchange the code it returns at the token endpoint for a <strong>refresh token</strong>, then paste that into FAFO.</li>
     </ol>
-    <p class="note note-warn" style="margin:14px 0 0">A refresh token lasts a long time but can stop working — if the mailbox password changes, it sits unused too long, or Microsoft locks the app. FAFO renews the short-lived access token from it automatically; if the refresh token itself stops working, make a new one and paste it in.</p>`,
+    <p class="note note-warn" style="margin:14px 0 0">A refresh token lasts a long time but can stop working — if the mailbox password changes, it sits unused too long, or Microsoft locks the app. FAFO renews the short-lived access token from it automatically; if the refresh token itself stops working, Connect again or paste a new one.</p>`,
     foot:`<button class="btn" data-close>Close</button>` });
+}
+// Connect Outlook account (1.9.178, device code flow): sign in to a mailbox once and FAFO keeps the refresh token — no token
+// to paste. The desktop polls Microsoft directly; the web version goes through the license worker (a browser can't call
+// Microsoft, for lack of CORS). It signs in with the account's own Client ID when one is entered, else FAFO's own app
+// (FAFO_MS_CLIENT_ID). opts: {clientId, tenant, onToken(refreshToken, clientIdUsed, tenant)}.
+function openConnectOutlook(opts){
+  opts = opts || {};
+  const typedCid = String(opts.clientId || "").trim(), tenant = opts.tenant || "consumers", cid = typedCid || FAFO_MS_CLIENT_ID;
+  const desk = !!(DESK && window.pvDesktop && window.pvDesktop.connectOutlookStart);
+  const canWeb = !desk && inboxTestOn();   // the web path signs in from FAFO's server, so it needs the vault's license key
+  if (!cid){
+    openLayer({ title:"Connect Outlook account", small:true, dismiss:true,
+      body:`<p class="note note-warn" style="margin:0">Enter the account's <strong>Client ID</strong> above first — it's the OAuth2 Client ID from your account export.${FAFO_MS_CLIENT_ID ? "" : " (FAFO's own Outlook app isn't set up yet, so a Client ID is needed for now.)"}</p>`,
+      foot:`<button class="btn btn-primary" data-close>OK</button>` });
+    return;
+  }
+  if (!desk && !canWeb){
+    openLayer({ title:"Connect Outlook account", small:true, dismiss:true,
+      body:`<p class="note note-warn" style="margin:0">Connect needs your license key in this browser. Turn on sync (Settings → Web version &amp; sync), or connect in the desktop app. You can also paste a refresh token by hand.</p>`,
+      foot:`<button class="btn btn-primary" data-close>OK</button>` });
+    return;
+  }
+  let closed = false, timer = null, deadline = 0;
+  const startApi = () => desk ? window.pvDesktop.connectOutlookStart({clientId:cid, tenant})
+    : alertApi("/oauth/device/start", {method:"POST", body:JSON.stringify({clientId:cid, tenant})}).then(async (r) => {
+        let d = null; try { d = await r.json(); } catch(e){}
+        return r.status === 200 && d ? Object.assign({ok:true}, d) : {ok:false, status:r.status, error:d && d.error, text:d && d.text};
+      }, () => ({ok:false, error:"offline"}));
+  const pollApi = (deviceCode) => desk ? window.pvDesktop.connectOutlookPoll({clientId:cid, deviceCode, tenant})
+    : alertApi("/oauth/device/poll", {method:"POST", body:JSON.stringify({clientId:cid, deviceCode, tenant})}).then(async (r) => {
+        let d = null; try { d = await r.json(); } catch(e){}
+        return r.status === 200 && d && d.status ? d : {status:"error"};
+      }, () => ({status:"connect"}));
+  openLayer({ title:"Connect Outlook account", small:true, dismiss:true,
+    onClose:() => { closed = true; clearTimeout(timer); },
+    mount:(panel, close) => {
+      const body = $(".panel-body", panel);
+      const set = (html) => { if (!closed) body.innerHTML = html; };
+      const fail = (msg, retry) => set(`<p class="note note-warn" style="margin:0 0 14px">${esc(msg)}</p>
+        <div style="display:flex;gap:8px">${retry ? '<button class="btn btn-primary" data-cx-retry>Try again</button>' : ""}<button class="btn" data-close>Close</button></div>`);
+      const run = async () => {
+        set(`<p style="margin:0;color:var(--ink-2)"><span class="spin" aria-hidden="true"></span> Starting the sign-in…</p>`);
+        let s; try { s = await startApi(); } catch(e){ s = {ok:false}; }
+        if (closed) return;
+        if (!s || !s.ok){
+          if (s && s.error === "no-app") return fail("FAFO's Outlook app isn't set up yet. Enter the account's Client ID and try again.", false);
+          if (s && (s.status === 429 || s.error === "limit")) return fail("Too many sign-ins started today. Try again tomorrow, or paste a refresh token by hand.", false);
+          if (s && s.status === 401) return fail("Your license wasn't recognized.", false);
+          return fail(s && (s.error || s.text) ? String(s.error || s.text) : "Couldn't start the sign-in. Check your connection and try again.", true);
+        }
+        const code = String(s.userCode || ""), uri = s.verificationUri || "https://microsoft.com/devicelogin", deviceCode = s.deviceCode;
+        let poll = Math.max(2, Number(s.interval) || 5);
+        deadline = Date.now() + Math.min(900, Number(s.expiresIn) || 900) * 1000;
+        set(`<p style="margin:0 0 12px">Open the page, enter this code, and sign in to the Outlook mailbox. FAFO fills in the rest — leave this window open.</p>
+          <div class="cx-code" style="font:700 30px/1.1 ui-monospace,Menlo,Consolas,monospace;letter-spacing:4px;text-align:center;background:var(--sheet-2);border:1px solid var(--line);border-radius:10px;padding:16px;margin:0 0 12px;user-select:all">${esc(code)}</div>
+          <div style="display:flex;gap:8px;flex-wrap:wrap;margin:0 0 14px">
+            <a class="btn btn-primary" href="${esc(uri)}" target="_blank" rel="noopener">Open the page</a>
+            <button class="btn" type="button" data-cx-copy>Copy code</button>
+          </div>
+          <p class="note note-info" style="margin:0"><span class="spin" aria-hidden="true"></span> Waiting for you to finish signing in…</p>
+          <p class="hint" style="margin:10px 0 0">A self-registered personal-account app can show as "unverified" — that's expected; tap Accept to continue.</p>`);
+        const copy = $("[data-cx-copy]", body);
+        if (copy) copy.addEventListener("click", () => { if (navigator.clipboard) navigator.clipboard.writeText(code).then(() => toast("Code copied"), () => {}); });
+        const tick = async () => {
+          if (closed) return;
+          if (Date.now() > deadline) return fail("The code expired before sign-in finished. Try again.", true);
+          let r; try { r = await pollApi(deviceCode); } catch(e){ r = {status:"connect"}; }
+          if (closed) return;
+          const st = r && r.status;
+          if (st === "ok" && r.refreshToken){
+            set(`<p class="note note-ok" style="margin:0">${ic("check")} Signed in. Filling in the refresh token…</p>`);
+            if (opts.onToken) opts.onToken(r.refreshToken, cid, tenant);
+            setTimeout(() => { if (!closed) close(); }, 700);
+            return;
+          }
+          if (st === "pending"){ timer = setTimeout(tick, poll * 1000); return; }
+          if (st === "slow_down"){ poll += 5; timer = setTimeout(tick, poll * 1000); return; }
+          if (st === "expired") return fail("The code expired before sign-in finished. Try again.", true);
+          if (st === "denied") return fail("The sign-in was declined. Try again and tap Accept.", true);
+          if (st === "connect"){ timer = setTimeout(tick, Math.max(poll, 5) * 1000); return; }
+          return fail(r && r.error ? String(r.error) : "The sign-in didn't finish. Try again.", true);
+        };
+        timer = setTimeout(tick, poll * 1000);
+      };
+      body.addEventListener("click", (e) => { if (e.target.closest("[data-cx-retry]")){ clearTimeout(timer); run(); } });
+      run();
+    }});
 }
 // 1.9.112: a store login needs its inbox (the owner's request), so this window walks anyone who doesn't know how
 // through setting one up: which inbox gets the account's emails, the app password its provider wants (APP_PW's steps

@@ -20,6 +20,8 @@ contextBridge.exposeInMainWorld("pvDesktop", {
   findOrderMail: (cfg, orders, others, opts) => ipcRenderer.invoke("imap:find-order-mail", cfg, orders, others, opts),
   forwardMail: (cfg, items, to) => ipcRenderer.invoke("imap:forward-mail", cfg, items, to),
   findRaffleWins: (cfg, opts) => ipcRenderer.invoke("imap:find-raffle-wins", cfg, opts),
+  connectOutlookStart: (opts) => ipcRenderer.invoke("imap:device-start", opts),
+  connectOutlookPoll: (opts) => ipcRenderer.invoke("imap:device-poll", opts),
   appReady: () => ipcRenderer.invoke("app:ready"),
   updateInfo: () => ipcRenderer.invoke("update:info"),
   checkForUpdates: () => ipcRenderer.invoke("update:check"),

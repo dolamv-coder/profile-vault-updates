@@ -132,6 +132,50 @@ async function withToken(cfg) {
 const imapAuth = (cfg) => (cfg.accessToken ? { user: cfg.email, accessToken: cfg.accessToken } : { user: cfg.email, pass: cfg.password });
 const smtpAuth = (cfg) => (cfg.accessToken ? { type: "OAuth2", user: cfg.email, accessToken: cfg.accessToken } : { user: cfg.email, pass: cfg.password });
 
+// Connect Outlook account (device code flow, 1.9.178): sign in to a mailbox once and keep the refresh token, so there's no
+// password and nothing to paste. The desktop polls Microsoft directly (a browser can't, for lack of CORS — the web version
+// goes through the license worker). deviceStart gets a short code to show; devicePoll is pending until the user finishes, then
+// returns the refresh token. MS_DEVICE_SCOPE asks for offline_access so a refresh token is issued, plus IMAP and SMTP so the
+// token it mints works for both. Nothing of the code or token is logged. o.msDeviceUrl / o.msTokenUrl override the endpoints
+// for tests only (with {tenant}).
+const MS_DEVICE_SCOPE = "offline_access https://outlook.office365.com/IMAP.AccessAsUser.All https://outlook.office365.com/SMTP.Send";
+const msDeviceUrl = (o) => (o.msDeviceUrl || "https://login.microsoftonline.com/{tenant}/oauth2/v2.0/devicecode").replace("{tenant}", encodeURIComponent(msTenant(o.tenant)));
+const msTokenUrlOf = (o) => (o.msTokenUrl || "https://login.microsoftonline.com/{tenant}/oauth2/v2.0/token").replace("{tenant}", encodeURIComponent(msTenant(o.tenant)));
+const msClean = (s) => String(s).replace(/\s+/g, " ").trim().slice(0, 200);
+async function deviceStart(o = {}) {
+  const clientId = String(o.clientId || "").trim();
+  if (!clientId) return { ok: false, error: "No Client ID for the Outlook sign-in." };
+  const form = new URLSearchParams({ client_id: clientId, scope: MS_DEVICE_SCOPE });
+  let res;
+  try { res = await fetch(msDeviceUrl(o), { method: "POST", headers: { "content-type": "application/x-www-form-urlencoded" }, body: form.toString() }); }
+  catch { return { ok: false, error: "Couldn't reach Microsoft to start the sign-in. Check this computer's connection." }; }
+  let j = null; try { j = await res.json(); } catch {}
+  if (res.ok && j && j.device_code && j.user_code) {
+    return { ok: true, userCode: String(j.user_code), verificationUri: typeof j.verification_uri === "string" ? j.verification_uri : (typeof j.verification_url === "string" ? j.verification_url : "https://microsoft.com/devicelogin"),
+      deviceCode: String(j.device_code), interval: Number(j.interval) > 0 ? Number(j.interval) : 5, expiresIn: Number(j.expires_in) > 0 ? Number(j.expires_in) : 900,
+      message: typeof j.message === "string" ? j.message.slice(0, 400) : "" };
+  }
+  const msg = j && (j.error_description || j.error) ? String(j.error_description || j.error) : ("Microsoft device sign-in failed (HTTP " + res.status + ").");
+  return { ok: false, error: msClean(msg) };
+}
+async function devicePoll(o = {}) {
+  const clientId = String(o.clientId || "").trim(), deviceCode = String(o.deviceCode || "").trim();
+  if (!clientId || !deviceCode) return { status: "error", error: "Missing the Client ID or device code." };
+  const form = new URLSearchParams({ client_id: clientId, grant_type: "urn:ietf:params:oauth:grant-type:device_code", device_code: deviceCode });
+  let res;
+  try { res = await fetch(msTokenUrlOf(o), { method: "POST", headers: { "content-type": "application/x-www-form-urlencoded" }, body: form.toString() }); }
+  catch { return { status: "connect" }; }
+  let j = null; try { j = await res.json(); } catch {}
+  if (res.ok && j && typeof j.refresh_token === "string" && j.refresh_token) return { status: "ok", refreshToken: j.refresh_token };
+  const err = j && typeof j.error === "string" ? j.error : "";
+  if (err === "authorization_pending") return { status: "pending" };
+  if (err === "slow_down") return { status: "slow_down" };
+  if (err === "expired_token") return { status: "expired" };
+  if (err === "authorization_declined" || err === "access_denied") return { status: "denied" };
+  const msg = j && (j.error_description || j.error) ? String(j.error_description || j.error) : ("Microsoft sign-in failed (HTTP " + res.status + ").");
+  return { status: "error", error: msClean(msg) };
+}
+
 function client(cfg) {
   const c = new ImapFlow({
     host: cfg.host, port: Number(cfg.port) || 993,
@@ -410,10 +454,10 @@ async function sync(cfg, onProgress) {
   }
 }
 
-module.exports = { test, sync, friendlyError, CONFIRM, SKIP, CERT_ERROR };
+module.exports = { test, sync, friendlyError, CONFIRM, SKIP, CERT_ERROR, deviceStart, devicePoll };
 module.exports._cert = { certProblem, certDetail, explain };
 module.exports._timeouts = TIMEOUTS;
-module.exports._oauth = { msAccessToken, withToken, isOauth, imapAuth, smtpAuth, msTenant, MS_SCOPE, open, cache: _msCache };
+module.exports._oauth = { msAccessToken, withToken, isOauth, imapAuth, smtpAuth, msTenant, MS_SCOPE, MS_DEVICE_SCOPE, open, deviceStart, devicePoll, cache: _msCache };
 
 // ================= Clean emails =================
 // Finds promotional mail (newsletters, sales) so the user can move it to Trash.

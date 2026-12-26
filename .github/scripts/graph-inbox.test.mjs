@@ -23,7 +23,7 @@ if (!/data-i-auth/.test(HTML)) {
 }
 const END = "\ntry { if (window.pvDesktop && window.pvDesktop.appReady) window.pvDesktop.appReady(); } catch(e){}\n})();";
 assert.equal(HTML.split(END).length, 2, "couldn't find the end of the app's code");
-const PAGE = HTML.replace(END, "\nwindow.__t = {get S(){ return S; }, persist, render, openInboxEditor, openImportInboxes, parseAccountExport, uid};" + END);
+const PAGE = HTML.replace(END, "\nwindow.__t = {get S(){ return S; }, persist, render, openInboxEditor, openImportInboxes, parseAccountExport, openConnectOutlook, keepTypedLic, uid};" + END);
 let chromium;
 try { ({ chromium } = createRequire(import.meta.url)("playwright")); }
 catch (e) { console.error("This test needs Playwright: npm install --no-save playwright, then npx playwright install chromium"); process.exit(1); }
@@ -43,12 +43,29 @@ const exportCsv = [
   ",,bad-not-email,Pw,,,,,,,,Bad Row",
 ].join("\r\n");
 
+const LIC = "PVLT-TEST-TEST-TEST-TEST";
+// A pretend license worker for Connect Outlook account (the device-code proxy). start returns a code; poll is ok at once.
+const CORS = { "access-control-allow-origin": "https://app.fafoaco.com" };
+const wjson = (route, status, body) => route.fulfill({ status, contentType: "application/json", headers: CORS, body: JSON.stringify(body) });
+const deviceCalls = [];
+const worker = async (route, req, u) => {
+  const m = req.method(), p = u.pathname, auth = req.headers().authorization || "";
+  if (m === "OPTIONS") return route.fulfill({ status: 204, headers: { ...CORS, "access-control-allow-methods": "GET, POST, OPTIONS", "access-control-allow-headers": "authorization, content-type" } });
+  if (auth !== "Bearer " + LIC) return wjson(route, 401, { error: "license not recognized" });
+  if (p === "/oauth/device/start" && m === "POST") {
+    deviceCalls.push(JSON.parse(req.postData() || "{}"));
+    return wjson(route, 200, { userCode: "WXYZ-7788", verificationUri: "https://microsoft.com/devicelogin", deviceCode: "dev-sample-not-real", interval: 1, expiresIn: 900, message: "Open https://microsoft.com/devicelogin and enter WXYZ-7788." });
+  }
+  if (p === "/oauth/device/poll" && m === "POST") return wjson(route, 200, { status: "ok", refreshToken: "M.SAMPLE-connected-refresh-not-real" });
+  return wjson(route, 404, { error: "not found" });
+};
 const browser = await chromium.launch();
 const errors = [];
 const ctx = await browser.newContext({ viewport: { width: 1280, height: 900 } });
 await ctx.route("**/*", async (route) => {
-  const u = new URL(route.request().url());
+  const req = route.request(), u = new URL(req.url());
   if (u.origin === "https://app.fafoaco.com") return u.pathname === "/" ? route.fulfill({ status: 200, contentType: "text/html; charset=utf-8", body: PAGE }) : route.fulfill({ status: 404, body: "" });
+  if (u.origin === "https://license.fafoaco.com" || u.origin === "https://orbit-license.orbit-app.workers.dev") return worker(route, req, u);
   return route.fulfill({ status: 404, body: "" });
 });
 await ctx.addInitScript(() => { try { localStorage.setItem("orbit-guide", JSON.stringify({ later: Date.UTC(2100, 0, 1) })); } catch (e) {} });
@@ -137,6 +154,44 @@ try {
     await page.$eval(LAYER + '[data-i-guide="refresh"]', (e) => e.click());
     await page.waitForFunction(() => /Or make one yourself/.test(document.querySelector("#layers").textContent));
     assert.match(await page.$eval("#layers", (e) => e.textContent), /Get your Refresh Token/);
+    await closeLayers();
+  });
+
+  await test("the refresh-token guide points at Connect Outlook account", async () => {
+    await addInbox();
+    await page.click(LAYER + '[data-i-auth="oauth"]');
+    await page.$eval(LAYER + '[data-i-guide="refresh"]', (e) => e.click());
+    await page.waitForFunction(() => /Connect Outlook account/.test(document.querySelector("#layers").textContent));
+    await closeLayers();
+  });
+
+  await test("Connect Outlook account: the device-code window shows the code, then fills in the refresh token", async () => {
+    deviceCalls.length = 0;
+    await ev((lic) => { window.__t.keepTypedLic(lic); window.__t.persist(); }, LIC);
+    await addInbox();
+    await page.click(LAYER + '[data-i-auth="oauth"]');
+    await page.fill(LAYER + '[name="i_clientid"]', "33333333-3333-3333-3333-333333333333");
+    await page.click(LAYER + "[data-i-connect]");
+    await page.waitForFunction(() => /WXYZ-7788/.test(document.querySelector("#layers").textContent), { timeout: 10000 });
+    const said = await page.$eval("#layers", (e) => e.textContent);
+    assert.match(said, /Waiting for you to finish signing in/);
+    assert.ok(await page.$('#layers a[href="https://microsoft.com/devicelogin"]'), "the Open the page link");
+    // polls, fills the editor's refresh token + client id, and closes the Connect window
+    await page.waitForFunction(() => { const v = document.querySelector('#layers [name="i_refresh"]'); return v && v.value === "M.SAMPLE-connected-refresh-not-real"; }, { timeout: 15000 });
+    const got = await page.$eval(LAYER, (l) => ({ r: l.querySelector('[name="i_refresh"]').value, c: l.querySelector('[name="i_clientid"]').value }));
+    assert.deepEqual(got, { r: "M.SAMPLE-connected-refresh-not-real", c: "33333333-3333-3333-3333-333333333333" });
+    assert.equal(deviceCalls.length, 1, "one device start");
+    assert.deepEqual(deviceCalls[0], { clientId: "33333333-3333-3333-3333-333333333333", tenant: "consumers" });
+    await closeLayers();
+  });
+
+  await test("Connect Outlook account: with no Client ID and no FAFO app, it asks for the Client ID", async () => {
+    deviceCalls.length = 0;
+    await addInbox();
+    await page.click(LAYER + '[data-i-auth="oauth"]');
+    await page.click(LAYER + "[data-i-connect]");
+    await page.waitForFunction(() => /Enter the account's Client ID/.test(document.querySelector("#layers").textContent));
+    assert.equal(deviceCalls.length, 0, "nothing started without a Client ID");
     await closeLayers();
   });
 
