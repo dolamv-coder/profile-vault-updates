@@ -20,6 +20,8 @@ function friendlyError(e) {
   if (m === "SEARCH_FAILED") return "The mail server couldn't search this inbox, so its emails weren't moved.";
   if (m === "MOVE_FAILED") return "The mail server didn't move the emails to Trash, so they're where they were.";
   if (m === "SEARCH_REFUSED") return "The mail server couldn't search this inbox just now. Try again in a moment.";
+  // Outlook OAuth (desktop 17): a refused or expired refresh token. Its own words, not the app-password advice below.
+  if (e && e.oauth) return (e.message && e.message.length > 3) ? e.message : "Outlook sign-in failed. Reconnect this inbox in FAFO.";
   if (e && e.authenticationFailed || /AUTHENTICATIONFAILED|Invalid credentials|authentication failed|LOGIN failed/i.test(m))
     return "Sign-in failed. Use an app password, not your normal password, and check the email address.";
   if (/ENOTFOUND|EAI_AGAIN/i.test(m)) return "Couldn't find that mail server. Check the provider or server name.";
@@ -87,11 +89,54 @@ async function explain(e, cfg) {
 // How long a connection may wait: a mail server that answers nothing for `socket` ms mid-command is given up on. Tests
 // shorten them (_timeouts).
 const TIMEOUTS = { socket: 60000, greeting: 20000, connection: 20000 };
+
+// Outlook OAuth (desktop 17, pages from 1.9.178). Some inboxes sign in with Microsoft's OAuth, not an app password: the
+// account-manager export carries a Client ID and a refresh token. FAFO trades the refresh token for a short-lived access
+// token at Microsoft's endpoint, then signs in to IMAP and SMTP with XOAUTH2 (the IMAP engine is unchanged; only the
+// credential differs). The access token is cached per refresh token until shortly before it expires, so one sync run makes
+// one token call. Nothing of the token is logged. MS_TOKEN_URL (with {tenant}) overrides the endpoint for tests only.
+const MS_TENANTS = new Set(["consumers", "organizations", "common"]);
+const msTenant = (t) => (MS_TENANTS.has(t) ? t : "consumers");
+const MS_SCOPE = "https://outlook.office365.com/IMAP.AccessAsUser.All https://outlook.office365.com/SMTP.Send offline_access";
+const _msCache = new Map();   // clientId\nrefreshToken\nclientSecret → { token, exp }
+function isOauth(cfg) { return !!cfg && (cfg.authMethod === "oauth" || (!!cfg.clientId && !!cfg.refreshToken && !cfg.password)); }
+async function msAccessToken(cfg) {
+  const clientId = String(cfg.clientId || "").trim(), refreshToken = String(cfg.refreshToken || "").trim();
+  const clientSecret = typeof cfg.clientSecret === "string" ? cfg.clientSecret : "";
+  if (!clientId || !refreshToken) throw Object.assign(new Error("This inbox's Outlook sign-in isn't set up (no Client ID or refresh token). Reconnect it in FAFO."), { oauth: true, authenticationFailed: true });
+  const key = clientId + "\n" + refreshToken + "\n" + clientSecret;
+  const hit = _msCache.get(key);
+  if (hit && hit.exp > Date.now() + 60000) return hit.token;
+  const base = cfg.msTokenUrl || "https://login.microsoftonline.com/{tenant}/oauth2/v2.0/token";
+  const url = base.replace("{tenant}", encodeURIComponent(msTenant(cfg.tenant)));
+  const form = new URLSearchParams({ client_id: clientId, grant_type: "refresh_token", refresh_token: refreshToken, scope: MS_SCOPE });
+  if (clientSecret) form.set("client_secret", clientSecret);
+  let res;
+  try { res = await fetch(url, { method: "POST", headers: { "content-type": "application/x-www-form-urlencoded" }, body: form.toString() }); }
+  catch { throw Object.assign(new Error("Couldn't reach Microsoft to sign in to this inbox."), { code: "NoConnection" }); }
+  let j = null; try { j = await res.json(); } catch {}
+  if (res.ok && j && typeof j.access_token === "string" && j.access_token) {
+    const secs = Number(j.expires_in) > 0 ? Number(j.expires_in) : 3600;
+    _msCache.set(key, { token: j.access_token, exp: Date.now() + secs * 1000 });
+    return j.access_token;
+  }
+  const msg = j && (j.error_description || j.error) ? String(j.error_description || j.error) : ("Microsoft sign-in failed (HTTP " + res.status + ").");
+  throw Object.assign(new Error("Outlook sign-in failed: " + msg.replace(/\s+/g, " ").trim().slice(0, 180)), { oauth: true, authenticationFailed: true });
+}
+// The cfg with an access token filled in (OAuth inboxes), else unchanged. Already-minted tokens (forwardMail does its own)
+// are kept, so a run never trades the refresh token twice.
+async function withToken(cfg) {
+  if (!isOauth(cfg) || cfg.accessToken) return cfg;
+  return Object.assign({}, cfg, { accessToken: await msAccessToken(cfg) });
+}
+const imapAuth = (cfg) => (cfg.accessToken ? { user: cfg.email, accessToken: cfg.accessToken } : { user: cfg.email, pass: cfg.password });
+const smtpAuth = (cfg) => (cfg.accessToken ? { type: "OAuth2", user: cfg.email, accessToken: cfg.accessToken } : { user: cfg.email, pass: cfg.password });
+
 function client(cfg) {
   const c = new ImapFlow({
     host: cfg.host, port: Number(cfg.port) || 993,
     secure: cfg.secure !== false,
-    auth: { user: cfg.email, pass: cfg.password },
+    auth: imapAuth(cfg),
     logger: false, emitLogs: false,
     socketTimeout: TIMEOUTS.socket, greetingTimeout: TIMEOUTS.greeting, connectionTimeout: TIMEOUTS.connection,
     tls: cfg.insecureTls ? { rejectUnauthorized: false } : trust.tlsOptions()
@@ -106,8 +151,19 @@ function client(cfg) {
   c.on("error", () => {});
   return c;
 }
-// Every connection waits until Windows' trusted certificates have been read (once, at startup).
-async function open(cfg) { await trust.ready; return client(cfg); }
+// Every connection waits until Windows' trusted certificates have been read (once, at startup). An OAuth inbox trades its
+// refresh token for an access token first; if that fails, open returns a stub whose connect() rejects, so each caller's own
+// try/catch turns it into {ok:false, error} through explain(), exactly as a failed sign-in would.
+async function open(cfg) {
+  await trust.ready;
+  if (isOauth(cfg) && !cfg.accessToken) {
+    let token;
+    try { token = await msAccessToken(cfg); }
+    catch (e) { return { connect() { return Promise.reject(e); }, async logout() {}, close() {}, on() {} }; }
+    return client(Object.assign({}, cfg, { accessToken: token }));
+  }
+  return client(cfg);
+}
 
 async function test(cfg) {
   const c = await open(cfg);
@@ -357,6 +413,7 @@ async function sync(cfg, onProgress) {
 module.exports = { test, sync, friendlyError, CONFIRM, SKIP, CERT_ERROR };
 module.exports._cert = { certProblem, certDetail, explain };
 module.exports._timeouts = TIMEOUTS;
+module.exports._oauth = { msAccessToken, withToken, isOauth, imapAuth, smtpAuth, msTenant, MS_SCOPE, open, cache: _msCache };
 
 // ================= Clean emails =================
 // Finds promotional mail (newsletters, sales) so the user can move it to Trash.
@@ -977,7 +1034,7 @@ function smtpServers(host) {
 // requeue, then the message fails and the call says so.
 function smtpOptions(cfg, s) {
   return { host: s.host, port: s.port, secure: s.port === 465, requireTLS: s.port !== 465, pool: true, maxConnections: 1, maxMessages: 100, maxRequeues: 1,
-    auth: { user: cfg.email, pass: cfg.password }, connectionTimeout: 20000, greetingTimeout: 20000, socketTimeout: 60000,
+    auth: smtpAuth(cfg), connectionTimeout: 20000, greetingTimeout: 20000, socketTimeout: 60000,
     tls: cfg.insecureTls ? { rejectUnauthorized: false } : Object.assign({ servername: s.host }, trust.tlsOptions()) };
 }
 function smtpTransport(cfg, s) { return require("nodemailer").createTransport(smtpOptions(cfg, s)); }
@@ -1057,6 +1114,11 @@ async function forwardMail(cfg, items, to, opts) {
   if (!dest) return { ok: false, error: "That isn't an email address FAFO can forward to." };
   if (!Array.isArray(items) || !items.length) return { ok: true, sent: [], failed: [], gone: [] };
   await trust.ready;
+  // An OAuth inbox: trade the refresh token for an access token once, for both SMTP (here) and IMAP (open, below) to use.
+  if (isOauth(cfg) && !cfg.accessToken) {
+    try { cfg = await withToken(cfg); }
+    catch (e) { return { ok: false, error: friendlyError(e), smtp: true, limited: smtpLimited(e) || undefined }; }
+  }
   // The SMTP server first: one that can't be reached or signed in to stops here, before the mailbox is read.
   let tx = null, lastErr = null;
   for (const s of opts && opts.transport ? [null] : smtpServers(cfg.host)) {
