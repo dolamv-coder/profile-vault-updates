@@ -43,7 +43,7 @@ const cmd = electron || process.execPath;
 const env = { ...process.env, CERT_DIR: dir, NODE_EXTRA_CA_CERTS: path.join(dir, "public.pem"), ...(electron ? { ELECTRON_RUN_AS_NODE: "1" } : {}) };
 console.log(`Running under ${electron ? "Electron " + execFileSync(cmd, ["-p", "process.versions.electron + ' (Node ' + process.versions.node + ')'"], { env }).toString().trim() : "Node " + process.versions.node}`);
 let status = 0;
-for (const test of ["tls.test.cjs", "order-mail.test.cjs", "spam-move.test.cjs", "forward-mail.test.cjs", "raffle-wins.test.cjs", "oauth.test.cjs", "linear-html.test.cjs", "stall.test.cjs", "powershell.test.cjs", "shortcuts.test.cjs"]) {
+for (const test of ["tls.test.cjs", "order-mail.test.cjs", "spam-move.test.cjs", "forward-mail.test.cjs", "raffle-wins.test.cjs", "oauth.test.cjs", "imap-bridge.test.cjs", "linear-html.test.cjs", "stall.test.cjs", "powershell.test.cjs", "shortcuts.test.cjs"]) {
   console.log(`\n# ${test}`);
   const r = spawnSync(cmd, [path.join(HERE, test)], { env, stdio: "inherit" });
   if (r.status !== 0) status = 1;

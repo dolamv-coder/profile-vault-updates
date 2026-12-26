@@ -1246,6 +1246,23 @@ slow_down, expired, denied, connect, error). `main.js` `imap:device-start`/`imap
 `isOauth`/`msAccessToken` never saw them), and every IPC gate uses `haveCreds`/`credErr` (email + host + a password **or**
 the OAuth Client ID and refresh token) in place of requiring a password, so an OAuth inbox is no longer rejected for having
 none. `desktop/test/oauth.test.cjs` adds the device start/poll (code, pending→token, denied, expired, network, no Client ID).
+18 from the v1.9.179 download (`imap-bridge.js`, for the IMAP bridge; the owner, 2026-12-26: "I need to be able to make FAFO
+an inbox (imap) so that other bot can read the verification code that get sent into fafo"; their choices: the bot runs on the
+same PC, FAFO is a live proxy to the real inbox, and all saved inboxes are exposed): a checkout bot on this PC reads
+verification codes through FAFO over IMAP. FAFO is not itself the inbox — it's a **credential-swapping proxy**: it listens on
+**127.0.0.1 only** (`net`), and on `LOGIN <email> <bridge password>` it checks the password (`safeEq`), finds the saved inbox
+for that email, signs in to the real account (`tls` upstream, app password with a quoted `LOGIN`, or Outlook via
+`AUTHENTICATE XOAUTH2` with a token from `imap._oauth.msAccessToken`), then relays IMAP both ways. It's **read-only**: the
+bot's `SELECT` is forwarded as `EXAMINE`, and mailbox-changing commands (STORE, APPEND, COPY, MOVE, EXPUNGE, CREATE, DELETE,
+RENAME, UID STORE/COPY/MOVE/EXPUNGE, …) are refused and never forwarded, with IMAP literals tracked so literal bytes are
+never read as a command. `start({port, password, inboxes})`/`stop()`/`status()`/`test({email})`, run from `main.js`'s
+`bridge:start`/`bridge:stop`/`bridge:status`/`bridge:test` (each inbox cleaned through `clean`, so only ones FAFO can sign in
+to are served), exposed to the page as `pvDesktop.bridgeStart`/`bridgeStop`/`bridgeStatus`/`bridgeTest`; `app.on("will-quit")`
+stops it. The real account's password/token never reaches the bot, and nothing is reachable from the network.
+`desktop/test/imap-bridge.test.cjs` runs the proxy against a pretend upstream and bot: login proxying (password and XOAUTH2,
+the bridge password swapped for the real one), the SELECT→EXAMINE rewrite, SEARCH/FETCH relay, that no mutation ever reaches
+upstream, wrong-password and unknown-email refusals, a literal password, and Test-from-here. Page 1.9.179 below. Sample values
+only — never a real token or password in the repo.
 
 Email connections check the mail server's certificate before signing in. From
 desktop 11 they also trust Windows' trusted root certificates (`trust.js`,
@@ -4525,6 +4542,30 @@ this is the page's side.
   and Import inboxes' dedup and summary. The owner's real export (live Client IDs, refresh tokens and secrets) never enters
   the repo; tests use sample values only. Nothing an older device would undo is added to a synced record (inboxes gain the
   OAuth fields, synced as they are, as 1.9.112 syncs a new field on an existing item).
+
+From 1.9.179 Settings has an **IMAP bridge** so a checkout bot on this PC reads verification codes through FAFO (the owner,
+2026-12-26: "I need to be able to make FAFO an inbox (imap) so that other bot can read the verification code that get sent into
+fafo"; their choices, via a mockup they approved: the bot runs on the same PC, FAFO is a **live proxy** to the real inbox, and
+all saved inboxes are exposed). Desktop only; the server is in the desktop app (desktop 18 above), and the page is its on/off,
+connection details and lifecycle.
+- **Where:** a new Settings section `s-bridge` and nav link, shown only on the desktop (`bridgeShown` = `DESK`; an older
+  desktop, `pvDesktop.version < 18`, sees a "Get the newest FAFO" note, `bridgeCan`). The web version can't host a server, so
+  it shows nothing.
+- **State:** `S.settings.bridge` `{on, port, pass}`, in `LOCAL_SETTINGS` (per device, never synced — each PC runs its own
+  server). `bridgePass` makes a `fafo-ibx-XXXX-…` password (`bridgeNewPass`, `crypto.getRandomValues`) on first turn-on.
+- **The panel** (`bridgeSectionHTML`): Off with Turn on, or On with the connection card the bot copies (Host 127.0.0.1, the
+  port, Encryption None, Username = the account's email, the bridge Password with Copy and Regenerate), the inboxes it can
+  read (every saved inbox FAFO can sign in to, from `bridgeInboxes` via `deskAuth`; the Outlook ones pilled), Turn off and Test
+  from here. `data-act` `bridge-toggle`/`bridge-copy`/`bridge-regen`/`bridge-test`.
+- **Lifecycle:** `bridgeMaybeStart` (in `startApp`, if on) and `bridgeStop` (in `lock`) start/stop the server; `bridgeStart`
+  sends `pvDesktop.bridgeStart({port, password, inboxes})` with the inbox credentials (to the main process only, never the
+  page's DOM). `bridgeSyncInboxes` (from `render`, cheap when off) restarts it when the inboxes, port or password change while
+  it's running (`bridgeSig`). The server runs only while the vault is unlocked.
+- **Tests:** `.github/scripts/imap-bridge.test.mjs` (Chromium, desktop and web): the panel and nav, Turn on calling
+  `bridgeStart` with the password and the usable inboxes (the no-creds one skipped), the connection details and inbox list,
+  Regenerate, Test, Turn off calling `bridgeStop`, the setting being in `LOCAL_SETTINGS`, an older desktop's note, and no
+  bridge on the web. The desktop server itself is `desktop/test/imap-bridge.test.cjs` (above). Settings gain `bridge` (this
+  device's own).
 
 From 1.9.65, Settings → Web version & sync keeps a vault in step across the
 desktop app, the web version and other computers. The license worker stores
