@@ -48,6 +48,10 @@ const prelude = `let S = null; const MODE = "vault"; let OWNER = true; const UI 
   let sellerBusy = false, sellerAskedAt = 0;
   // Forwarding's surroundings (1.9.139): the desktop app's two calls, and what holds a run back.
   const PV = {calls:[], find:null, forward:null}, window = {pvDesktop:{findOrderMail:(...a) => { PV.calls.push(["find", ...a]); return PV.find(...a); }, forwardMail:(...a) => { PV.calls.push(["forward", ...a]); return PV.forward(...a); }}};
+  // 1.9.178: fwdCfg/sync/clean carry OAuth creds via deskAuth (defined elsewhere in the page); mirror it here (app-password inboxes take the plain branch, as the pre-OAuth inline cfg did).
+  const deskAuth = (i) => i && i.authMethod === "oauth"
+    ? { email:i.email, host:i.host || "outlook.office365.com", port:i.port || "993", authMethod:"oauth", clientId:i.clientId || "", refreshToken:i.refreshToken || "", clientSecret:i.clientSecret || "", tenant:i.tenant || "consumers" }
+    : { email:i.email, password:i.password, host:i.host, port:i.port };
   const SYNCING = new Set(), CLEAN = {busy:false}, ORDER_MAIL = {busy:0}; let autoCleanRunning = false;
   let SERVER = async () => ({ok:true, status:200, json:async () => ({ok:true})});
   const alertApi = (path, opts) => { calls.push([path, opts && opts.body ? JSON.parse(opts.body) : null]); if (opts && opts.signal) calls.push("signal"); return SERVER(path, opts && opts.body ? JSON.parse(opts.body) : null); };`;
