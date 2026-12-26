@@ -11499,15 +11499,13 @@ function openRefreshGuide(){
   openLayer({ title:"Get your Refresh Token", small:false, dismiss:true,
     body:`<p style="margin:0 0 14px;color:var(--ink-2)">The long-lived key that keeps the mailbox connected without a password. You can't find it in Outlook — it's <strong style="color:var(--ink)">created by signing in once</strong>.</p>
     <p class="note note-ok" style="margin:0 0 14px"><strong>Bought the account with OAuth?</strong> It's already made — copy the <strong>OAuth2 Refresh Token</strong> from your account export and paste it in. Skip the rest.</p>
-    <p style="margin:0 0 10px;color:var(--ink-2);font-weight:700">Or let FAFO make it · easiest</p>
+    <p style="margin:0 0 10px;color:var(--ink-2);font-weight:700">Or make one yourself · once per mailbox</p>
     <ol style="margin:0;padding-left:20px;line-height:1.6;color:var(--ink)">
-      <li>In <strong>Add inbox</strong>, choose <strong>Outlook</strong> and type the mailbox email.</li>
-      <li>Press <strong>Connect Outlook account</strong>.</li>
-      <li>Sign in to that mailbox on Microsoft's page and tap <strong>Accept</strong>. The "unverified app" notice is expected — it's safe to continue.</li>
-      <li>FAFO captures the refresh token and keeps it encrypted in your vault. Nothing to copy.</li>
+      <li>Run a Microsoft sign-in with your <strong>Client ID</strong> and the scopes <code>offline_access</code>, <code>IMAP.AccessAsUser.All</code> and <code>SMTP.Send</code> (any OAuth helper, or a one-time script, does this).</li>
+      <li>Sign in to that mailbox and tap <strong>Accept</strong>. A self-registered personal-account app shows as "unverified" — that's expected; continue.</li>
+      <li>Exchange the code it returns at the token endpoint for a <strong>refresh token</strong>, then paste that into FAFO.</li>
     </ol>
-    <p class="note" style="margin:14px 0 0"><strong>Prefer to generate it yourself?</strong> Run the Microsoft sign-in with your Client ID and the <code>offline_access</code> scope to get a code, then exchange it at the token endpoint for a refresh token (any OAuth helper does this).</p>
-    <p class="note note-warn" style="margin:10px 0 0">A refresh token lasts a long time but can stop working — if the mailbox password changes, it sits unused too long, or Microsoft locks the app. FAFO renews it automatically; if it ever dies, press <strong>Connect</strong> again.</p>`,
+    <p class="note note-warn" style="margin:14px 0 0">A refresh token lasts a long time but can stop working — if the mailbox password changes, it sits unused too long, or Microsoft locks the app. FAFO renews the short-lived access token from it automatically; if the refresh token itself stops working, make a new one and paste it in.</p>`,
     foot:`<button class="btn" data-close>Close</button>` });
 }
 // 1.9.112: a store login needs its inbox (the owner's request), so this window walks anyone who doesn't know how

@@ -135,7 +135,7 @@ try {
     await addInbox();
     await page.click(LAYER + '[data-i-auth="oauth"]');
     await page.$eval(LAYER + '[data-i-guide="refresh"]', (e) => e.click());
-    await page.waitForFunction(() => /Connect Outlook account/.test(document.querySelector("#layers").textContent));
+    await page.waitForFunction(() => /Or make one yourself/.test(document.querySelector("#layers").textContent));
     assert.match(await page.$eval("#layers", (e) => e.textContent), /Get your Refresh Token/);
     await closeLayers();
   });

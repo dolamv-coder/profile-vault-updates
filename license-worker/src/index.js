@@ -8436,7 +8436,7 @@ async function interestsSend(request, env) {
 // keys ever stop needing the owner's approval: REQUIRE_APPROVAL = ""). The env's INBOX_TEST_* settings are for
 // test/e2e.mjs only, which checks wrangler.toml sets none of them.
 const INBOX_TEST_MS = 15000, INBOX_TESTS_PER_DAY = 30, INBOX_TEST_FAILS_PER_DAY = 10, INBOX_TESTS_ALL_PER_DAY = 500;
-const INBOX_BODY_MAX = 2000;            // characters of JSON: an address, a password, a server's name and a port
+const INBOX_BODY_MAX = 12000;           // characters of JSON: an address and a password/server/port, or an OAuth refresh token (up to 8000) with its Client ID, secret and tenant
 const envOver = (v, dflt) => Number(v) > 0 ? Number(v) : dflt;   // a test setting, taken only when greater than 0
 // Names that are never a mail server on the internet: local, private, reserved, and FAFO's own.
 const INBOX_HOST_NOT = ["localhost", "local", "internal", "intranet", "lan", "home", "corp", "home.arpa", "arpa", "test", "example",

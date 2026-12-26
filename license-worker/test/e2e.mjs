@@ -9020,9 +9020,9 @@ try {
       const before = allConns();
       assert.equal((await ibx(null, good("imap.gmail.com"))).status, 401);
       assert.equal((await ibx("PVLT-AAAA-BBBB-CCCC-DDDD", good("imap.gmail.com"))).status, 401);
-      const big = await ibx(GH_KEY, { ...good("imap.gmail.com"), pad: "x".repeat(2100) });
+      const big = await ibx(GH_KEY, { ...good("imap.gmail.com"), pad: "x".repeat(13000) });
       assert.deepEqual([big.status, big.body], [413, { error: "too large" }], "with a content-length");
-      // About 1 MB sent chunked, with no content-length: the worker stops reading once more than 4000 bytes have come.
+      // About 1 MB sent chunked, with no content-length: the worker stops reading once more than twice the cap has come.
       let pulled = 0;
       const chunk = new TextEncoder().encode('{"pad":"' + "y".repeat(16000));
       const stream = new ReadableStream({ pull(c) { if (pulled >= 1024 * 1024) return c.close(); pulled += chunk.length; c.enqueue(chunk); } });
