@@ -1,10 +1,10 @@
 {
-  "version": "1.9.177",
-  "url": "index-1.9.177.html",
-  "sha256": "088dce236feed6b76ef71bb970b34825cf4ff727127d0980effa3b5b9487eb6a",
-  "signature": "6rTRd2ITvYigPA5iacR7sv4kmeoOiam11UmhjXi/vyk/K6AVyr7ei4RN02EgzSHWgUXCFs+ig94HAlfl/S9xCw==",
+  "version": "1.9.178",
+  "url": "index-1.9.178.html",
+  "sha256": "2f93ee825af076926dd4764cc71f9429565ac0e40924b26c028fa0ab20f34b08",
+  "signature": "HdVn7TXB5oWcpcx0/qFgoDvsv2mXNLTxzFivmdknZOFYvljTu8vgYs5ZhqkzkkveNQ4/z+bv45Zp3wsmWveDBQ==",
   "minAppVersion": "0",
-  "notes": "Costco store logins no longer need an inbox. Like Target, you can leave the app password empty and save the login without one — the Inbox step now says \"Optional for Costco.\" Add an inbox only if you want FAFO to pull that account's orders from its email. Import accounts also accepts email:::password lines (no inbox) now, instead of skipping them.",
+  "notes": "FAFO can now connect Outlook and Microsoft inboxes that sign in with Microsoft instead of an app password. In Store logins, add or edit an inbox, choose Outlook, and press Connect Outlook account: sign in to the mailbox once and FAFO fills in the refresh token for you — nothing to paste. You can still paste a Client ID and refresh token from your account manager's export, and a new Import inboxes button reads a whole export at once, Stacked (IMAP bridge) accounts included. Everything else works as before.",
   "installerUrl": "",
-  "publishedAt": "2026-12-18T16:46:46.841Z"
+  "publishedAt": "2026-12-26T03:17:04.205Z"
 }
