@@ -579,16 +579,20 @@ const REFUSED = "The mail server couldn't search this inbox just now. Try again 
   await t("17. the source: preload, the handler, the folders, and no raw invisible character", async () => {
     const dir = path.join(__dirname, "..");
     const pre = fs.readFileSync(path.join(dir, "preload.js"), "utf8");
-    assert.ok(/version: 16,/.test(pre), "pvDesktop.version 16");
+    const ver = Number((pre.match(/version:\s*(\d+),/) || [])[1]);
+    assert.ok(ver >= 16, "pvDesktop.version >= 16 (findRaffleWins, desktop 16): " + ver);
     assert.ok(pre.includes('findRaffleWins: (cfg, opts) => ipcRenderer.invoke("imap:find-raffle-wins", cfg, opts),'));
     // main.js's handler, run with a stand-in for imap-sync.js (main.js needs Electron).
     const main = fs.readFileSync(path.join(dir, "main.js"), "utf8");
     const cleanSrc = main.match(/const clean = \(cfg\) => \(\{[\s\S]*?\n\}\);/)[0];
+    // The handler's gate uses haveCreds/credErr (desktop 17), defined right after clean; include them.
+    const helpers = (main.match(/const haveCreds = [^\n]*\n/) || [""])[0] + (main.match(/const credErr = [^\n]*\n/) || [""])[0];
+    assert.ok(/haveCreds/.test(helpers) && /credErr/.test(helpers), "haveCreds/credErr are in main.js");
     const at = main.indexOf('ipcMain.handle("imap:find-raffle-wins", '), end = main.indexOf("\n});", at);
     assert.ok(at > 0 && end > at, "the handler is in main.js");
     const handlerSrc = main.slice(at + 'ipcMain.handle("imap:find-raffle-wins", '.length, end + 2);
     let got = null;
-    const handler = new Function("imap", cleanSrc + "\nreturn (" + handlerSrc + ");")({ findRaffleWins: async (c, o) => { got = { c, o }; return { ok: true }; } });
+    const handler = new Function("imap", cleanSrc + "\n" + helpers + "\nreturn (" + handlerSrc + ");")({ findRaffleWins: async (c, o) => { got = { c, o }; return { ok: true }; } });
     const id = "0123456789abcdef01234567";
     const res = await handler(null, { email: " sam@sample.example ", password: "pw", host: "imap.sample.example", days: 999 },
       { rules: { from: "f".repeat(2000), subject: "s".repeat(2001), gmail: "g".repeat(501), words: ["selected", 5, "w".repeat(41), "fourth"] },
@@ -602,6 +606,11 @@ const REFUSED = "The mail server couldn't search this inbox just now. Try again 
     await handler(null, { email: "sam@sample.example", password: "pw", host: "imap.sample.example" }, null);
     assert.deepStrictEqual([got.c.days, got.o], [90, { rules: { from: "", subject: "", gmail: "", words: [] }, skip: [] }], "nothing sent: the built-ins, 90 days");
     assert.deepStrictEqual(await handler(null, { email: "", password: "pw", host: "h" }, {}), { ok: false, error: "Email, app password and server are all needed." });
+    // An Outlook OAuth inbox has no password: clean() carries its Client ID / refresh token / tenant, and the gate accepts it.
+    got = null;
+    await handler(null, { email: "o@outlook.com", host: "outlook.office365.com", authMethod: "oauth", clientId: "cid", refreshToken: "rt", clientSecret: "cs", tenant: "consumers" }, {});
+    assert.deepStrictEqual([got.c.authMethod, got.c.clientId, got.c.refreshToken, got.c.clientSecret, got.c.tenant], ["oauth", "cid", "rt", "cs", "consumers"], "OAuth creds carried through clean()");
+    assert.deepStrictEqual(await handler(null, { email: "o@outlook.com", host: "h", authMethod: "oauth", clientId: "", refreshToken: "" }, {}), { ok: false, error: "Email, Client ID, refresh token and server are all needed." });
     // raffleFolders reads the folders pickMailboxes reads, with their kinds.
     const lists = [
       [{ path: "INBOX" }, { path: "[Gmail]/All Mail", specialUse: "\\All" }, { path: "[Gmail]/Trash", specialUse: "\\Trash" }, { path: "[Gmail]/Spam", specialUse: "\\Junk" }],

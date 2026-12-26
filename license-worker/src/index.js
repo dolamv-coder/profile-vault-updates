@@ -55,6 +55,13 @@
 //                              {ok:true, messages} or {ok:false, why, text}. Keeps and logs nothing about the inbox. One at
 //                              a time, 30 a day and 10 failed sign-ins a day per license, and 500 a day across every license
 //                              (429 busy / limit / fails / everyone)
+//   POST /oauth/device/start   {clientId?, tenant?} (license Bearer): starts Microsoft's device-code sign-in for Connect
+//                              Outlook account, with the Client ID sent or FAFO's own app (env.MS_CLIENT_ID). Returns
+//                              {userCode, verificationUri, deviceCode, interval, expiresIn, message} or {error}. 40 starts
+//                              a day per license. Keeps and logs nothing.
+//   POST /oauth/device/poll    {deviceCode, clientId?, tenant?} (license Bearer): {status: ok (with refreshToken) | pending |
+//                              slow_down | expired | denied | connect | error (with text)}. The browser can't call Microsoft
+//                              (no CORS), so these two proxy it; the desktop app polls Microsoft itself
 // Slots (app sends "Authorization: Bearer <license key>"). Each store has its own limit (2026-11-18, page 1.9.158):
 //   GET  /slots/limit          {limit, stores:{target, pokemoncenter, costco}, base, request, canRequest}: how many slots
 //                              this license can have on at once at each store; limit is the smallest of them (what FAFO
@@ -360,6 +367,8 @@ export default {
       if (path.startsWith("/billing/list/")) return await billingListPage(request, env, ctx, url, path.slice("/billing/list/".length));
       if (path === "/stripe/webhook" && request.method === "POST") return await stripeWebhook(request, env);
       if (path === "/inbox/test" && request.method === "POST") return await inboxTestPost(request, env, ctx);
+      if (path === "/oauth/device/start" && request.method === "POST") return await oauthDeviceStart(request, env);
+      if (path === "/oauth/device/poll" && request.method === "POST") return await oauthDevicePoll(request, env);
       if (path === "/vault/info" && request.method === "GET") return await vaultInfo(request, env);
       if (path === "/vault" && request.method === "GET") return await vaultGet(request, env, url);
       if (path === "/vault" && request.method === "PUT") return await vaultPut(request, env, url);
@@ -8436,7 +8445,7 @@ async function interestsSend(request, env) {
 // keys ever stop needing the owner's approval: REQUIRE_APPROVAL = ""). The env's INBOX_TEST_* settings are for
 // test/e2e.mjs only, which checks wrangler.toml sets none of them.
 const INBOX_TEST_MS = 15000, INBOX_TESTS_PER_DAY = 30, INBOX_TEST_FAILS_PER_DAY = 10, INBOX_TESTS_ALL_PER_DAY = 500;
-const INBOX_BODY_MAX = 2000;            // characters of JSON: an address, a password, a server's name and a port
+const INBOX_BODY_MAX = 12000;           // characters of JSON: an address and a password/server/port, or an OAuth refresh token (up to 8000) with its Client ID, secret and tenant
 const envOver = (v, dflt) => Number(v) > 0 ? Number(v) : dflt;   // a test setting, taken only when greater than 0
 // Names that are never a mail server on the internet: local, private, reserved, and FAFO's own.
 const INBOX_HOST_NOT = ["localhost", "local", "internal", "intranet", "lan", "home", "corp", "home.arpa", "arpa", "test", "example",
@@ -8491,8 +8500,107 @@ async function cappedBody(request, max) {
 const inboxBody = (request) => cappedBody(request, INBOX_BODY_MAX);
 const INBOX_PW_BAD = /[\0\r\n\u2028\u2029]/;
 const untilMidnight = (now) => Math.max(1, Math.ceil((Math.floor(now / 86400000) * 86400000 + 86400000 - now) / 1000));
-// POST /inbox/test {email, password, host, port} (license Bearer): {ok:true, messages} or {ok:false, why, text}, as
-// src/imap.js answers. A wrong mailbox password is a 200 too: 401 is the license's.
+// Outlook OAuth (1.9.178): trade a refresh token for an access token for IMAP XOAUTH2. The token endpoint is
+// login.microsoftonline.com; MS_TOKEN_URL (with {tenant}) overrides it for tests. Returns {ok, token} or {ok:false, why, text}.
+const MS_TENANTS = new Set(["consumers", "organizations", "common"]);
+async function msAccessToken(env, { clientId, clientSecret, refreshToken, tenant }) {
+  const base = env.MS_TOKEN_URL || "https://login.microsoftonline.com/{tenant}/oauth2/v2.0/token";
+  const url = base.replace("{tenant}", encodeURIComponent(MS_TENANTS.has(tenant) ? tenant : "consumers"));
+  const form = new URLSearchParams({ client_id: clientId, grant_type: "refresh_token", refresh_token: refreshToken,
+    scope: "https://outlook.office365.com/IMAP.AccessAsUser.All offline_access" });
+  if (clientSecret) form.set("client_secret", clientSecret);
+  let res;
+  try { res = await fetch(url, { method: "POST", headers: { "content-type": "application/x-www-form-urlencoded" }, body: form.toString() }); }
+  catch { return { ok: false, why: "connect", text: "" }; }
+  let j = null; try { j = await res.json(); } catch {}
+  if (res.ok && j && typeof j.access_token === "string" && j.access_token) return { ok: true, token: j.access_token };
+  const msg = j && (j.error_description || j.error) ? String(j.error_description || j.error) : "Couldn't get an access token (HTTP " + res.status + ")";
+  return { ok: false, why: "auth", text: msg.replace(/[\u0000-\u001f\u007f-\u009f]/g, " ").replace(/\s+/g, " ").trim().slice(0, 200) };
+}
+// Connect Outlook account (1.9.178, device code flow): mint a refresh token by signing in once, with nothing to paste.
+// The browser can't call Microsoft (no CORS), so the worker proxies the two device-code steps. It signs in with the Client
+// ID the page sends (the account's own), else env.MS_CLIENT_ID (FAFO's own registered app), so a buyer with nothing pasted
+// can still Connect. Nothing of the device code or the refresh token is kept or logged. MS_DEVICE_URL (with {tenant})
+// overrides the device-code endpoint for tests, as MS_TOKEN_URL does the token endpoint.
+const MS_DEVICE_SCOPE = "offline_access https://outlook.office365.com/IMAP.AccessAsUser.All https://outlook.office365.com/SMTP.Send";
+const OAUTH_DEVICE_STARTS_PER_DAY = 40;
+const msEndpoint = (env, kind, tenant) => {
+  const base = kind === "device"
+    ? (env.MS_DEVICE_URL || "https://login.microsoftonline.com/{tenant}/oauth2/v2.0/devicecode")
+    : (env.MS_TOKEN_URL || "https://login.microsoftonline.com/{tenant}/oauth2/v2.0/token");
+  return base.replace("{tenant}", encodeURIComponent(MS_TENANTS.has(tenant) ? tenant : "consumers"));
+};
+const msClean = (s) => String(s).replace(/[\u0000-\u001f\u007f-\u009f]/g, " ").replace(/\s+/g, " ").trim();
+// The Client ID the page sent, else FAFO's own app, with the kind of error to answer when there's neither.
+const deviceClientId = (env, body) => {
+  const clientId = typeof body.clientId === "string" ? body.clientId.trim() : "";
+  if (clientId.length > 200) return { error: "clientId" };
+  const cid = clientId || (typeof env.MS_CLIENT_ID === "string" ? env.MS_CLIENT_ID.trim() : "");
+  return cid ? { cid } : { error: "no-app" };
+};
+// POST /oauth/device/start (license Bearer): {clientId?, tenant?} -> {userCode, verificationUri, deviceCode, interval,
+// expiresIn, message}, or {error} (no-app when no Client ID and no FAFO app, limit at the daily cap, connect/ms on failure).
+async function oauthDeviceStart(request, env) {
+  const lic = await readLicense(request, env);
+  if (lic === "unknown") return json({ error: GH_LIST_DOWN }, 503, NO_STORE);
+  if (!lic) return json({ error: "license not recognized" }, 401, NO_STORE);
+  const text = await cappedBody(request, 2000);
+  if (text === null) return json({ error: "too large" }, 413, NO_STORE);
+  let body; try { body = JSON.parse(text); } catch { body = undefined; }
+  if (!body || typeof body !== "object" || Array.isArray(body)) return json({ error: "bad request" }, 400, NO_STORE);
+  const cc = deviceClientId(env, body);
+  if (cc.error) return json({ error: cc.error }, 400, NO_STORE);
+  const tenant = MS_TENANTS.has(body.tenant) ? body.tenant : "consumers";
+  const now = Date.now(), today = day(now), cap = envOver(env.OAUTH_DEVICE_STARTS_PER_DAY, OAUTH_DEVICE_STARTS_PER_DAY);
+  const got = await env.DB.prepare(`INSERT INTO oauth_devices (key_hash, day, n) VALUES (?1, ?2, 1)
+    ON CONFLICT (key_hash) DO UPDATE SET n = CASE WHEN oauth_devices.day = excluded.day THEN oauth_devices.n + 1 ELSE 1 END, day = excluded.day
+    WHERE oauth_devices.day <> excluded.day OR oauth_devices.n < ?3 RETURNING n`).bind(lic.hash, today, cap).first();
+  if (!got) return json({ error: "limit", retryAfter: untilMidnight(now) }, 429, NO_STORE);
+  const form = new URLSearchParams({ client_id: cc.cid, scope: MS_DEVICE_SCOPE });
+  let res;
+  try { res = await fetch(msEndpoint(env, "device", tenant), { method: "POST", headers: { "content-type": "application/x-www-form-urlencoded" }, body: form.toString() }); }
+  catch { return json({ error: "connect" }, 502, NO_STORE); }
+  let j = null; try { j = await res.json(); } catch {}
+  if (res.ok && j && typeof j.device_code === "string" && j.device_code && typeof j.user_code === "string" && j.user_code) {
+    return json({ userCode: j.user_code, verificationUri: typeof j.verification_uri === "string" ? j.verification_uri : (typeof j.verification_url === "string" ? j.verification_url : "https://microsoft.com/devicelogin"),
+      deviceCode: j.device_code, interval: Number(j.interval) > 0 ? Number(j.interval) : 5, expiresIn: Number(j.expires_in) > 0 ? Number(j.expires_in) : 900,
+      message: typeof j.message === "string" ? msClean(j.message).slice(0, 400) : "" }, 200, NO_STORE);
+  }
+  const msg = j && (j.error_description || j.error) ? msClean(j.error_description || j.error) : ("Microsoft device sign-in failed (HTTP " + res.status + ")");
+  return json({ error: "ms", text: msg.slice(0, 200) }, 502, NO_STORE);
+}
+// POST /oauth/device/poll (license Bearer): {deviceCode, clientId?, tenant?} -> {status}. status: ok (with refreshToken),
+// pending, slow_down, expired, denied, connect, or error (with text). A pending answer is a 200, as the page polls on it.
+async function oauthDevicePoll(request, env) {
+  const lic = await readLicense(request, env);
+  if (lic === "unknown") return json({ error: GH_LIST_DOWN }, 503, NO_STORE);
+  if (!lic) return json({ error: "license not recognized" }, 401, NO_STORE);
+  const text = await cappedBody(request, 4000);
+  if (text === null) return json({ error: "too large" }, 413, NO_STORE);
+  let body; try { body = JSON.parse(text); } catch { body = undefined; }
+  if (!body || typeof body !== "object" || Array.isArray(body)) return json({ error: "bad request" }, 400, NO_STORE);
+  const deviceCode = typeof body.deviceCode === "string" ? body.deviceCode.trim() : "";
+  if (!deviceCode || deviceCode.length > 4000) return json({ error: "deviceCode" }, 400, NO_STORE);
+  const cc = deviceClientId(env, body);
+  if (cc.error) return json({ error: cc.error }, 400, NO_STORE);
+  const tenant = MS_TENANTS.has(body.tenant) ? body.tenant : "consumers";
+  const form = new URLSearchParams({ client_id: cc.cid, grant_type: "urn:ietf:params:oauth:grant-type:device_code", device_code: deviceCode });
+  let res;
+  try { res = await fetch(msEndpoint(env, "token", tenant), { method: "POST", headers: { "content-type": "application/x-www-form-urlencoded" }, body: form.toString() }); }
+  catch { return json({ status: "connect" }, 200, NO_STORE); }
+  let j = null; try { j = await res.json(); } catch {}
+  if (res.ok && j && typeof j.refresh_token === "string" && j.refresh_token) return json({ status: "ok", refreshToken: j.refresh_token }, 200, NO_STORE);
+  const err = j && typeof j.error === "string" ? j.error : "";
+  if (err === "authorization_pending") return json({ status: "pending" }, 200, NO_STORE);
+  if (err === "slow_down") return json({ status: "slow_down" }, 200, NO_STORE);
+  if (err === "expired_token") return json({ status: "expired" }, 200, NO_STORE);
+  if (err === "authorization_declined" || err === "access_denied") return json({ status: "denied" }, 200, NO_STORE);
+  const msg = j && (j.error_description || j.error) ? msClean(j.error_description || j.error) : ("Microsoft sign-in failed (HTTP " + res.status + ")");
+  return json({ status: "error", text: msg.slice(0, 200) }, 200, NO_STORE);
+}
+// POST /inbox/test (license Bearer): {email, password, host, port} for IMAP, or {email, authMethod:"oauth", clientId,
+// refreshToken, clientSecret, tenant} for Outlook OAuth. {ok:true, messages} or {ok:false, why, text}, as src/imap.js
+// answers. A wrong mailbox password (or a refused token) is a 200 too: 401 is the license's.
 async function inboxTestPost(request, env, ctx) {
   const lic = await readLicense(request, env);
   if (lic === "unknown") return json({ error: GH_LIST_DOWN }, 503, NO_STORE);
@@ -8506,13 +8614,25 @@ async function inboxTestPost(request, env, ctx) {
     if (!body || typeof body !== "object" || Array.isArray(body)) return json({ error: "bad request" }, 400, NO_STORE);
     const email = typeof body.email === "string" ? body.email.trim() : "";
     if (!imapAddrOk(email)) return json({ error: "email" }, 400, NO_STORE);
-    const password = body.password;
-    if (typeof password !== "string" || password.length < 1 || password.length > IMAP_PW_MAX || !/\S/.test(password) || INBOX_PW_BAD.test(password)) {
-      return json({ error: "password" }, 400, NO_STORE);
+    const oauth = body.authMethod === "oauth";
+    let host, password, oa = null;
+    if (oauth) {
+      const str = (x) => typeof x === "string" ? x.trim() : "";
+      const clientId = str(body.clientId), refreshToken = str(body.refreshToken), clientSecret = typeof body.clientSecret === "string" ? body.clientSecret : "";
+      if (!clientId || clientId.length > 200) return json({ error: "clientId" }, 400, NO_STORE);
+      if (!refreshToken || refreshToken.length > 8000) return json({ error: "refreshToken" }, 400, NO_STORE);
+      if (clientSecret.length > 1000) return json({ error: "clientSecret" }, 400, NO_STORE);
+      oa = { clientId, refreshToken, clientSecret, tenant: MS_TENANTS.has(body.tenant) ? body.tenant : "consumers" };
+      host = "outlook.office365.com";
+    } else {
+      password = body.password;
+      if (typeof password !== "string" || password.length < 1 || password.length > IMAP_PW_MAX || !/\S/.test(password) || INBOX_PW_BAD.test(password)) {
+        return json({ error: "password" }, 400, NO_STORE);
+      }
+      if (String(body.port).trim() !== "993") return json({ error: "port" }, 400, NO_STORE);
+      host = typeof body.host === "string" ? body.host.toLowerCase().replace(/\.$/, "") : "";
+      if (!imapHostOk(host)) return json({ error: "host" }, 400, NO_STORE);
     }
-    if (String(body.port).trim() !== "993") return json({ error: "port" }, 400, NO_STORE);
-    const host = typeof body.host === "string" ? body.host.toLowerCase().replace(/\.$/, "") : "";
-    if (!imapHostOk(host)) return json({ error: "host" }, 400, NO_STORE);
 
     // The limits, in one statement: it counts the test and takes the hold (its value is the hold's token), unless this
     // license is busy or at a cap, or every license together is. When the SELECT yields no row there's neither an insert
@@ -8545,7 +8665,12 @@ async function inboxTestPost(request, env, ctx) {
       ctx.waitUntil(env.DB.prepare("DELETE FROM inbox_tests WHERE day < ? AND busy_until < ?").bind(day(now - 2 * 86400000), now).run()
         .catch((e) => console.error("inbox test purge", e && e.message)));
     }
-    r = await imapSignIn({ to: inboxTestTarget(env, host), email, password, ms });
+    if (oa) {
+      const tok = await msAccessToken(env, oa);
+      r = tok.ok ? await imapSignIn({ to: inboxTestTarget(env, host), email, accessToken: tok.token, ms }) : { ok: false, why: tok.why, text: tok.text || "" };
+    } else {
+      r = await imapSignIn({ to: inboxTestTarget(env, host), email, password, ms });
+    }
     return json(r.ok ? (typeof r.messages === "number" ? { ok: true, messages: r.messages } : { ok: true }) : { ok: false, why: r.why, text: r.text }, 200, NO_STORE);
   } catch (e) {
     console.error("inbox test", e && e.name);   // never its message or stack: they could hold the body

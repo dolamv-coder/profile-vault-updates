@@ -1014,6 +1014,39 @@ alone (every store's rows of one account) from reading the whole table. Only
     `everyone` (the review's repro: about 4 keys in 10 got one before).
 
   Page 1.9.149 below.
+  Since 2026-12-25 (the owner, with an account-manager export and a "Graph API ready" note: "Are we able to add this feature
+  to fafo?", then "Can you make it for both outlooks and stacked imap bridge?") the Test also signs in to **Outlook with
+  OAuth**, for inboxes whose export carries a Microsoft Client ID and refresh token instead of an app password (IMAP and
+  SMTP XOAUTH2 are still supported for personal and work Microsoft accounts, so FAFO keeps its IMAP engine and only swaps the
+  credential; no Graph REST). `POST /inbox/test` takes `{email, authMethod:"oauth", clientId, refreshToken, clientSecret,
+  tenant}` in place of the password fields (`oauth = body.authMethod === "oauth"`): clientId (1–200), refreshToken (1–8000)
+  and, when given, clientSecret (≤1000) are checked before any connection, and host is `outlook.office365.com`. It then
+  trades the refresh token for an access token (`msAccessToken`, `MS_TENANTS` consumers | organizations | common, an unknown
+  one → consumers) at `https://login.microsoftonline.com/{tenant}/oauth2/v2.0/token` (scope
+  `https://outlook.office365.com/IMAP.AccessAsUser.All offline_access`; `MS_TOKEN_URL` with `{tenant}` overrides it for
+  tests, test-only, checked out of `wrangler.toml`), and signs in with SASL XOAUTH2 (`imapSignIn`'s `accessToken`: requires
+  `AUTH=XOAUTH2`, else `method`; a refused token's error continuation → an empty line → the tagged NO). A refused or expired
+  token is a 200 `{ok:false, why:"auth"}` that counts as a failed sign-in, as a bad password does; a token endpoint that
+  can't be reached is `connect`. It shares the one-at-a-time, per-day and all-licenses caps with the IMAP path, and keeps and
+  logs nothing of the token. `e2e.mjs` runs it against a pretend Microsoft token endpoint (the good refresh token → an
+  access token the pretend Outlook server accepts over XOAUTH2) and the leak check covers the OAuth credentials; sample,
+  made-up values only (never a real token or Client ID in this repo). Pages 1.9.178 and desktop 17 below.
+  Also since 2026-12-25 (the owner, after being offered both ways to get a refresh token: "Do both") **Connect Outlook
+  account** mints the refresh token by Microsoft's device-code sign-in, so a buyer signs in once and FAFO fills it in, with the
+  account's own Client ID or FAFO's own app. The desktop polls Microsoft directly; a browser can't (no CORS), so the worker
+  proxies it: `POST /oauth/device/start` `{clientId?, tenant?}` (license Bearer) calls Microsoft's devicecode endpoint
+  (`MS_DEVICE_URL` with `{tenant}` overrides it for tests, test-only, checked out of `wrangler.toml`; scope `offline_access`
+  + IMAP + SMTP, `MS_DEVICE_SCOPE`) with the Client ID sent, else `env.MS_CLIENT_ID` (FAFO's own registered app — a Client ID
+  is public; `deviceClientId`, else 400 `no-app`), and answers `{userCode, verificationUri, deviceCode, interval, expiresIn,
+  message}`; `POST /oauth/device/poll` `{deviceCode, clientId?, tenant?}` polls the token endpoint with the device-code grant
+  and answers `{status}`: ok (with `refreshToken`, never the access token), pending, slow_down, expired, denied, connect, or
+  error (with text); a pending answer is a 200, as the page polls on it. 40 starts a day per license (`oauth_devices`, one row
+  per license; `OAUTH_DEVICE_STARTS_PER_DAY`, test-only), polling uncapped; nothing of the device code or refresh token is
+  kept or logged. `e2e.mjs`: start returns a code, polling it is pending then mints a refresh token, the FAFO-app fallback
+  (`MS_CLIENT_ID`), denied/expired, no license 401, the daily start cap, and the leak check covers the device code and its
+  refresh token. Register FAFO's own app once and set `MS_CLIENT_ID` here, the page's `FAFO_MS_CLIENT_ID` and the desktop's
+  constant to the same GUID (the refresh token is bound to the Client ID it signed in with); README → Connect Outlook account
+  has the Azure steps. Pages 1.9.178 and desktop 17 below. Never a real Client ID or token in this repo.
   Setup and admin commands are in `license-worker/README.md`; `npm test` there
   runs it end to end in Wrangler's local runtime.
 
@@ -1187,6 +1220,32 @@ can't hold the main process (`linear-html.test.cjs`; its own commit). It keeps P
 and Windows app ID, and on its first start `shortcuts.js` replaces the Orbit
 Start menu shortcut with FAFO and points desktop and pinned shortcuts to an
 older `Orbit.exe` or `Profile Vault.exe` at it.
+17 from the v1.9.178 download (Outlook OAuth; the owner, 2026-12-25: "Can you make it for both outlooks and stacked imap
+bridge?"): an inbox whose cfg carries `authMethod:"oauth"` (a Client ID, refresh token, optional client secret and tenant,
+no app password: `isOauth`) signs in with XOAUTH2 instead of a password. `imap-sync.js` trades the refresh token for a
+short-lived access token at `login.microsoftonline.com/{tenant}/oauth2/v2.0/token` (`msAccessToken`, scope
+`IMAP.AccessAsUser.All SMTP.Send offline_access`, cached per refresh token until shortly before it expires, so a run makes
+one token call; `MS_TOKEN_URL` overrides the endpoint for tests, test-only), then builds imapflow's `auth` as `{user,
+accessToken}` (`imapAuth`) and nodemailer's as `{type:"OAuth2", user, accessToken}` (`smtpAuth`), so the IMAP engine and
+forwarding are otherwise unchanged (`forwardMail` mints the token once for both SMTP and IMAP). A refused or expired token
+reads as the inbox's fault with its own words (`friendlyError`'s `oauth` branch, never the app-password advice); a token
+endpoint it can't reach reads as this computer's network (`code:"NoConnection"`). `open` returns a stub whose `connect()`
+rejects when the token can't be minted, so every caller's try/catch answers `{ok:false, error}` through `explain`. Stacked
+(`imap.stacked.supply`) stays a plain app-password IMAP provider. `desktop/test/oauth.test.cjs` runs the exchange, cache,
+tenant, the XOAUTH2 auth shapes, the error wording and the stub against a pretend Microsoft token endpoint; the live
+XOAUTH2 handshake against real Outlook is the owner's own test (sample, made-up values only — never a real token or export
+in this repo). The owner's account-manager export (Client ID, refresh token, client secret per account) has real
+credentials, so it never enters the repo or a test.
+Also in desktop 17 (the owner, 2026-12-25: "Do both"): **Connect Outlook account**'s device-code flow, polled directly (no
+CORS limit on the desktop). `imap-sync.js` `deviceStart(o)` calls Microsoft's devicecode endpoint (`MS_DEVICE_SCOPE`:
+offline_access + IMAP + SMTP; `o.msDeviceUrl`/`o.msTokenUrl` override the endpoints for tests) → `{ok, userCode,
+verificationUri, deviceCode, interval, expiresIn, message}`; `devicePoll(o)` → `{status}` (ok with `refreshToken`, pending,
+slow_down, expired, denied, connect, error). `main.js` `imap:device-start`/`imap:device-poll`, `preload.js`
+`connectOutlookStart`/`connectOutlookPoll`. And the fix that makes OAuth sync actually reach `imap-sync` from the renderer:
+`clean()` now carries `authMethod`, `clientId`, `refreshToken`, `clientSecret` and `tenant` (it dropped them before, so
+`isOauth`/`msAccessToken` never saw them), and every IPC gate uses `haveCreds`/`credErr` (email + host + a password **or**
+the OAuth Client ID and refresh token) in place of requiring a password, so an OAuth inbox is no longer rejected for having
+none. `desktop/test/oauth.test.cjs` adds the device start/poll (code, pending→token, denied, expired, network, no Client ID).
 
 Email connections check the mail server's certificate before signing in. From
 desktop 11 they also trust Windows' trusted root certificates (`trust.js`,
@@ -4423,6 +4482,49 @@ lines through, `costcoLogins`, and never field-validates a logins file).
   counts, Pokémon Center still required), `imap-submit.test.mjs` and `costco.test.mjs` (the no-inbox Costco line is
   `email:::password`, and Submit no longer warns about a no-inbox Costco slot), and `import-accounts.test.mjs` (a pasted
   `email:::password` line is accepted, saved with no inbox). Nothing gains a field.
+
+From 1.9.178 an inbox can **sign in to Outlook with Microsoft OAuth** instead of an app password, and **Import inboxes** reads a
+whole account-manager export at once (the owner, 2026-12-25, with an export and a "Graph API ready" note: "Are we able to add
+this feature to fafo?", then "Can you make it for both outlooks and stacked imap bridge?", "Can you make a guide how to get
+client ID?", "What about Refresh Token?", "keep going with the importer"). The worker's Test route and desktop 17 are above;
+this is the page's side.
+- **The connect-method toggle** (the store login editor and Add inbox, `imapFields(i, requirePw, allowOauth)`, `wireImap`):
+  **App password** (the IMAP fields as before, in `#i-imap`) or **Outlook** (`#i-oauth`): a Client ID (`i_clientid`), a refresh
+  token (`i_refresh`), an optional client secret (`i_secret`) and a tenant (`i_tenant`: consumers | organizations | common),
+  with a hidden `[name="i_auth"]` the toggle sets. `readImap` returns `{email, authMethod:"oauth", clientId, refreshToken,
+  clientSecret, tenant, provider:"outlook", host:"outlook.office365.com", port:"993"}` for Outlook (a blank refresh token or
+  secret keeps the saved one on edit), and clears the OAuth fields when switched back to App password. The editor's Test is
+  hidden in Outlook mode (the inbox card's Test covers it). Two in-app guides (`openClientIdGuide`, `openRefreshGuide`,
+  `[data-i-guide]`) walk through getting each from Azure, with the fast path of copying them out of the export.
+- **Import inboxes** (`openImportInboxes`, the Store logins view between Add inbox and Import accounts; `parseAccountExport`):
+  drop or paste the account-manager CSV, and FAFO reads each row into an inbox — Outlook OAuth when it has a Client ID and a
+  refresh token (and an OAuth login type or no password), Stacked when its host is `imap.stacked.supply`, else a plain
+  app-password IMAP by provider or domain — dedupes by mailbox, and creates `S.inboxes`. The summary counts "X Outlook (OAuth)
+  · Y Stacked · Z app password".
+- **Stacked** is a new IMAP provider (`PROVIDERS`, host `imap.stacked.supply`; `PROVIDER_BY_DOMAIN` `stacked.supply`), an
+  ordinary app-password inbox.
+- **Carrying the creds:** `deskAuth(i)` gives every desktop IMAP/SMTP cfg its sign-in fields — exactly `{email, password,
+  host, port}` for an app-password inbox (unchanged), or the Client ID, refresh token, secret and tenant for an OAuth one —
+  routed through sync, rescueSpam, Clean (scanPromos/trashPromos), listSpam/spamToInbox, trashOrderMail, forwarding (`fwdCfg`)
+  and raffle (`raffleCfg`). The web version's Test (`webTestPre`, `webInboxTest`) sends the OAuth body to the worker's
+  `/inbox/test`, and the inbox card's desktop Test sends the OAuth cfg to desktop 17; `ibxFp` fingerprints an OAuth inbox by
+  its Client ID, tenant, refresh token and secret, so the status light is right when any of them change.
+- **Connect Outlook account** (the owner, 2026-12-25: "Do both" — the account's own Client ID and a FAFO app): a Connect
+  button in the OAuth editor (`imapFields`' `#i-connect`, wired in `wireImap`) opens `openConnectOutlook({clientId, tenant,
+  onToken})`, Microsoft's device-code sign-in — a code to show, then poll until the mailbox is signed in, then it fills the
+  refresh token (and the Client ID used, and tenant) into the editor, nothing to paste. It signs in with the typed Client ID,
+  else `FAFO_MS_CLIENT_ID` (a top-level const, "" until the seller registers FAFO's app and it, the worker's `MS_CLIENT_ID`
+  and the desktop's constant are set to the same public GUID; with neither, Connect asks for the account's Client ID). The
+  desktop polls Microsoft through `window.pvDesktop.connectOutlookStart`/`connectOutlookPoll`; the web version through the
+  worker's `/oauth/device/start`/`/oauth/device/poll` (`alertApi`, so the vault's license key, `inboxTestOn`; without a key
+  it says to turn on sync or use the desktop). The refresh-token guide leads with Connect; the release note mentions it.
+  `graph-inbox.test.mjs` adds the device-code window (the code shown, the refresh token filled from a pretend worker) and the
+  no-Client-ID message.
+- **Tests:** `graph-inbox.test.mjs` (in Chromium) covers the toggle, the Stacked preset, an OAuth save and edit (a blank
+  refresh token kept, switching back clearing the OAuth fields), the guides, Connect Outlook account, `parseAccountExport`,
+  and Import inboxes' dedup and summary. The owner's real export (live Client IDs, refresh tokens and secrets) never enters
+  the repo; tests use sample values only. Nothing an older device would undo is added to a synced record (inboxes gain the
+  OAuth fields, synced as they are, as 1.9.112 syncs a new field on an existing item).
 
 From 1.9.65, Settings → Web version & sync keeps a vault in step across the
 desktop app, the web version and other computers. The license worker stores

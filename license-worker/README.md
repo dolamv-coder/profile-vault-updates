@@ -1326,6 +1326,48 @@ test's hold; `npm run db:init` (and the deploy Action) adds it.
 `INBOX_TESTS_ALL_PER_DAY` are for the tests only (they point them at pretend mail servers and
 shorten the limits). Never put them in `wrangler.toml`: the tests check it has none of them.
 
+## Connect Outlook account (FAFO 1.9.178)
+
+Some inboxes sign in to Outlook with Microsoft OAuth instead of an app password: the account manager's
+export carries a **Client ID** and a **refresh token**. A buyer can paste those in, but **Connect Outlook
+account** (in the inbox editor) makes the refresh token for them — they sign in to the mailbox once and
+FAFO fills it in, nothing to paste. It's Microsoft's device-code sign-in: FAFO shows a short code and
+`microsoft.com/devicelogin`, the buyer enters it and taps Accept, and FAFO captures the refresh token.
+
+The desktop app talks to Microsoft directly. A browser can't (no CORS), so the web version goes through
+this worker, which just proxies Microsoft's two device-code steps (`POST /oauth/device/start` and
+`POST /oauth/device/poll`, license Bearer). It keeps and logs nothing of the device code or the refresh
+token; `oauth_devices` holds only a per-license daily count (40 starts a day), which `npm run db:init`
+(and the deploy Action) adds.
+
+Connect signs in with **the account's own Client ID** when the buyer entered one (the common case — it's
+in their export). To let a buyer connect with **nothing pasted**, register one Microsoft app for FAFO and
+set its Client ID as **`MS_CLIENT_ID`** here (a Client ID is public, safe to put in `wrangler.toml` or as
+a plain var). Until it's set, Connect needs the account's own Client ID. Registering it, once, ~5 minutes:
+
+1. Open [entra.microsoft.com](https://entra.microsoft.com) and sign in with a Microsoft account.
+2. **Applications → App registrations → New registration.**
+3. Name it `FAFO mail`. Supported account types: **Accounts in any organizational directory and personal
+   Microsoft accounts**. Leave the Redirect URI blank. **Register.**
+4. On **Overview**, copy the **Application (client) ID** — that GUID is your `MS_CLIENT_ID`.
+5. **Authentication** → **Allow public client flows** → **Yes** → Save. (Device code is a public-client
+   flow; there is no client secret.)
+6. **API permissions** → **Add a permission** → **APIs my organization uses** → search **Office 365
+   Exchange Online** → **Delegated** → add **IMAP.AccessAsUser.All** and **SMTP.Send**; also add Microsoft
+   Graph **offline_access**. (These match the scopes Connect requests.)
+7. Set `MS_CLIENT_ID` to that GUID (in `wrangler.toml` under `[vars]`, or `wrangler secret put` isn't
+   needed since it's public), and set the same value in the page's `FAFO_MS_CLIENT_ID` and the desktop's
+   constant, then ship. Now a buyer can Connect with nothing pasted.
+
+The same GUID goes in all three places (worker, page, desktop) because the refresh token Connect mints is
+bound to the Client ID it signed in with, and the inbox stores that Client ID to renew its access token
+later. A few locked-down work/school tenants block device-code sign-in by policy; personal Outlook.com
+accounts (what buyers use) are fine, and the paste path is always there as a fallback.
+
+`MS_DEVICE_URL` and `OAUTH_DEVICE_STARTS_PER_DAY` are for the tests only (a pretend device endpoint and a
+low cap); never put them in `wrangler.toml` — the tests check it has none of them. `MS_CLIENT_ID` is real
+config, so it's fine there.
+
 ## Limiting who gets a key
 
 By default, any Discord account except bots gets a key. To limit it, edit `[vars]` in

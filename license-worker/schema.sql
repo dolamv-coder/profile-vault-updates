@@ -830,3 +830,11 @@ CREATE TABLE IF NOT EXISTS master_state (
   k TEXT PRIMARY KEY,
   v TEXT NOT NULL
 );
+
+-- Connect Outlook account (1.9.178, device code flow): a per-license daily cap on starting a device sign-in, so the
+-- worker can't be made to spam Microsoft's device-code endpoint. One row per license, overwritten each UTC day.
+CREATE TABLE IF NOT EXISTS oauth_devices (
+  key_hash TEXT PRIMARY KEY,
+  day      TEXT NOT NULL,
+  n        INTEGER NOT NULL
+);
