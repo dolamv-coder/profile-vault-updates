@@ -24,13 +24,32 @@ export const BASE = {
   sha256: "0206754708e5fbe755164f44e8c12e5dc5f80b24ee649a1b649fc1c9bb279a57",
   electron: "33.4.11"
 };
-export const APP_FILES = ["main.js", "preload.js", "imap-sync.js", "updater.js", "trust.js", "shortcuts.js", "update-config.json", "package.json"];
+export const APP_FILES = ["main.js", "preload.js", "imap-sync.js", "imap-bridge.js", "updater.js", "trust.js", "shortcuts.js", "update-config.json", "package.json"];
 // The download's names. Older pages link to the zip by its older names, so those are copies of it.
 export const NAME = "FAFO", DIR = "FAFO-win32-x64", EXE = "FAFO.exe", ZIP = "FAFO-Windows.zip", ZIP_ALIASES = ["Orbit-Windows.zip", "ProfileVault-Windows.zip"];
 
 const arg = (name) => { const i = process.argv.indexOf(name); return i > 0 ? process.argv[i + 1] : ""; };
 const sha = (buf) => crypto.createHash("sha256").update(buf).digest("hex");
 const fail = (msg) => { console.error(`Build stopped: ${msg}`); process.exit(1); };
+// Every first-party require("./x") reachable from the bundled entry files must itself be bundled, or the
+// packaged app crashes on launch with "Cannot find module './x'". 2026-12-26: imap-bridge.js was added to
+// main.js's requires but not to APP_FILES, so the v1.9.179 download didn't start. This refuses to build one.
+export function checkBundledRequires(dir = HERE, appFiles = APP_FILES) {
+  const have = new Set(appFiles.filter((f) => f.endsWith(".js")));
+  const seen = new Set(), queue = ["main.js", "preload.js"], missing = [];
+  while (queue.length) {
+    const f = queue.shift();
+    if (seen.has(f)) continue;
+    seen.add(f);
+    const src = fs.readFileSync(path.join(dir, f), "utf8");
+    for (const m of src.matchAll(/require\(\s*["']\.\/([a-zA-Z0-9_./-]+?)["']\s*\)/g)) {
+      const mod = m[1].endsWith(".js") ? m[1] : m[1] + ".js";
+      if (!have.has(mod)) missing.push(`${f} requires "./${m[1]}" but ${mod} is not in APP_FILES`);
+      else if (!seen.has(mod)) queue.push(mod);
+    }
+  }
+  if (missing.length) fail(`the app would crash on launch — a required module isn't bundled:\n  ${missing.join("\n  ")}`);
+}
 const run = (cmd, args, cwd) => execFileSync(cmd, args, { cwd, stdio: ["ignore", "inherit", "inherit"] });
 function cmp(a, b) {
   const pa = String(a).split(".").map(Number), pb = String(b).split(".").map(Number);
@@ -153,6 +172,7 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
     // The app: this folder's files, the page as index.html, and the locked libraries without dev ones.
     const app = path.join(work, "app");
     fs.mkdirSync(app);
+    checkBundledRequires();
     for (const f of APP_FILES) fs.copyFileSync(path.join(HERE, f), path.join(app, f));
     fs.writeFileSync(path.join(app, "index.html"), page);
     fs.copyFileSync(path.join(HERE, "package-lock.json"), path.join(app, "package-lock.json"));
