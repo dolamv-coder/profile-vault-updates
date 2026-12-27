@@ -1678,6 +1678,7 @@ if (VER && cmp(VER, "1.9.142") >= 0) {
   const escSrc = /const esc = .*\n/.exec(PAGE)[0];
   const menu = (S) => {
     const html = new Function("S", escSrc + `const CAN_CLEAN_SPAM = false, AUTO_FOLDERS = [], spamBlind = () => false, cleanSpamAll = () => true;
+      const imapReady = (i) => !!(i && i.email && (i.password || (i.authMethod === "oauth" && i.clientId && i.refreshToken)));
       const plural = (n, w) => n + " " + w + (n === 1 ? "" : "s"), inboxById = (id) => (S.inboxes || []).find(i => i.id === id) || null;
       const autoCleanCfg = () => S.settings.autoClean, autoCleanFolder = () => "all";
       ${fnSrc("function autoCleanHTML(){")} return autoCleanHTML();`)(S);
