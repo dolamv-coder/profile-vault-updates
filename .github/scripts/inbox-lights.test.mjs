@@ -609,6 +609,27 @@ try {
     assert.equal(await navLogins().then((x) => x.light), false, "no light in the sidebar with every inbox fine");
   });
 
+  await test("desktop: an Outlook OAuth inbox syncs without an app password; a plain inbox with none is refused (1.9.181)", async () => {
+    await ev(() => { const T = window.__t; T.S.inboxes.push(
+      { id: "d-oauth", email: "mariana.sample@outlook.com", provider: "outlook", host: "outlook.office365.com", port: "993", authMethod: "oauth", clientId: "11111111-1111-1111-1111-111111111111", refreshToken: "M.SAMPLE-refresh-not-real", tenant: "consumers", auto: false },
+      { id: "d-nopw", email: "nopw.sample@gmail.com", provider: "gmail", host: "imap.gmail.com", port: "993", auto: false }); T.persist(); T.render(); });
+    // OAuth inbox: the sync gate lets it through to the desktop with XOAUTH2 creds, no password, no "add app password" toast.
+    await ev(() => { window.__desk.sync.length = 0; window.__toasts.length = 0; });
+    await sync("d-oauth");
+    const calls = await ev(() => window.__desk.sync.slice());
+    assert.equal(calls.length, 1, "OAuth inbox was synced");
+    assert.equal(calls[0].authMethod, "oauth");
+    assert.equal(calls[0].clientId, "11111111-1111-1111-1111-111111111111");
+    assert.ok(calls[0].refreshToken && !("password" in calls[0]), "XOAUTH2 creds, no password: " + JSON.stringify(Object.keys(calls[0])));
+    assert.ok(!(await toasts()).some((t) => /app password/.test(t)), "no app-password toast for OAuth");
+    // Plain inbox with no password: refused, not synced, with the toast (quiet=false to show it).
+    await ev(() => { window.__desk.sync.length = 0; window.__toasts.length = 0; });
+    await ev(() => window.__t.syncOneInbox(window.__t.S.inboxes.find((i) => i.id === "d-nopw"), false));
+    assert.equal(await ev(() => window.__desk.sync.length), 0, "no password: not synced");
+    assert.ok((await toasts()).some((t) => /Add the app password for nopw\.sample@gmail\.com first/.test(t)), "app-password toast");
+    await ev(() => { const T = window.__t; T.S.inboxes = T.S.inboxes.filter((i) => i.id !== "d-oauth" && i.id !== "d-nopw"); T.persist(); T.render(); });
+  });
+
   await test("desktop: the 6-hour throttle: a sync with the same answer doesn't write the shared check again until it's 6 hours old", async () => {
     const before = await inboxOf("d-ok");
     await page.waitForTimeout(20);

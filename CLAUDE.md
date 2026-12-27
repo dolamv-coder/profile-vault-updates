@@ -4579,6 +4579,23 @@ web version update to an identical page; the point of the bump is that the deskt
 version (`build.mjs` refuses a build newer than `update.json`). The note (`release-notes/1.9.180.txt`) says it fixes the
 Windows download.
 
+From 1.9.181 an **Outlook OAuth inbox syncs without an app password** (the owner, 2026-12-27, of a plain Outlook inbox's "Add
+the app password for …@outlook.com first." toast on sync). Outlook OAuth shipped in 1.9.178, and the desktop engine (v17+)
+signs in to those inboxes over XOAUTH2 via `deskAuth` — but the page still decided "FAFO can sign in to this inbox" with
+`i.password` in ~12 places, so an OAuth inbox (no password, only a Client ID and refresh token) was silently left out of
+**email sync** (`syncOneInbox`, `syncAllInboxes` — the toast), the Sync button, Delete N canceled's Trash step, **Clean
+emails / auto-clean / Find in Spam** (`cleanInboxes`, `autoCleanTargets`, the auto-clean menu), **forwarding**
+(`forwardPlan`), **Target Raffle** checks (`raffleCanCheck`, `raffleRecheck`, `raffleOrdersAdded`) and the **phone
+snapshot**'s Clean. Test and the IMAP bridge already accepted OAuth; sync and the rest didn't. One helper now gates them
+all: `imapReady(i)` = has an email and (an app password, or a complete Outlook OAuth setup: `authMethod === "oauth"` with a
+Client ID and refresh token). It's a strict superset of the old `i.password` test — a password inbox behaves exactly as
+before — so only OAuth inboxes change. `cred0` in `syncOneInbox` is built from `deskAuth(inbox)` now (so the light's `ibxFp`
+is right for OAuth), and the sync toast reads "Reconnect the Outlook sign-in for …" for an OAuth inbox with no token.
+Page-only (no desktop change; the engine already handled OAuth). `inbox-lights.test.mjs` adds a desktop case (an OAuth inbox
+syncs with XOAUTH2 creds and no app-password toast; a plain inbox with no password is still refused); `clean-rules.test.mjs`
+and `send-to-buyer.test.mjs` define `imapReady` in their function sandboxes (autoCleanHTML, forwardPlan). Nothing gains a
+field.
+
 From 1.9.65, Settings → Web version & sync keeps a vault in step across the
 desktop app, the web version and other computers. The license worker stores
 one copy per license (`/vault`, D1 `vaults` and `vault_chunks`), sealed in the

@@ -52,6 +52,7 @@ const prelude = `let S = null; const MODE = "vault"; let OWNER = true; const UI 
   const deskAuth = (i) => i && i.authMethod === "oauth"
     ? { email:i.email, host:i.host || "outlook.office365.com", port:i.port || "993", authMethod:"oauth", clientId:i.clientId || "", refreshToken:i.refreshToken || "", clientSecret:i.clientSecret || "", tenant:i.tenant || "consumers" }
     : { email:i.email, password:i.password, host:i.host, port:i.port };
+  const imapReady = (i) => !!(i && i.email && (i.password || (i.authMethod === "oauth" && i.clientId && i.refreshToken)));   // 1.9.181: forwardPlan uses it (app-password inboxes behave as before)
   const SYNCING = new Set(), CLEAN = {busy:false}, ORDER_MAIL = {busy:0}; let autoCleanRunning = false;
   let SERVER = async () => ({ok:true, status:200, json:async () => ({ok:true})});
   const alertApi = (path, opts) => { calls.push([path, opts && opts.body ? JSON.parse(opts.body) : null]); if (opts && opts.signal) calls.push("signal"); return SERVER(path, opts && opts.body ? JSON.parse(opts.body) : null); };`;
