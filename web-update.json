@@ -1,10 +1,10 @@
 {
-  "version": "1.9.180",
-  "url": "index-1.9.180.html",
-  "sha256": "0b188ee05da195ef80e821fd7d51c3d3c52646f58e3ffb1019d73a07e217ad1a",
-  "signature": "kE7h4iGyNSKd0+cwjle6hsQS4+uRauv/JL3SpEvFJZP9TeI5g5dkWhOFySW9Tvxm+uzkYWlLT5F6R5oXz131BA==",
+  "version": "1.9.181",
+  "url": "index-1.9.181.html",
+  "sha256": "42324a227384432965f1bef0f676eb8f325c9de8f1c98bfec9580b632619a149",
+  "signature": "oS3xElpJiOifJoik19T+ZdxMchUfFaYrsGsPuUeqxTH+YiDNxIRP9nxyoIkPCZJ0ReFfGnZuLBqLFyegSqdeAA==",
   "minAppVersion": "0",
-  "notes": "This fixes the Windows download: version 1.9.179's download wouldn't open (it closed with a \"Cannot find module\" error the moment it started). If FAFO was already running, nothing in the app changes — it's the same as 1.9.179, with the IMAP bridge under Settings → IMAP bridge. If you downloaded 1.9.179 and it didn't open, get this download instead; your vault, license and inboxes are kept.",
+  "notes": "Fixed: an inbox connected with Microsoft sign-in (Connect Outlook account) now works everywhere without an app password — syncing your orders, Clean emails, Find in Spam, forwarding and Target Raffle. Before, FAFO asked for an app password on those inboxes and left them out, so an Outlook account set up with Microsoft sign-in never synced. Set it up with Connect Outlook account and it just works. Your vault, license and other inboxes are unchanged.",
   "installerUrl": "",
-  "publishedAt": "2026-12-26T09:21:02.169Z"
+  "publishedAt": "2026-12-27T22:08:34.308Z"
 }
