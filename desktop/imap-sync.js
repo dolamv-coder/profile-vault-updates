@@ -97,7 +97,7 @@ const TIMEOUTS = { socket: 60000, greeting: 20000, connection: 20000 };
 // one token call. Nothing of the token is logged. MS_TOKEN_URL (with {tenant}) overrides the endpoint for tests only.
 const MS_TENANTS = new Set(["consumers", "organizations", "common"]);
 const msTenant = (t) => (MS_TENANTS.has(t) ? t : "consumers");
-const MS_SCOPE = "https://outlook.office365.com/IMAP.AccessAsUser.All https://outlook.office365.com/SMTP.Send offline_access";
+const MS_SCOPE = "https://outlook.office.com/IMAP.AccessAsUser.All https://outlook.office.com/SMTP.Send offline_access";   // v2.0 scope host is outlook.office.com, not office365.com (office365.com → AADSTS70011); the IMAP server stays outlook.office365.com
 const _msCache = new Map();   // clientId\nrefreshToken\nclientSecret → { token, exp }
 function isOauth(cfg) { return !!cfg && (cfg.authMethod === "oauth" || (!!cfg.clientId && !!cfg.refreshToken && !cfg.password)); }
 async function msAccessToken(cfg) {
@@ -138,7 +138,7 @@ const smtpAuth = (cfg) => (cfg.accessToken ? { type: "OAuth2", user: cfg.email, 
 // returns the refresh token. MS_DEVICE_SCOPE asks for offline_access so a refresh token is issued, plus IMAP and SMTP so the
 // token it mints works for both. Nothing of the code or token is logged. o.msDeviceUrl / o.msTokenUrl override the endpoints
 // for tests only (with {tenant}).
-const MS_DEVICE_SCOPE = "offline_access https://outlook.office365.com/IMAP.AccessAsUser.All https://outlook.office365.com/SMTP.Send";
+const MS_DEVICE_SCOPE = "offline_access https://outlook.office.com/IMAP.AccessAsUser.All https://outlook.office.com/SMTP.Send";   // v2.0 scope host is outlook.office.com (office365.com → AADSTS70011)
 const msDeviceUrl = (o) => (o.msDeviceUrl || "https://login.microsoftonline.com/{tenant}/oauth2/v2.0/devicecode").replace("{tenant}", encodeURIComponent(msTenant(o.tenant)));
 const msTokenUrlOf = (o) => (o.msTokenUrl || "https://login.microsoftonline.com/{tenant}/oauth2/v2.0/token").replace("{tenant}", encodeURIComponent(msTenant(o.tenant)));
 const msClean = (s) => String(s).replace(/\s+/g, " ").trim().slice(0, 200);
