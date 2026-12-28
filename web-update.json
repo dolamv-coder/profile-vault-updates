@@ -1,10 +1,10 @@
 {
-  "version": "1.9.184",
-  "url": "index-1.9.184.html",
-  "sha256": "73e932a1646c001064184ccac05bd179bcedcf5632a540f5f44d17d9cd0e4f0b",
-  "signature": "5dvjRsrvA2f+nk/gmsn+VZ9dIdGFA0U6gVilYkVzdRN9+W8Pw65uEHO6je18W+cXU4U1EKYfV8A2759bkZhjAQ==",
+  "version": "1.9.185",
+  "url": "index-1.9.185.html",
+  "sha256": "b033cb2a0e79bbb1fcb5fd1d12137e4b686720b775e2f66c1af21efc4f89dde4",
+  "signature": "JbsjlA5y4IMxR8x+5nBH2Ni85ng9kd2HObR/tl75kScA1dQXNNV7WoTFcjiPZToNWLKa8QEwM5mr56JRS4DIDw==",
   "minAppVersion": "0",
-  "notes": "Your inboxes are now grouped by provider — Gmail, Outlook / Hotmail, Yahoo and so on — on Store logins and in Settings, Email import, and you can minimize a group to tuck it away, handy when you keep a lot of inboxes. Which groups are collapsed is remembered on this device. Settings, Email import also gets the Import inboxes button that reads an account-manager export (CSV) and adds every mailbox at once, the same one Store logins already had. Nothing else changes.",
+  "notes": "Import inboxes now syncs for you. After you import an account export under Settings, Email import, FAFO starts a full sync of your inboxes on its own, so there's no need to press Sync all afterward. The single Sync all button at the top of Your inboxes is still there whenever you want to run it again.",
   "installerUrl": "",
-  "publishedAt": "2026-12-28T07:41:17.806Z"
+  "publishedAt": "2026-12-28T17:29:25.596Z"
 }
