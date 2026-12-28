@@ -1,0 +1,1 @@
+Outlook inboxes are easier to connect. When you add or edit an Outlook or Hotmail inbox and choose "Connect Outlook account," you can now sign in with Microsoft directly: click Connect, sign in once, and FAFO fills in the rest. No app password, and nothing to paste. It's the smoothest way to get Outlook inboxes syncing, and it works with the IMAP bridge too.

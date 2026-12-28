@@ -4596,6 +4596,23 @@ syncs with XOAUTH2 creds and no app-password toast; a plain inbox with no passwo
 and `send-to-buyer.test.mjs` define `imapReady` in their function sandboxes (autoCleanHTML, forwardPlan). Nothing gains a
 field.
 
+From 1.9.182 **Connect Outlook account works with nothing pasted** (the owner registered FAFO's Microsoft Entra app on
+2026-12-28, after `marianacornacchio17654@outlook.com`'s password was rejected — Microsoft refuses basic IMAP password
+sign-in for most Outlook accounts, so OAuth is the fix). The page's `FAFO_MS_CLIENT_ID` and the license worker's
+`MS_CLIENT_ID` (`wrangler.toml` `[vars]`) are both the app's public Application (client) ID
+`b2b84d69-f0e2-462c-b4d6-1beec16178b9` ("FAFO mail": any Entra tenant + personal Microsoft accounts, Allow public client
+flows on, delegated IMAP.AccessAsUser.All + SMTP.Send + Microsoft Graph offline_access — the scopes Connect requests). With
+it set, `openConnectOutlook`'s `cid = typedCid || FAFO_MS_CLIENT_ID` is non-empty with nothing typed, so the device-code
+sign-in starts with FAFO's app instead of the "Enter the account's Client ID" message (and the Connect hint reads "or FAFO's
+own app if you leave it blank"); the inbox stores that Client ID to renew its access token. The desktop reads
+`FAFO_MS_CLIENT_ID` from the page over IPC — there is no separate desktop constant and no new download; it reaches installed
+apps when they update to 1.9.182. The worker's `MS_CLIENT_ID` is the fallback for a `/oauth/device/*` call that sends no
+Client ID (the page sends the resolved `cid`, so with `FAFO_MS_CLIENT_ID` set it's not normally hit). An account whose own
+export carries a Client ID still signs in with that one (typed wins). Config only — no new UI (Connect shipped 1.9.178) and
+nothing gains a field. `graph-inbox.test.mjs`'s former "no Client ID" test now asserts Connect starts the device flow with
+FAFO's own app (`b2b84d69-…`); `MS_CLIENT_ID` is not among the test-only vars the worker e2e forbids in `wrangler.toml`.
+Page 1.9.182 is otherwise byte for byte 1.9.181.
+
 From 1.9.65, Settings → Web version & sync keeps a vault in step across the
 desktop app, the web version and other computers. The license worker stores
 one copy per license (`/vault`, D1 `vaults` and `vault_chunks`), sealed in the

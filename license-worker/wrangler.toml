@@ -30,6 +30,11 @@ DEFAULT_SLOT_LIMIT = "20"
 # Your channel is told when a store's list of accounts is down to this many free ones, and again when
 # it runs out.
 ACCOUNTS_LOW_AT = "15"
+# FAFO's own Microsoft (Entra) app for Connect Outlook account, used when a buyer pastes no Client ID (app 1.9.178+).
+# A Client ID is public, so it's safe in this file; the same GUID is set as the page's FAFO_MS_CLIENT_ID. Registered
+# 2026-12-28 as "FAFO mail": any-tenant + personal Microsoft accounts, public client flows on, delegated
+# IMAP.AccessAsUser.All + SMTP.Send + offline_access. See README → "Connect Outlook account".
+MS_CLIENT_ID = "b2b84d69-f0e2-462c-b4d6-1beec16178b9"
 
 # Secrets (set with `npx wrangler secret put NAME`, never put them in this file):
 #   DISCORD_CLIENT_ID      Discord application's Client ID
