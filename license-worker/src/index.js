@@ -8507,7 +8507,7 @@ async function msAccessToken(env, { clientId, clientSecret, refreshToken, tenant
   const base = env.MS_TOKEN_URL || "https://login.microsoftonline.com/{tenant}/oauth2/v2.0/token";
   const url = base.replace("{tenant}", encodeURIComponent(MS_TENANTS.has(tenant) ? tenant : "consumers"));
   const form = new URLSearchParams({ client_id: clientId, grant_type: "refresh_token", refresh_token: refreshToken,
-    scope: "https://outlook.office365.com/IMAP.AccessAsUser.All offline_access" });
+    scope: "https://outlook.office.com/IMAP.AccessAsUser.All offline_access" });   // v2.0 scope host is outlook.office.com, not office365.com (office365.com → AADSTS70011); the IMAP server stays outlook.office365.com
   if (clientSecret) form.set("client_secret", clientSecret);
   let res;
   try { res = await fetch(url, { method: "POST", headers: { "content-type": "application/x-www-form-urlencoded" }, body: form.toString() }); }
@@ -8522,7 +8522,7 @@ async function msAccessToken(env, { clientId, clientSecret, refreshToken, tenant
 // ID the page sends (the account's own), else env.MS_CLIENT_ID (FAFO's own registered app), so a buyer with nothing pasted
 // can still Connect. Nothing of the device code or the refresh token is kept or logged. MS_DEVICE_URL (with {tenant})
 // overrides the device-code endpoint for tests, as MS_TOKEN_URL does the token endpoint.
-const MS_DEVICE_SCOPE = "offline_access https://outlook.office365.com/IMAP.AccessAsUser.All https://outlook.office365.com/SMTP.Send";
+const MS_DEVICE_SCOPE = "offline_access https://outlook.office.com/IMAP.AccessAsUser.All https://outlook.office.com/SMTP.Send";   // v2.0 scope host is outlook.office.com (office365.com → AADSTS70011)
 const OAUTH_DEVICE_STARTS_PER_DAY = 40;
 const msEndpoint = (env, kind, tenant) => {
   const base = kind === "device"

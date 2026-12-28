@@ -9283,7 +9283,7 @@ try {
       const r = await ibx(K["3"], { email: "oauth.sample@outlook.com", authMethod: "oauth", clientId: "sample-client-id-not-real", refreshToken: MS_REFRESH_OK, clientSecret: "", tenant: "consumers" });
       assert.deepEqual([r.status, r.body], [200, { ok: true, messages: 7 }]);
       assert.deepEqual(msTokenCalls, [{ tenant: "consumers", clientId: "sample-client-id-not-real", hasSecret: false, refresh: MS_REFRESH_OK,
-        scope: "https://outlook.office365.com/IMAP.AccessAsUser.All offline_access", grant: "refresh_token" }], "the token endpoint got the refresh token, the IMAP scope and the consumers tenant, no secret");
+        scope: "https://outlook.office.com/IMAP.AccessAsUser.All offline_access", grant: "refresh_token" }], "the token endpoint got the refresh token, the IMAP scope and the consumers tenant, no secret");
       // It signed in with XOAUTH2 (never the password LOGIN command) and opened INBOX read-only.
       assert.deepEqual(logOf(8831).map((x) => x.cmd), ["CAPABILITY", "AUTHENTICATE", "EXAMINE", "LOGOUT"]);
       const auth = logOf(8831).find((x) => x.cmd === "AUTHENTICATE");
@@ -9340,7 +9340,7 @@ try {
         ["ABCD-1234", MS_DEVICE_CODE_OK, "https://microsoft.com/devicelogin", 1]);
       assert.match(start.body.message, /ABCD-1234/);
       assert.deepEqual(msDeviceCalls, [{ tenant: "consumers", clientId: "sample-client-id-not-real",
-        scope: "offline_access https://outlook.office365.com/IMAP.AccessAsUser.All https://outlook.office365.com/SMTP.Send" }], "the device endpoint got the Client ID and the IMAP+SMTP+offline_access scope");
+        scope: "offline_access https://outlook.office.com/IMAP.AccessAsUser.All https://outlook.office.com/SMTP.Send" }], "the device endpoint got the Client ID and the IMAP+SMTP+offline_access scope");
       const p1 = await dev("/oauth/device/poll", K["3"], { deviceCode: start.body.deviceCode, clientId: "sample-client-id-not-real", tenant: "consumers" });
       assert.deepEqual([p1.status, p1.body], [200, { status: "pending" }], "pending while the user hasn't finished");
       const p2 = await dev("/oauth/device/poll", K["3"], { deviceCode: start.body.deviceCode, clientId: "sample-client-id-not-real", tenant: "consumers" });
