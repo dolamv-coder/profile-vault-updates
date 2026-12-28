@@ -1355,9 +1355,27 @@ a plain var). Until it's set, Connect needs the account's own Client ID. Registe
 6. **API permissions** → **Add a permission** → **APIs my organization uses** → search **Office 365
    Exchange Online** → **Delegated** → add **IMAP.AccessAsUser.All** and **SMTP.Send**; also add Microsoft
    Graph **offline_access**. (These match the scopes Connect requests.)
+   - **Fresh directory (no Microsoft 365)?** "Office 365 Exchange Online" won't show up under *APIs my
+     organization uses* — a brand-new tenant has no Exchange Online service principal to search, so the
+     search returns "No results". Add the permissions through the app **Manifest** instead: open
+     **Manifest**, and in `requiredResourceAccess` add an Exchange Online entry (`resourceAppId`
+     `00000002-0000-0ff1-ce00-000000000000`) whose `resourceAccess` lists the two **delegated** scopes
+     (each `"type": "Scope"`): **IMAP.AccessAsUser.All** `195adc35-e27b-454b-a7ed-1ecdffa1c09f` and
+     **SMTP.Send** `76faac2a-0f20-42f1-928a-50de5b9dbe52`; keep the Microsoft Graph entry (`resourceAppId`
+     `00000003-0000-0000-c000-000000000000`) with **offline_access** `7427e0e9-2fba-42fe-b0c0-848c9e6a8182`.
+     Save. Both then appear on **API permissions** as Delegated — admin consent isn't required, since each
+     buyer consents when they sign in. (These are Microsoft's own fixed IDs, the same in every tenant.)
 7. Set `MS_CLIENT_ID` to that GUID (in `wrangler.toml` under `[vars]`, or `wrangler secret put` isn't
    needed since it's public), and set the same value in the page's `FAFO_MS_CLIENT_ID` and the desktop's
    constant, then ship. Now a buyer can Connect with nothing pasted.
+
+**If Connect returns `AADSTS70011` ("The provided resource value for the input parameter 'scope' is not
+valid"):** the v2.0 scope host must be `outlook.office.com`, **not** `outlook.office365.com`. The
+office365.com name is the legacy v1 resource (and the IMAP/SMTP **server** host) — the v2.0 device-code and
+token endpoints reject it. FAFO's code already requests `https://outlook.office.com/IMAP.AccessAsUser.All`
+and `…/SMTP.Send` (`MS_SCOPE`/`MS_DEVICE_SCOPE` in the worker and desktop); don't "correct" them to
+office365.com. If the scope host is right and you still get a consent/permission error, make sure the
+Exchange Online delegated permissions from step 6 are actually present on the app.
 
 The same GUID goes in all three places (worker, page, desktop) because the refresh token Connect mints is
 bound to the Client ID it signed in with, and the inbox stores that Client ID to renew its access token
