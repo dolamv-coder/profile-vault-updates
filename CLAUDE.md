@@ -4616,6 +4616,26 @@ Page 1.9.182 is otherwise byte for byte 1.9.181.
 
 The **v1.9.182 desktop download** (still desktop 18: no page-facing change) and a worker deploy fix the OAuth **scope host** (the owner, 2026-12-28: Connect Outlook account returned **AADSTS70011** "resource value for 'scope' is not valid", even with the app's Exchange permissions declared). FAFO requested the scopes under `https://outlook.office365.com/` — the legacy v1 resource name — but Microsoft's v2.0 scope endpoint (what the device-code flow and token refresh use) only accepts `https://outlook.office.com/…` and rejects office365.com with AADSTS70011 (Thunderbird and Microsoft's own docs use office.com). So the four scope constants change their host to `outlook.office.com`: the worker's `msAccessToken` scope and `MS_DEVICE_SCOPE` (`license-worker/src/index.js`), and the desktop's `MS_SCOPE` and `MS_DEVICE_SCOPE` (`desktop/imap-sync.js`). The **IMAP/SMTP server host stays `outlook.office365.com`** (the connection host is correct; only the OAuth scope *resource* was wrong) — a token scoped to outlook.office.com authenticates fine to the outlook.office365.com IMAP server, as Thunderbird does. The desktop needs a new download because its token **refresh** during sync (`MS_SCOPE`) used the bad host too, so OAuth sync never actually worked before this; `desktop/package.json` → 1.9.182 (page 1.9.182 is already published, so "Release desktop app" builds it with no new page). The page is unchanged. The owner's "FAFO mail" Entra app must keep its Office 365 Exchange Online delegated permissions (IMAP.AccessAsUser.All, SMTP.Send) — those were added to a fresh directory via the app Manifest (the portal's "APIs my organization uses" has no Exchange Online service principal in a tenant with no M365). `e2e.mjs`'s two scope assertions and the worker doc above (`https://outlook.office.com/IMAP.AccessAsUser.All offline_access`) move to office.com; `desktop/test/oauth.test.cjs` checks the scope by substring (IMAP.AccessAsUser.All / SMTP.Send / offline_access), so it's unchanged. Live XOAUTH2 against real Outlook is still the owner's own test; FAFO's tests use pretend Microsoft endpoints, which is why the wrong host shipped unnoticed in 1.9.178. Never a real Client ID, token or export in this repo.
 
+From 1.9.183 an **Outlook sign-in failure points to Reconnect Outlook account**, not an app password (the owner, 2026-12-28,
+after `dolamv@outlook.com` and `nvietmonkey@outlook.com` showed the dead end "…use an app password. If Microsoft doesn't
+offer one, forward your order emails to a Gmail address and add that inbox instead." — Microsoft refuses basic-auth IMAP for
+most personal Outlook accounts, so the fix is OAuth, which Connect Outlook account already does; shown a before/after mockup,
+"Build it"). `mailError` is unchanged (its Outlook text is still asserted across suites); the three display sites that
+surfaced its app-password dead end swap in, for `i.provider === "outlook"` and an `auth`-kind failure, `OUTLOOK_FAIL_MSG`
+("Microsoft didn't accept the sign-in. Outlook needs a Microsoft sign-in now, not a password.") + `outlookReconnectBtn(id)`
+(a `.link` with `data-act="reconnect-outlook"`): Settings → Email import's row (`inboxRowHTML`, in place of `me.text` + Fix
+password), the Store logins inbox card (`inboxStatusHTML`'s bad branch, in place of `L.why`, for any bad Outlook inbox, whose
+`L.why` is `mailError`'s text through `deskWhy`/`webTestText`), and the Target Raffle fail note (`renderRaffle`, in place of
+"the email or app password was refused." + Fix password). `reconnect-outlook` opens `openInboxEditor(i, {oauth:true,
+connect:true})` (a new second arg): the editor mounts, switches to the Outlook (OAuth) method (`[data-i-auth="oauth"]`
+clicked) and auto-starts the Microsoft device-code sign-in (`[data-i-connect]` clicked, deferred, guarded by
+`document.contains(panel)`), so a failed Outlook inbox is one tap from reconnecting; `onToken` fills the refresh token and
+the user saves, as Connect does. Non-Outlook providers keep their app-password advice and Fix password. Worker and desktop
+are unchanged (the OAuth engine shipped in 1.9.178/1.9.182); web and installed apps get it on update. `inbox-lights.test.mjs`
+adds it (the Email import row, the card, a non-Outlook provider and a connected Outlook inbox unchanged, and that the action
+opens the editor on OAuth and starts Connect; gated on `HAS_RC`, so it still passes on 1.9.182, and the newest page must have
+`reconnect-outlook`). Nothing gains a field. Page 1.9.183 is otherwise byte for byte 1.9.182.
+
 From 1.9.65, Settings → Web version & sync keeps a vault in step across the
 desktop app, the web version and other computers. The license worker stores
 one copy per license (`/vault`, D1 `vaults` and `vault_chunks`), sealed in the

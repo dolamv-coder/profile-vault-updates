@@ -33,9 +33,12 @@ if (!/function inboxLight\(/.test(HTML)) {
   if (!process.argv[2]) { console.error(`${file} has no inbox lights (inboxLight): update this test if that's on purpose`); process.exit(1); }
   console.log(`${file}: no inbox lights, skipped`); process.exit(0);
 }
-const END = "\ntry { if (window.pvDesktop && window.pvDesktop.appReady) window.pvDesktop.appReady(); } catch(e){}\n})();";
+// 1.9.183: an Outlook sign-in failure points to Reconnect Outlook account (OAuth), not the app-password dead end.
+const HAS_RC = /data-act="reconnect-outlook"/.test(HTML);
+if (!HAS_RC && !process.argv[2]) { console.error(`${file} has no Outlook reconnect (reconnect-outlook): update this test if that's on purpose`); process.exit(1); }
+const END ="\ntry { if (window.pvDesktop && window.pvDesktop.appReady) window.pvDesktop.appReady(); } catch(e){}\n})();";
 assert.equal(HTML.split(END).length, 2, "couldn't find the end of the app's code");
-const PAGE = HTML.replace(END, "\nwindow.__t = {get S(){ return S; }, get UI(){ return UI; }, get DESK(){ return DESK; }, get SYNC(){ return SYNC; }, keepTypedLic, persist, render, renderLock, lock, syncUnits, syncOneInbox, inboxLight, ibxFp, refreshPremium, isPremiumOwner, emailSectionHTML, syncNote, syncHashes, syncBaseFrom, syncMerge, orderKey};" + END);
+const PAGE = HTML.replace(END, "\nwindow.__t = {get S(){ return S; }, get UI(){ return UI; }, get DESK(){ return DESK; }, get SYNC(){ return SYNC; }, keepTypedLic, persist, render, renderLock, lock, syncUnits, syncOneInbox, inboxLight, ibxFp, refreshPremium, isPremiumOwner, emailSectionHTML, inboxRowHTML, inboxStatusHTML, syncNote, syncHashes, syncBaseFrom, syncMerge, orderKey};" + END);
 let chromium;
 try { ({ chromium } = createRequire(import.meta.url)("playwright")); }
 catch (e) { console.error("This test needs Playwright: npm install --no-save playwright, then npx playwright install chromium"); process.exit(1); }
@@ -944,6 +947,51 @@ try {
     const now = /const SYNC_DEVICE_FIELDS = \{inboxes:\[([^\]]*)\]\}/.exec(HTML)[1];
     assert.ok(/"deskChk"/.test(now) && /"deskTry"/.test(now) && /"syncErrAt"/.test(now) && !/"chk"/.test(now), now);
   });
+
+  if (HAS_RC) {
+    await test("1.9.183: an Outlook sign-in failure (Email import row) points to Reconnect Outlook account, not app passwords", async () => {
+      const r = await ev(() => {
+        const T = window.__t, bad = "[AUTHENTICATIONFAILED] Invalid credentials (Failure)";
+        return {
+          outlook: T.inboxRowHTML({ id: "ob1", email: "nvietmonkey@outlook.com", provider: "outlook", syncError: bad, auto: true }),
+          gmail: T.inboxRowHTML({ id: "gb1", email: "sam@gmail.com", provider: "gmail", syncError: bad, auto: true }),
+          okOut: T.inboxRowHTML({ id: "ob2", email: "dolamv@outlook.com", provider: "outlook", auto: true, lastSync: 1766000000000, lastResult: { found: 0 } }),
+        };
+      });
+      assert.match(r.outlook, /data-act="reconnect-outlook" data-id="ob1"/);
+      assert.match(r.outlook, /Outlook needs a Microsoft sign-in now, not a password/);
+      assert.doesNotMatch(r.outlook, /Fix password/);
+      assert.doesNotMatch(r.outlook, /use an app password/);
+      // A non-Outlook provider is unchanged: app-password advice and Fix password stay, no reconnect button.
+      assert.match(r.gmail, /Fix password/);
+      assert.doesNotMatch(r.gmail, /reconnect-outlook/);
+      // A connected Outlook inbox is unaffected (no failure, no reconnect button).
+      assert.doesNotMatch(r.okOut, /reconnect-outlook/);
+      assert.match(r.okOut, /Last synced/);
+    });
+
+    await test("1.9.183: the Store logins inbox card offers Reconnect Outlook account for a failed Outlook inbox", async () => {
+      const r = await ev(() => {
+        const T = window.__t, L = { k: "bad", at: Date.now(), by: "desktop", why: "Outlook / Hotmail didn't accept the password. Check two-step verification is on and use an app password.", u: false };
+        return {
+          outlook: T.inboxStatusHTML({ id: "oc1", provider: "outlook" }, L),
+          gmail: T.inboxStatusHTML({ id: "gc1", provider: "gmail" }, L),
+        };
+      });
+      assert.match(r.outlook, /data-act="reconnect-outlook" data-id="oc1"/);
+      assert.match(r.outlook, /Outlook needs a Microsoft sign-in now, not a password/);
+      assert.doesNotMatch(r.outlook, /use an app password/);
+      // Gmail keeps its reason text, no reconnect button.
+      assert.match(r.gmail, /use an app password/);
+      assert.doesNotMatch(r.gmail, /reconnect-outlook/);
+    });
+
+    await test("1.9.183: Reconnect Outlook account opens the inbox editor on Outlook (OAuth) and starts Connect", () => {
+      assert.match(HTML, /case "reconnect-outlook":[\s\S]*?openInboxEditor\(i, \{oauth:true, connect:true\}\)/);
+      assert.match(HTML, /if \(opts\.oauth\)\{[\s\S]*?data-i-auth="oauth"[\s\S]*?\.click\(\)/);
+      assert.match(HTML, /if \(opts\.connect\)[\s\S]*?data-i-connect[\s\S]*?\.click\(\)/);
+    });
+  }
 
   await test("the page threw nothing", () => assert.deepEqual(errors, []));
 } finally {
