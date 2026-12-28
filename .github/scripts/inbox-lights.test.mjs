@@ -39,6 +39,9 @@ if (!HAS_RC && !process.argv[2]) { console.error(`${file} has no Outlook reconne
 // 1.9.184: inboxes grouped by provider, each group minimizable, in Store logins and Settings → Email import.
 const HAS_GROUP = /data-act="inbox-fold"/.test(HTML);
 if (!HAS_GROUP && !process.argv[2]) { console.error(`${file} has no inbox provider groups (inbox-fold): update this test if that's on purpose`); process.exit(1); }
+// 1.9.185: Import inboxes auto-runs Sync all afterward (desktop).
+const HAS_AUTOSYNC = HTML.includes("if (DESK && S.inboxes.some(i => imapReady(i)))");
+if (!HAS_AUTOSYNC && !process.argv[2]) { console.error(`${file} has no auto-sync on import (1.9.185): update this test if that's on purpose`); process.exit(1); }
 const END ="\ntry { if (window.pvDesktop && window.pvDesktop.appReady) window.pvDesktop.appReady(); } catch(e){}\n})();";
 assert.equal(HTML.split(END).length, 2, "couldn't find the end of the app's code");
 const PAGE = HTML.replace(END, "\nwindow.__t = {get S(){ return S; }, get UI(){ return UI; }, get DESK(){ return DESK; }, get SYNC(){ return SYNC; }, keepTypedLic, persist, render, renderLock, lock, syncUnits, syncOneInbox, inboxLight, ibxFp, refreshPremium, isPremiumOwner, emailSectionHTML, inboxRowHTML, inboxStatusHTML, syncNote, syncHashes, syncBaseFrom, syncMerge, orderKey};" + END);
@@ -1098,6 +1101,40 @@ try {
       assert.deepEqual(r.saved, ["outlook"]);
       assert.equal(r.stillLogins, true, "repainted in place, still on Store logins");
       assert.equal(r.cards, 4, "outlook's 2 cards hidden, gmail+yahoo left");
+    });
+  }
+
+  if (HAS_AUTOSYNC) {
+    // ── Import inboxes auto-runs Sync all afterward (1.9.185) ──
+    const IMPORT_CSV = [
+      "Category,Provider,Username,Password,App Password,Host,Port,Login Type,OAuth2 Refresh Token,OAuth2 Client ID,OAuth2 Client Secret,Full Name",
+      "Uncategorized,Outlook,mariana.sample@outlook.com,Pw-1,,,,OAuth2,M.SAMPLE-refresh-A,11111111-1111-1111-1111-111111111111,,Mariana Sample",
+      "Uncategorized,Outlook,alex.sample@outlook.com,Pw-2,,,,OAuth2,M.SAMPLE-refresh-B,11111111-1111-1111-1111-111111111111,secret-x,Alex Sample",
+    ].join("\n");
+
+    await test("1.9.185: Import inboxes auto-runs Sync all on the desktop, with a toast that says so", async () => {
+      await ev(() => { const T = window.__t; T.S.inboxes = []; T.S.settings.inboxMin = {}; T.persist(); T.UI.view = "settings-view"; T.render(); window.__desk.sync.length = 0; window.__toasts.length = 0; });
+      await page.waitForSelector('#s-email [data-act="import-inboxes"]');
+      await page.click('#s-email [data-act="import-inboxes"]');
+      await page.waitForSelector("#layers #ii-lines");
+      await settled();
+      await page.fill("#layers #ii-lines", IMPORT_CSV);
+      await page.waitForFunction(() => { const b = document.querySelector("#layers #ii-go"); return b && !b.disabled; });
+      await page.click("#layers #ii-go");
+      await closed();
+      await until(async () => (await ev(() => window.__desk.sync.length)) >= 2, "auto-sync after import");
+      const synced = await ev(() => window.__desk.sync.map((c) => c.email).sort());
+      assert.deepEqual(synced, ["alex.sample@outlook.com", "mariana.sample@outlook.com"], "both imported inboxes synced automatically");
+      assert.ok((await toasts()).some((t) => /Added 2 inboxes — syncing/.test(t)), "the toast says it's syncing: " + JSON.stringify(await toasts()));
+      // The two imported OAuth inboxes are in the vault.
+      assert.equal(await ev(() => window.__t.S.inboxes.length), 2);
+    });
+
+    await test("1.9.185: the web version doesn't auto-sync on import (the else branch has its own toast, no syncAllInboxes)", () => {
+      // The desktop path is the only one that calls syncAllInboxes; the web branch (DESK false) just toasts.
+      assert.ok(HTML.includes('else toast(`Added ${plural(n, "inbox", "inboxes")}`)'), "web/else branch toasts without syncing");
+      assert.equal((HTML.match(/syncAllInboxes\(false\)/g) || []).length >= 1, true);
+      assert.ok(!/else\s*\{[^}]*syncAllInboxes/.test(HTML.slice(HTML.indexOf("Auto-run Sync all right after import"))), "the else branch never syncs");
     });
   }
 

@@ -4668,6 +4668,17 @@ installed apps on restart. The owner's account-manager export has real credentia
   all / Maximize all (aria-disabled when nothing to do), the Store logins grouping and fold (scope logins), and that `inboxMin`
   is in `LOCAL_SETTINGS` and never in what sync sends. Settings gain `inboxMin` (this device's own).
 
+From 1.9.185 **Import inboxes auto-runs Sync all afterward** (the owner, 2026-12-28, after 1.9.184's Import inboxes: "Can you
+create a sync all button? Because after I uploaded I have to manually click sync that will take forever."; shown that the single
+Sync all at the top of Your inboxes already syncs every inbox in every group, they asked to auto-run it on import rather than add
+per-group buttons). In `openImportInboxes`' Import handler (the page), once the inboxes are pushed, persisted, the page rendered
+and the dialog closed, a desktop FAFO with at least one ready inbox (`imapReady`) toasts "Added N inboxes — syncing…" and calls
+`syncAllInboxes(false)` (the same full sync the Sync all button runs — every ready inbox, auto on or off), so after an import
+there's nothing to press. The web version can't email-sync, so its branch (DESK false) just toasts "Added N inboxes" as before.
+Page-only (no desktop or worker change); `inbox-lights.test.mjs` adds it, gated on `HAS_AUTOSYNC` (the DESK guard in the source),
+so it still passes on 1.9.184: a desktop import of two OAuth inboxes syncs both automatically with the syncing toast, and the web
+path (the else branch) never calls `syncAllInboxes`. Nothing gains a field.
+
 From 1.9.65, Settings → Web version & sync keeps a vault in step across the
 desktop app, the web version and other computers. The license worker stores
 one copy per license (`/vault`, D1 `vaults` and `vault_chunks`), sealed in the

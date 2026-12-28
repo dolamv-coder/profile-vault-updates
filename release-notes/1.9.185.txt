@@ -1,0 +1,1 @@
+Import inboxes now syncs for you. After you import an account export under Settings, Email import, FAFO starts a full sync of your inboxes on its own, so there's no need to press Sync all afterward. The single Sync all button at the top of Your inboxes is still there whenever you want to run it again.
