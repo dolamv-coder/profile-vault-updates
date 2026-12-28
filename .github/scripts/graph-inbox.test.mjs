@@ -185,13 +185,16 @@ try {
     await closeLayers();
   });
 
-  await test("Connect Outlook account: with no Client ID and no FAFO app, it asks for the Client ID", async () => {
+  await test("Connect Outlook account: with no Client ID typed, it uses FAFO's own app (FAFO_MS_CLIENT_ID)", async () => {
+    // From 1.9.182 the page ships FAFO's own Entra app in FAFO_MS_CLIENT_ID, so Connect works with nothing pasted.
     deviceCalls.length = 0;
+    await ev((lic) => { window.__t.keepTypedLic(lic); window.__t.persist(); }, LIC);
     await addInbox();
     await page.click(LAYER + '[data-i-auth="oauth"]');
     await page.click(LAYER + "[data-i-connect]");
-    await page.waitForFunction(() => /Enter the account's Client ID/.test(document.querySelector("#layers").textContent));
-    assert.equal(deviceCalls.length, 0, "nothing started without a Client ID");
+    await page.waitForFunction(() => /WXYZ-7788/.test(document.querySelector("#layers").textContent), { timeout: 10000 });
+    assert.equal(deviceCalls.length, 1, "started with FAFO's own app");
+    assert.deepEqual(deviceCalls[0], { clientId: "b2b84d69-f0e2-462c-b4d6-1beec16178b9", tenant: "consumers" });
     await closeLayers();
   });
 
