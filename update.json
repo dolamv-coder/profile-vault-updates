@@ -1,10 +1,10 @@
 {
-  "version": "1.9.182",
-  "url": "index-1.9.182.html",
-  "sha256": "0e69283c6b7706356206b7dc1b53e2d8cd12422cada9232710db503fe834d8e8",
-  "signature": "iaMtACgjcunTanDxaqqIniBrrfmeOIKYG/2MWb7zCC0zetYi2VOkQe1ZCzMmn+gLctyQFbk0GraWcJBWrZIABg==",
+  "version": "1.9.183",
+  "url": "index-1.9.183.html",
+  "sha256": "6042c0c0c7c916f19c69e987d3da96a6d29fb2ea909bee68a81922851b9e55ee",
+  "signature": "5x4QX291PA0KvdEG0OxKnJ3GUW0DOjbkxdP/acSinvAFsbZMptzauAu0RBJl6uC8pryHn34mMYB6EPsOVSwhDA==",
   "minAppVersion": "0",
-  "notes": "Outlook inboxes are easier to connect. When you add or edit an Outlook or Hotmail inbox and choose \"Connect Outlook account,\" you can now sign in with Microsoft directly: click Connect, sign in once, and FAFO fills in the rest. No app password, and nothing to paste. It's the smoothest way to get Outlook inboxes syncing, and it works with the IMAP bridge too.",
+  "notes": "When an Outlook or Hotmail inbox can't sign in, FAFO now points you straight to the fix. Instead of asking for an app password (which Microsoft no longer accepts for most personal Outlook accounts), the inbox shows a Reconnect Outlook account button: one tap reopens it on the Microsoft sign-in, and once you sign in it reconnects with no password to paste. Other email providers are unchanged.",
   "installerUrl": "",
-  "publishedAt": "2026-12-28T03:02:32.603Z"
+  "publishedAt": "2026-12-28T05:44:31.495Z"
 }
