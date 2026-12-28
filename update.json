@@ -1,10 +1,10 @@
 {
-  "version": "1.9.183",
-  "url": "index-1.9.183.html",
-  "sha256": "6042c0c0c7c916f19c69e987d3da96a6d29fb2ea909bee68a81922851b9e55ee",
-  "signature": "5x4QX291PA0KvdEG0OxKnJ3GUW0DOjbkxdP/acSinvAFsbZMptzauAu0RBJl6uC8pryHn34mMYB6EPsOVSwhDA==",
+  "version": "1.9.184",
+  "url": "index-1.9.184.html",
+  "sha256": "73e932a1646c001064184ccac05bd179bcedcf5632a540f5f44d17d9cd0e4f0b",
+  "signature": "5dvjRsrvA2f+nk/gmsn+VZ9dIdGFA0U6gVilYkVzdRN9+W8Pw65uEHO6je18W+cXU4U1EKYfV8A2759bkZhjAQ==",
   "minAppVersion": "0",
-  "notes": "When an Outlook or Hotmail inbox can't sign in, FAFO now points you straight to the fix. Instead of asking for an app password (which Microsoft no longer accepts for most personal Outlook accounts), the inbox shows a Reconnect Outlook account button: one tap reopens it on the Microsoft sign-in, and once you sign in it reconnects with no password to paste. Other email providers are unchanged.",
+  "notes": "Your inboxes are now grouped by provider — Gmail, Outlook / Hotmail, Yahoo and so on — on Store logins and in Settings, Email import, and you can minimize a group to tuck it away, handy when you keep a lot of inboxes. Which groups are collapsed is remembered on this device. Settings, Email import also gets the Import inboxes button that reads an account-manager export (CSV) and adds every mailbox at once, the same one Store logins already had. Nothing else changes.",
   "installerUrl": "",
-  "publishedAt": "2026-12-28T05:44:31.495Z"
+  "publishedAt": "2026-12-28T07:41:17.806Z"
 }
