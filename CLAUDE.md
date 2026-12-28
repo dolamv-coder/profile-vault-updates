@@ -4636,6 +4636,38 @@ adds it (the Email import row, the card, a non-Outlook provider and a connected 
 opens the editor on OAuth and starts Connect; gated on `HAS_RC`, so it still passes on 1.9.182, and the newest page must have
 `reconnect-outlook`). Nothing gains a field. Page 1.9.183 is otherwise byte for byte 1.9.182.
 
+From 1.9.184 inboxes are **grouped by provider, each group minimizable** (the owner, 2026-12-28: "in Setting, create an upload
+feature that is able for me to upload that format inbox", "add sub categories to inboxes. For example, Gmail or Outlook or
+Yahoo (once its created)", "Enable the ability to minimize it", "be able to minimize inboxes in Settings too"), and Settings →
+Email import gets the **Import inboxes** button Store logins already had (openImportInboxes, 1.9.178). Page only; web on reload,
+installed apps on restart. The owner's account-manager export has real credentials, so it never enters the repo or a test.
+- **Grouping** (`inboxGroups(list)`): inboxes show under a heading per provider — its `providerName` (Gmail, Outlook / Hotmail,
+  Yahoo, iCloud, AOL, Zoho, Stacked (IMAP bridge), Other (custom IMAP server)), in `PROVIDERS` order (`INBOX_PROV_KEYS`), each
+  heading only when it has an inbox (`inboxProvKey`: a provider not in PROVIDERS, or none, buckets under `custom`). Within a
+  group the list keeps its existing order (natural by email). On Store logins (`loginsInboxInner`, cards in a `.grid`) and in
+  Settings → Email import (desktop only, rows in `.ibx-list`); `inboxGroupBodyHTML(groups, scope, itemFn, inner)` renders both.
+- **Minimize** (`inboxMinOf`/`inboxMinSet`, modeled on the Target Raffle sections): each heading is a button
+  (`data-act="inbox-fold"`, `data-scope`, `data-id` the provider key; `aria-expanded`, chevron `ic(min ? "chevR" : "chevD")`,
+  "· minimized") that collapses its group. **Minimize all / Maximize all** (`inboxFoldTools`, `data-act="inbox-fold-all"`,
+  only with more than one group; off by `aria-disabled` when there's nothing to do, so a keyboard's focus stays on it) sit by
+  the "Inboxes" heading on Store logins and beside Sync all in Settings. Which groups are collapsed is this device's:
+  `inboxMin` `{logins:[keys], settings:[keys]}` in `LOCAL_SETTINGS` (never synced; at most `INBOX_MIN_MAX` 200 a scope), per
+  scope so the two screens remember their own. A fold repaints only its block in place (`inboxBlockPaint` the Store logins
+  `#ibx-block`, `inboxSettingsPaint` the Settings `#ibx-settings`, not the whole `#s-email`, so the own-server form and the
+  "Other ways to import" details keep their state), as `masterPaint` does, keeping scroll and the keyboard's focus; the handler
+  reads `data-scope` and recomputes the shown keys for fold-all (`loginsVisibleInboxes` on Store logins, sorted `S.inboxes` in
+  Settings). `loginsVisibleInboxes` is the Store logins inbox list (filter and sort) factored so the fold paint matches
+  `renderLogins`. The counts strip, notes, lights, Test and the cards/rows are unchanged.
+- **Import inboxes in Settings:** the DESK branch of `emailSectionHTML` adds a second button (`data-act="import-inboxes"`,
+  opens the existing `openImportInboxes`) beside Add inbox, with a hint ("reads an account-manager export (CSV) and adds every
+  mailbox at once — Outlook rows sign in with Microsoft, no app password"). Store logins' toolbar already had it (1.9.178);
+  web Settings has no inbox list, so no button there.
+- **Tests:** `inbox-lights.test.mjs` (gated on `HAS_GROUP` = `data-act="inbox-fold"`, so it still passes on 1.9.183 and the
+  newest page must have it): the Import inboxes button and hint in Settings, grouping by provider in PROVIDERS order with the
+  right counts, a Settings heading folding in place (focus kept, still on Settings, per-device `inboxMin.settings`), Minimize
+  all / Maximize all (aria-disabled when nothing to do), the Store logins grouping and fold (scope logins), and that `inboxMin`
+  is in `LOCAL_SETTINGS` and never in what sync sends. Settings gain `inboxMin` (this device's own).
+
 From 1.9.65, Settings → Web version & sync keeps a vault in step across the
 desktop app, the web version and other computers. The license worker stores
 one copy per license (`/vault`, D1 `vaults` and `vault_chunks`), sealed in the

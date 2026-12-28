@@ -36,6 +36,9 @@ if (!/function inboxLight\(/.test(HTML)) {
 // 1.9.183: an Outlook sign-in failure points to Reconnect Outlook account (OAuth), not the app-password dead end.
 const HAS_RC = /data-act="reconnect-outlook"/.test(HTML);
 if (!HAS_RC && !process.argv[2]) { console.error(`${file} has no Outlook reconnect (reconnect-outlook): update this test if that's on purpose`); process.exit(1); }
+// 1.9.184: inboxes grouped by provider, each group minimizable, in Store logins and Settings → Email import.
+const HAS_GROUP = /data-act="inbox-fold"/.test(HTML);
+if (!HAS_GROUP && !process.argv[2]) { console.error(`${file} has no inbox provider groups (inbox-fold): update this test if that's on purpose`); process.exit(1); }
 const END ="\ntry { if (window.pvDesktop && window.pvDesktop.appReady) window.pvDesktop.appReady(); } catch(e){}\n})();";
 assert.equal(HTML.split(END).length, 2, "couldn't find the end of the app's code");
 const PAGE = HTML.replace(END, "\nwindow.__t = {get S(){ return S; }, get UI(){ return UI; }, get DESK(){ return DESK; }, get SYNC(){ return SYNC; }, keepTypedLic, persist, render, renderLock, lock, syncUnits, syncOneInbox, inboxLight, ibxFp, refreshPremium, isPremiumOwner, emailSectionHTML, inboxRowHTML, inboxStatusHTML, syncNote, syncHashes, syncBaseFrom, syncMerge, orderKey};" + END);
@@ -990,6 +993,111 @@ try {
       assert.match(HTML, /case "reconnect-outlook":[\s\S]*?openInboxEditor\(i, \{oauth:true, connect:true\}\)/);
       assert.match(HTML, /if \(opts\.oauth\)\{[\s\S]*?data-i-auth="oauth"[\s\S]*?\.click\(\)/);
       assert.match(HTML, /if \(opts\.connect\)[\s\S]*?data-i-connect[\s\S]*?\.click\(\)/);
+    });
+  }
+
+  if (HAS_GROUP) {
+    // ── Inboxes grouped by provider, each group minimizable (1.9.184) ──
+    const PROVSET = [
+      { id: "g1", email: "a.sample@gmail.com", provider: "gmail", host: "imap.gmail.com", port: "993", password: "qrstuvwxyzabcdef" },
+      { id: "g2", email: "b.sample@gmail.com", provider: "gmail", host: "imap.gmail.com", port: "993", password: "qrstuvwxyzabcdef" },
+      { id: "g3", email: "c.sample@gmail.com", provider: "gmail", host: "imap.gmail.com", port: "993", password: "qrstuvwxyzabcdef" },
+      { id: "o1", email: "a.sample@outlook.com", provider: "outlook", host: "outlook.office365.com", port: "993", authMethod: "oauth", clientId: "11111111-1111-1111-1111-111111111111", refreshToken: "M.sample-not-real", tenant: "consumers" },
+      { id: "o2", email: "b.sample@outlook.com", provider: "outlook", host: "outlook.office365.com", port: "993", authMethod: "oauth", clientId: "11111111-1111-1111-1111-111111111111", refreshToken: "M.sample-not-real", tenant: "consumers" },
+      { id: "y1", email: "a.sample@yahoo.com", provider: "yahoo", host: "imap.mail.yahoo.com", port: "993", password: "qrstuvwxyzabcdef" }];
+    const setInboxes = (arr) => ev((arr) => { const T = window.__t; T.S.inboxes = arr; T.S.settings.inboxMin = {}; T.UI.loginFilter = ""; T.UI.q = ""; T.persist(); T.render(); }, arr);
+    const provHeads = (sel) => ev((sel) => [...document.querySelectorAll(sel + " .ibx-prov")].map((b) => ({ id: b.dataset.id, scope: b.dataset.scope, text: b.querySelector(".ibx-prov-n").textContent, count: b.querySelector(".ibx-prov-c").textContent, exp: b.getAttribute("aria-expanded") })), sel);
+
+    await test("1.9.184: inboxMin is per-device (in LOCAL_SETTINGS) and never in what sync sends", async () => {
+      assert.match(HTML, /const LOCAL_SETTINGS = \[[^\]]*"inboxMin"/);
+      await ev(() => { const T = window.__t; T.S.settings.inboxMin = { settings: ["gmail"], logins: ["outlook"] }; T.persist(); });
+      const leaked = await ev(() => [...window.__t.syncUnits(window.__t.S).map.keys()].some((k) => /inboxMin/.test(k)));
+      assert.equal(leaked, false);
+    });
+
+    await test("1.9.184: Settings → Email import has an Import inboxes button and a hint", async () => {
+      await ev(() => { const T = window.__t; T.UI.view = "settings-view"; T.render(); });
+      await page.waitForSelector("#s-email");
+      const r = await ev(() => { const sec = document.getElementById("s-email"); return { imp: !!sec.querySelector('[data-act="import-inboxes"]'), add: !!sec.querySelector('[data-act="new-inbox-only"]'), hint: /account-manager export/.test(sec.textContent) }; });
+      assert.deepEqual(r, { imp: true, add: true, hint: true });
+    });
+
+    await test("1.9.184: Settings groups inboxes by provider in PROVIDERS order (not first-seen, alphabetical or by count), each heading once", async () => {
+      // A fixture where PROVIDERS order (gmail, outlook, icloud, aol) diverges from the email sort's first-seen order
+      // (aol, icloud, gmail, outlook), from alphabetical (aol, gmail, icloud, outlook) and from count-descending (gmail first).
+      await setInboxes([
+        { id: "a1", email: "aaa.sample@aol.com", provider: "aol", host: "imap.aol.com", port: "993", password: "qrstuvwxyzabcdef" },
+        { id: "i1", email: "bbb.sample@icloud.com", provider: "icloud", host: "imap.mail.me.com", port: "993", password: "qrstuvwxyzabcdef" },
+        { id: "gm1", email: "mmm.sample@gmail.com", provider: "gmail", host: "imap.gmail.com", port: "993", password: "qrstuvwxyzabcdef" },
+        { id: "gm2", email: "nnn.sample@gmail.com", provider: "gmail", host: "imap.gmail.com", port: "993", password: "qrstuvwxyzabcdef" },
+        { id: "ou1", email: "zzz.sample@outlook.com", provider: "outlook", host: "outlook.office365.com", port: "993", authMethod: "oauth", clientId: "11111111-1111-1111-1111-111111111111", refreshToken: "M.sample-not-real", tenant: "consumers" }]);
+      await ev(() => { const T = window.__t; T.UI.view = "settings-view"; T.render(); });
+      await page.waitForSelector("#s-email .ibx-prov");
+      const heads = await provHeads("#s-email");
+      assert.deepEqual(heads.map((h) => h.id), ["gmail", "outlook", "icloud", "aol"]);
+      assert.deepEqual(heads.map((h) => h.scope), ["settings", "settings", "settings", "settings"]);
+      assert.deepEqual(heads.map((h) => h.text), ["Gmail", "Outlook / Hotmail", "iCloud", "AOL"]);
+      assert.deepEqual(heads.map((h) => h.count), ["2", "1", "1", "1"]);
+      assert.equal(await ev(() => document.querySelectorAll("#s-email .ibx-grp .ibx .ibx-email").length), 5);
+    });
+
+    await test("1.9.184: a Settings heading folds its group in place, remembers it per device, keeps focus, stays on Settings", async () => {
+      await setInboxes(PROVSET);
+      await ev(() => { const T = window.__t; T.UI.view = "settings-view"; T.render(); });
+      await page.waitForSelector('#s-email .ibx-prov[data-id="gmail"]');
+      await page.focus('#s-email .ibx-prov[data-id="gmail"]');
+      await page.click('#s-email .ibx-prov[data-id="gmail"]');
+      await page.waitForFunction(() => { const b = document.querySelector('#s-email .ibx-prov[data-id="gmail"]'); return b && b.getAttribute("aria-expanded") === "false"; });
+      const r = await ev(() => { const b = document.querySelector('#s-email .ibx-prov[data-id="gmail"]'); return { min: b.classList.contains("is-min"), count: b.querySelector(".ibx-prov-c").textContent, visible: document.querySelectorAll("#s-email .ibx-grp .ibx .ibx-email").length, focus: document.activeElement === b, saved: window.__t.S.settings.inboxMin.settings || [], stillSettings: window.__t.UI.view === "settings-view" }; });
+      assert.equal(r.min, true);
+      assert.match(r.count, /minimized/);
+      assert.equal(r.visible, 3, "gmail's 3 rows hidden, outlook+yahoo left");
+      assert.equal(r.focus, true, "focus stays on the heading");
+      assert.deepEqual(r.saved, ["gmail"]);
+      assert.equal(r.stillSettings, true, "repainted in place, still on Settings");
+      await page.click('#s-email .ibx-prov[data-id="gmail"]');
+      await page.waitForFunction(() => document.querySelector('#s-email .ibx-prov[data-id="gmail"]').getAttribute("aria-expanded") === "true");
+      assert.deepEqual(await ev(() => window.__t.S.settings.inboxMin.settings || []), []);
+    });
+
+    await test("1.9.184: Minimize all / Maximize all in Settings fold and unfold every group", async () => {
+      await page.click('#s-email [data-act="inbox-fold-all"][data-id="min"]');
+      await page.waitForFunction(() => [...document.querySelectorAll("#s-email .ibx-prov")].every((b) => b.getAttribute("aria-expanded") === "false"));
+      assert.deepEqual(await ev(() => (window.__t.S.settings.inboxMin.settings || []).slice().sort()), ["gmail", "outlook", "yahoo"]);
+      assert.deepEqual(await ev(() => ({ min: document.querySelector('#s-email [data-act="inbox-fold-all"][data-id="min"]').getAttribute("aria-disabled"), max: document.querySelector('#s-email [data-act="inbox-fold-all"][data-id="max"]').getAttribute("aria-disabled") })), { min: "true", max: null });
+      await page.click('#s-email [data-act="inbox-fold-all"][data-id="max"]');
+      await page.waitForFunction(() => [...document.querySelectorAll("#s-email .ibx-prov")].every((b) => b.getAttribute("aria-expanded") === "true"));
+      assert.deepEqual(await ev(() => window.__t.S.settings.inboxMin.settings || []), []);
+    });
+
+    await test("1.9.184: folding a Settings group repaints only the inbox list, not the whole section (Other ways details and own-server box keep state)", async () => {
+      await setInboxes(PROVSET);
+      await ev(() => { const T = window.__t; T.UI.view = "settings-view"; T.render(); });
+      await page.waitForSelector("#s-email .ibx-prov");
+      await ev(() => { const d = document.querySelector("#s-email details.adv"); if (d) d.open = true; const box = document.getElementById("srv-box"); if (box) box.dataset.sentinel = "keep"; });
+      await page.click('#s-email .ibx-prov[data-id="gmail"]');
+      await page.waitForFunction(() => document.querySelector('#s-email .ibx-prov[data-id="gmail"]').getAttribute("aria-expanded") === "false");
+      const r = await ev(() => { const d = document.querySelector("#s-email details.adv"), box = document.getElementById("srv-box"); return { open: !!(d && d.open), sentinel: box && box.dataset ? box.dataset.sentinel : null, hasImport: !!document.querySelector('#s-email [data-act="import-inboxes"]') }; });
+      assert.equal(r.open, true, "the Other ways to import details stays open (scoped repaint)");
+      assert.equal(r.sentinel, "keep", "the own-server box isn't rebuilt");
+      assert.ok(r.hasImport, "the Import inboxes button is still there");
+    });
+
+    await test("1.9.184: Store logins groups inboxes by provider (scope logins) and folds a group in place, keeping focus", async () => {
+      await ev(() => { const T = window.__t; T.S.settings.inboxMin = {}; T.UI.view = "logins"; T.render(); });
+      await page.waitForSelector("#ibx-block .ibx-prov");
+      const heads = await provHeads("#ibx-block");
+      assert.deepEqual(heads.map((h) => h.id), ["gmail", "outlook", "yahoo"]);
+      assert.deepEqual(heads.map((h) => h.scope), ["logins", "logins", "logins"]);
+      assert.equal(await ev(() => document.querySelectorAll("#ibx-block .ibx-grp .ibx-card").length), 6);
+      await page.focus('#ibx-block .ibx-prov[data-id="outlook"]');
+      await page.click('#ibx-block .ibx-prov[data-id="outlook"]');
+      await page.waitForFunction(() => document.querySelector('#ibx-block .ibx-prov[data-id="outlook"]').getAttribute("aria-expanded") === "false");
+      const r = await ev(() => ({ focus: document.activeElement === document.querySelector('#ibx-block .ibx-prov[data-id="outlook"]'), saved: window.__t.S.settings.inboxMin.logins || [], stillLogins: window.__t.UI.view === "logins", cards: document.querySelectorAll("#ibx-block .ibx-grp .ibx-card").length }));
+      assert.equal(r.focus, true, "focus stays on the heading");
+      assert.deepEqual(r.saved, ["outlook"]);
+      assert.equal(r.stillLogins, true, "repainted in place, still on Store logins");
+      assert.equal(r.cards, 4, "outlook's 2 cards hidden, gmail+yahoo left");
     });
   }
 
