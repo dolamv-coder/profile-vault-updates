@@ -1290,6 +1290,17 @@ download is **v1.9.180** (still desktop 18: the app code is unchanged, only the 
 `checkBundledRequires` before packaging, and `desktop/test/bundle.test.cjs` checks the same thing, each failing when a
 first-party `require("./x")` reachable from `main.js` or `preload.js` isn't in `APP_FILES`, so a forgotten module can't ship
 again.
+19 from the v1.9.186 download (`listCodesOn`/`listCodes`, for the Codes tab; the owner, 2026-12-29, with a screenshot of a
+verification-codes dashboard: "can you make fafo read codes like this?"; their choice via a mockup they approved, Inbox +
+Spam): it reads, never changes (EXAMINE, BODY.PEEK via the read-only lock), each saved inbox's main folder (INBOX) and, unless
+`cfg.spam === false`, its Spam folder (`resolveFolder` → `\\Junk`), the newest mail `cfg.days` back (1–30, default 3, capped at
+`CODE_LIST_MAX` 400 a folder), and returns each email's sender name and address, subject, folder (`inbox`|`spam`) and time
+(`internalDate`), `partial` when there were more and `failed` for a Spam folder it couldn't read (an INBOX error throws, as the
+other readers do). The page (`codeFromSubject`) pulls the code out of the subject, so what counts as a code can change with a
+page update and needs no new download. `main.js`'s `imap:list-codes` cleans the cfg through `clean`/`haveCreds`/`credErr` and
+bounds `days`/`spam`; `preload.js` exposes `pvDesktop.listCodes` and bumps the version to 19. `desktop/test` has no new file
+(the reader lives in `imap-sync.js`, already bundled); `.github/scripts/codes.test.mjs` runs `listCodes` against a pretend IMAP
+server and the page's Codes view in Chromium. Page 1.9.186 below. Sample mail only — never a real inbox's codes in the repo.
 
 Email connections check the mail server's certificate before signing in. From
 desktop 11 they also trust Windows' trusted root certificates (`trust.js`,
@@ -4698,6 +4709,30 @@ there's nothing to press. The web version can't email-sync, so its branch (DESK 
 Page-only (no desktop or worker change); `inbox-lights.test.mjs` adds it, gated on `HAS_AUTOSYNC` (the DESK guard in the source),
 so it still passes on 1.9.184: a desktop import of two OAuth inboxes syncs both automatically with the syncing toast, and the web
 path (the else branch) never calls `syncAllInboxes`. Nothing gains a field.
+
+From 1.9.186 FAFO has a **Codes tab** (the owner, 2026-12-29, with a screenshot of a verification-codes dashboard — a Message /
+Code / Mailbox / Received table of "Your verification code is …" rows: "can you make fafo read codes like this?"; shown a mockup
+they approved, and via a question they chose Inbox + Spam for which folders to scan). Desktop only, like Clean emails; the web
+version shows the tab's "This works in the desktop app" note, and nothing of the codes is kept or synced.
+- **Where it shows:** a sidebar item after Clean emails (`CAN_CODES = !!(window.pvDesktop && window.pvDesktop.listCodes)`,
+  desktop 19+), and the top-bar search reads "Search mail or codes…" on it. The `view` action opens it (and refuses on a
+  desktop before 19), and `renderMain` dispatches `UI.view === "codes"` to `renderCodes`.
+- **Getting the codes** (`loadCodes`): per `cleanMailboxes()` inbox (each mailbox once, by `cleanBoxKey`), `window.pvDesktop.
+  listCodes(Object.assign(deskAuth(ib), {days: 3, spam: true}))`, then `codeFromSubject` reads a code out of each email's
+  subject. Guarded by a `gen` counter and the vault (`S`), newest first, into `CODES.rows`; `CAN_CODES` false → the desktop-only
+  note.
+- **`codeFromSubject(subject)`:** needs a trigger word (`CODE_TRIGGER`: code, OTP, passcode, verification/verify, one-time,
+  2FA, two-factor) and a standalone 4–8 digit run (`/(?<![0-9a-z])(\d{4,8})(?![0-9a-z])/gi`), picking the run nearest a
+  `code|otp|passcode|is|:` keyword, so an order number ("order 1234567 has shipped") or a year ("2026") alone is never a code.
+  Page-side, so it changes with a page update and needs no new download.
+- **The view** (`renderCodes`): a header, Inbox and From pickers (`#codes-inbox`, `#codes-from`, the `.o-inbox-pick` select,
+  the From one reset to all when the inbox changes), Refresh, and a table of Message / Code (a teal `.codes-code` pill that
+  copies on click, `data-act="codes-copy"`) / Mailbox / Received (`codeAgo`); `codesFiltered` narrows by inbox, sender and the
+  top-bar `UI.q`. Empty, running and failed states.
+- **Kept nowhere:** `CODES` is in memory only (`{rows, at, running, failed, inbox, from, gen}`), cleared and `gen`-bumped at
+  `lock()`; no setting, no sync.
+- **The desktop reader** is `listCodes` (desktop 19, above). `codes.test.mjs` runs it against a pretend IMAP server and the
+  view in Chromium. Nothing gains a field.
 
 From 1.9.65, Settings → Web version & sync keeps a vault in step across the
 desktop app, the web version and other computers. The license worker stores

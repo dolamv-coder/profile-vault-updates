@@ -117,6 +117,15 @@ ipcMain.handle("imap:spam-to-inbox", async (_e, cfg, uids, uidValidity) => {
   return imap.spamToInbox(c, uids, String(uidValidity || "").slice(0, 40));
 });
 
+// Codes (pages from 1.9.186): recent Inbox + Spam mail for the page to pull verification codes from. Read-only.
+ipcMain.handle("imap:list-codes", async (_e, cfg) => {
+  const c = clean(cfg);
+  if (!haveCreds(c)) return credErr(c);
+  c.days = Math.min(30, Math.max(1, Number(cfg && cfg.days) || 3));
+  c.spam = (cfg && cfg.spam) !== false;
+  return imap.listCodes(c);
+});
+
 // An order's emails on to a buyer (pages from 1.9.139): found by order number, then the ones the page picked forwarded by SMTP.
 ipcMain.handle("imap:find-order-mail", async (_e, cfg, orders, others, opts) => {
   const c = clean(cfg);
