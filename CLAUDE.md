@@ -1301,6 +1301,19 @@ page update and needs no new download. `main.js`'s `imap:list-codes` cleans the 
 bounds `days`/`spam`; `preload.js` exposes `pvDesktop.listCodes` and bumps the version to 19. `desktop/test` has no new file
 (the reader lives in `imap-sync.js`, already bundled); `.github/scripts/codes.test.mjs` runs `listCodes` against a pretend IMAP
 server and the page's Codes view in Chromium. Page 1.9.186 below. Sample mail only — never a real inbox's codes in the repo.
+20 from the v1.9.187 download (`app-download.js`, for "download a newer desktop app if required"; the owner, 2026-12-29:
+"Add a feature to download new desktop if required in Fafo"; their choices via mockups they approved: only when a feature
+needs it, FAFO downloads the zip, banner + Settings). The page nudges when the running app is older than a feature needs
+and, on this download, FAFO fetches the newest Windows zip itself: `main.js`'s `app:download` runs `appDownload.downloadApp`
+(a new bundled module, in `build.mjs`'s `APP_FILES`, checked by `bundle.test.cjs`) which fetches `fafoaco.com/download`
+following redirects, saves the versioned zip (`FAFO-Windows-<ver>.zip`, else `FAFO-Windows.zip`) to `app.getPath("downloads")`
+without overwriting (` (1)`…), streams progress to the page (`app:download-progress`) and returns `{path, name, version}`;
+`app:download-show` reveals it (`shell.showItemInFolder`). `preload.js` exposes `downloadApp`, `showDownload`,
+`onAppDownloadProgress` and bumps the version to 20. Older apps (no `downloadApp`) and the web open the download page in the
+browser instead. A failed or interrupted download drops its half-written file (so a corrupt zip is never left behind and retries don't pile
+up). `desktop/test/app-download.test.cjs` runs the real module against a pretend server (redirect, progress, the saved file,
+the name fallback, no-overwrite, a 500, and a truncated download leaving no partial file). Page 1.9.187 below. Sample bytes
+only — no real download in the repo.
 
 Email connections check the mail server's certificate before signing in. From
 desktop 11 they also trust Windows' trusted root certificates (`trust.js`,
@@ -4733,6 +4746,28 @@ version shows the tab's "This works in the desktop app" note, and nothing of the
   `lock()`; no setting, no sync.
 - **The desktop reader** is `listCodes` (desktop 19, above). `codes.test.mjs` runs it against a pretend IMAP server and the
   view in Chromium. Nothing gains a field.
+
+From 1.9.187 FAFO **nudges you to download a newer desktop app when a feature needs one** (the owner, 2026-12-29: "Add a
+feature to download new desktop if required in Fafo"; their choices via mockups they approved: only when a feature needs it,
+FAFO downloads the zip itself, a banner plus a Settings card). The page knows the newest desktop wrapper its features rely on
+(`DESK_FEATURES`, each `{v, name}`; `DESK_WANT` is the newest `v`, 19 now for the Codes tab — the in-app downloader, desktop
+20, isn't a page feature, so it isn't listed and doesn't nag). `deskBehind()` is true when `pvDesktop.version < DESK_WANT`.
+- **Banner** (`#desk-banner` in main, `#lock-desk` on the lock screen, both reusing the update banner's styling): "A newer
+  FAFO desktop app is available … (you have vN): <the missing features>" (`deskMissingText`, newest first, three then "and
+  more"), with **Download it** (or **Get it** without the in-app downloader) and **Not now**. `paintDeskBanner` (from
+  `render`, `renderLock` and `setUpdateIndicators`) shows it while behind and not dismissed; a feed update that's ready or
+  `needs-installer` takes priority (`deskUpdatePending`), so the two banners never stack. **Not now** stores `DESK_WANT` in
+  `pv-desk-upd-dismissed` (per device; a later bump re-shows). The **Settings → Updates** card (`#desk-card` in
+  `updatesSectionHTML`) shows whenever behind, ignoring the dismissal.
+- **The download** (`deskAction`, the `desk-*` cases): with the in-app downloader (`CAN_DESK_DOWNLOAD`, desktop 20's
+  `pvDesktop.downloadApp`) **Download it** fetches the zip (`DESKDL` state → "Downloading… N%" via `onAppDownloadProgress`,
+  then "Downloaded FAFO <ver>" with the saved name, how to swap the `FAFO-win32-x64` folder, and **Show in folder**,
+  `showDownload`). Without it (older apps, the web) **Get it**/**Open the download page** opens `appDownload()`
+  (`fafoaco.com/download`, or GitHub's latest on the old relay). Desktop side in the "20 from the v1.9.187 download" entry.
+- `.github/scripts/desk-update.test.mjs` runs the page in Chromium: no banner on the web or when up to date; the banner's
+  version and feature text; Get it opening the browser; Not now dismissing (the Settings card still showing); the in-app
+  download's progress → done → Show in folder; and a feed update taking priority. Nothing synced gains a field
+  (`pv-desk-upd-dismissed` is per-device localStorage; `DESKDL` is in memory).
 
 From 1.9.65, Settings → Web version & sync keeps a vault in step across the
 desktop app, the web version and other computers. The license worker stores

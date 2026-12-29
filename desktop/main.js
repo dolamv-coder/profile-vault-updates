@@ -5,6 +5,7 @@ const imap = require("./imap-sync");
 const bridge = require("./imap-bridge");
 const { Updater } = require("./updater");
 const { ensureShortcuts } = require("./shortcuts");
+const appDownload = require("./app-download");
 
 // The app was called Profile Vault, then Orbit, before it became FAFO. Keep using that first data
 // folder so the vault, saved inboxes, license and page updates carry over. (Must run before anything touches it.)
@@ -184,6 +185,15 @@ ipcMain.handle("update:check", () => updater.check(true));
 ipcMain.handle("update:set-source", (_e, url) => { try { updater.setManifestUrl(url); return { ok: true }; } catch (e) { return { ok: false, error: e.message }; } });
 ipcMain.handle("update:restart", () => { app.relaunch(); app.exit(0); });
 ipcMain.handle("app:ready", () => { updater.confirmStarted(); return true; });
+// Download a newer FAFO desktop app (desktop 20): fetch the Windows zip to the user's Downloads folder, reporting
+// progress to the page. The page nudges only when a feature needs a newer app; the saved zip is swapped in by hand.
+ipcMain.handle("app:download", async (e) => {
+  return appDownload.downloadApp({
+    downloadsDir: app.getPath("downloads"),
+    onProgress: (pct) => { try { if (!e.sender.isDestroyed()) e.sender.send("app:download-progress", pct); } catch (err) {} }
+  });
+});
+ipcMain.handle("app:download-show", (e, p) => { try { if (p && typeof p === "string") shell.showItemInFolder(p); } catch (err) {} return true; });
 // Bring the window forward (clicking a notification), and flash the taskbar button for attention.
 ipcMain.handle("app:focus", () => { if (win && !win.isDestroyed()) { if (win.isMinimized()) win.restore(); win.show(); win.focus(); } return true; });
 ipcMain.handle("app:attention", () => { if (win && !win.isDestroyed() && !win.isFocused()) win.flashFrame(true); return true; });

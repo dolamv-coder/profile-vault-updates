@@ -1,7 +1,7 @@
 // Exposes a small, fixed API to the page. The page never gets Node access.
 const { contextBridge, ipcRenderer } = require("electron");
 contextBridge.exposeInMainWorld("pvDesktop", {
-  version: 19,
+  version: 20,
   focusApp: () => ipcRenderer.invoke("app:focus"),
   attention: () => ipcRenderer.invoke("app:attention"),
   rescueSpam: (cfg) => ipcRenderer.invoke("imap:rescue-spam", cfg),
@@ -29,6 +29,14 @@ contextBridge.exposeInMainWorld("pvDesktop", {
   bridgeStatus: () => ipcRenderer.invoke("bridge:status"),
   bridgeTest: (opts) => ipcRenderer.invoke("bridge:test", opts),
   appReady: () => ipcRenderer.invoke("app:ready"),
+  // Download a newer FAFO desktop app (desktop 20): fetches the zip to Downloads and reveals it; the page shows progress.
+  downloadApp: () => ipcRenderer.invoke("app:download"),
+  showDownload: (p) => ipcRenderer.invoke("app:download-show", p),
+  onAppDownloadProgress: (fn) => {
+    const h = (_e, p) => fn(p);
+    ipcRenderer.on("app:download-progress", h);
+    return () => ipcRenderer.removeListener("app:download-progress", h);
+  },
   updateInfo: () => ipcRenderer.invoke("update:info"),
   checkForUpdates: () => ipcRenderer.invoke("update:check"),
   setUpdateSource: (url) => ipcRenderer.invoke("update:set-source", url),

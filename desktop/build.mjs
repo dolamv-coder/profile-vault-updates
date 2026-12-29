@@ -24,7 +24,7 @@ export const BASE = {
   sha256: "0206754708e5fbe755164f44e8c12e5dc5f80b24ee649a1b649fc1c9bb279a57",
   electron: "33.4.11"
 };
-export const APP_FILES = ["main.js", "preload.js", "imap-sync.js", "imap-bridge.js", "updater.js", "trust.js", "shortcuts.js", "update-config.json", "package.json"];
+export const APP_FILES = ["main.js", "preload.js", "imap-sync.js", "imap-bridge.js", "app-download.js", "updater.js", "trust.js", "shortcuts.js", "update-config.json", "package.json"];
 // The download's names. Older pages link to the zip by its older names, so those are copies of it.
 export const NAME = "FAFO", DIR = "FAFO-win32-x64", EXE = "FAFO.exe", ZIP = "FAFO-Windows.zip", ZIP_ALIASES = ["Orbit-Windows.zip", "ProfileVault-Windows.zip"];
 
