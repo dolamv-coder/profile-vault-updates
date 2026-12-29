@@ -51,6 +51,10 @@ const workerHayha = new Function([fnSrc("parseCsv"), constSrc("COUNTRIES"), cons
 // (2026-12-12): stellarFromCsv(slots CSV, the page's AYCD list for those rows or null).
 const workerStellar = new Function([fnSrc("parseCsv"), constSrc("US_STATES"), constSrc("CA_PROVINCES"), constSrc("AYCD_CARD"), constSrc("HAYHA_NORM"),
   fnSrc("hayhaStateCode"), fnSrc("hayhaPhone"), constSrc("STELLAR_TYPES"), fnSrc("stellarFromCsv"), "return stellarFromCsv;"].join("\n"))();
+// And its Valor AIO profile group, which Costco's slots also go to the channel as beside the Stellar file (2026-12-29):
+// valorFromCsv(slots CSV, the page's AYCD list for those rows or null, id maker).
+const workerValor = new Function([fnSrc("parseCsv"), constSrc("COUNTRIES"), constSrc("US_STATES"), constSrc("CA_PROVINCES"), constSrc("placeName"),
+  constSrc("aycdState"), constSrc("VALOR_TYPE"), constSrc("valorBrand"), constSrc("valorNumber"), constSrc("valorExp"), fnSrc("valorPhone"), fnSrc("valorFromCsv"), "return valorFromCsv;"].join("\n"))();
 
 let passed = 0;
 const test = async (name, fn) => { try { await fn(); passed++; console.log("  ok  " + name); } catch (e) { console.log("  FAIL " + name); throw e; } };
@@ -617,6 +621,31 @@ try {
     assert.equal(workerStellar(slots + "\r\n,,,,\r\n\r\n", aycd.concat([{}, {}])), mine);
     // A byte order mark before the header (the worker takes a slots CSV with one) changes nothing.
     assert.equal(workerStellar("\uFEFF" + slots, aycd), mine, "a byte order mark");
+  });
+
+  await test("Costco's Valor file in the seller's channel is this Valor export (the worker's valorFromCsv on a slots CSV of the same profiles)", async () => {
+    // The page's Valor export of the profiles (an object keyed by a UUID per profile), and its slots CSV and AYCD list for
+    // them, as Submit sends them: with the AYCD list the worker's file is the same, ids swapped in order. Without one (a page
+    // before 1.9.87) the name on card is the billing name and Only one checkout is off; the card type goes by the number
+    // either way (toValor reads it from the number, not the list).
+    const { slots, aycd, mine, older } = await s.ev(() => {
+      const T = window.__t, cell = (v) => { const x = String(v == null ? "" : v); return /[",\n\r]/.test(x) ? `"${x.replace(/"/g, '""')}"` : x; };
+      const ps = T.S.profiles.filter((p) => p.cardId).sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true, sensitivity: "base" }));
+      const rows = ps.map((p) => ({ p, e: p.stores[0], l: null })), valor = T.EXPORT_FORMATS.find((f) => f.id === "valor");
+      const flat = ps.map(T.flatProfile);
+      return { slots: [T.SLOT_COLS.join(",")].concat(rows.map((r) => T.slotRow(r).map(cell).join(","))).join("\r\n"), aycd: rows.map(T.slotAycd), mine: valor.make(flat),
+        older: valor.make(flat.map((f) => Object.assign({}, f, { onlyCheckoutOnce: false, card: Object.assign({}, f.card, { holder: "" }) }))) };
+    });
+    const fixed = (text) => fixIds(text).text;
+    let n = 0;
+    const id = () => `aaaaaaaa-aaaa-4aaa-8aaa-${String(++n).padStart(12, "0")}`;
+    assert.equal(fixed(workerValor(slots, aycd, id)), fixed(mine));
+    assert.equal(fixIds(mine).ids.length, 5, "a new v4 UUID per profile (the object's key and its id)");
+    assert.equal(fixed(workerValor(slots, null, id)), fixed(older));
+    assert.notEqual(fixed(mine), fixed(older), "the AYCD list's name on card and Only one checkout count");
+    // Rows with nothing in them are left out, as the other files', and a byte order mark before the header changes nothing.
+    assert.equal(fixed(workerValor(slots + "\r\n,,,,\r\n\r\n", aycd.concat([{}, {}]), id)), fixed(mine));
+    assert.equal(fixed(workerValor("\uFEFF" + slots, aycd, id)), fixed(mine), "a byte order mark");
   });
 
   await test("the picks are remembered across a reload, unknown ids are dropped, and storage that throws keeps them in memory", async () => {
