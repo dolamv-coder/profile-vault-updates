@@ -1,10 +1,10 @@
 {
-  "version": "1.9.186",
-  "url": "index-1.9.186.html",
-  "sha256": "b30c71f15b5da2f710bb46d2fc4c44e8f8d1fbf27846853fb9dcb10207234235",
-  "signature": "Am2K5J96hPASTRzjtXslfAiE1UkzCXM6Xsd0S1pxGeTxRmjlI5+SWgkbPClCby5+Z+m5qjcEk4ZUjKofsmUKAA==",
+  "version": "1.9.187",
+  "url": "index-1.9.187.html",
+  "sha256": "c1e84c2c032b05274b4db790f5ffb4d0f035703420a4cfa93a9a907e377f2cc5",
+  "signature": "5sdWKEEE0kCnstWaHgiWQgUY//mzT/57rwGQt02jsOGsg1azkFAr+Kfum4bVVRlJuWFZyyRglYFf8VDVnEpHBg==",
   "minAppVersion": "0",
-  "notes": "New Codes tab: FAFO reads the verification and sign-in codes from your inboxes (Inbox and Spam, the last few days) and lists them in one place — the code, who sent it and which inbox it came to. Filter by inbox or sender, search, and click a code to copy it. Reading your email stays on your computer, so the Codes tab works in the desktop app.",
+  "notes": "FAFO now tells you when a newer desktop app is needed. If a feature here needs a newer FAFO than the one you're running, a banner (and a note in Settings, then Updates) lets you download it: FAFO saves the new app's zip to your Downloads folder and shows you how to swap it in, keeping your vault, license and inboxes. Older apps open the download page in your browser instead.",
   "installerUrl": "",
-  "publishedAt": "2026-12-29T04:40:34.461Z"
+  "publishedAt": "2026-12-29T23:35:22.704Z"
 }
