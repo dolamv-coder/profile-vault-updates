@@ -1,0 +1,1 @@
+FAFO now tells you when a newer desktop app is needed. If a feature here needs a newer FAFO than the one you're running, a banner (and a note in Settings, then Updates) lets you download it: FAFO saves the new app's zip to your Downloads folder and shows you how to swap it in, keeping your vault, license and inboxes. Older apps open the download page in your browser instead.
