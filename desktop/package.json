@@ -1,7 +1,7 @@
 {
   "name": "profile-vault",
   "productName": "FAFO",
-  "version": "1.9.182",
+  "version": "1.9.186",
   "description": "FAFO: encrypted checkout profiles and order tracking",
   "main": "main.js",
   "author": "FAFO",

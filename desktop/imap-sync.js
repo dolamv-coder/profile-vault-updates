@@ -798,6 +798,57 @@ module.exports.listSpam = listSpam;
 module.exports.spamToInbox = spamToInbox;
 module.exports._spam = { listSpamOn, spamToInboxOn, SPAM_LIST_MAX, verifiedBy };
 
+// ================= Codes (desktop 19, pages from 1.9.186) =================
+// listCodes: recent mail from the Inbox and Spam (cfg.days back, the newest CODE_LIST_MAX each), each with its
+// sender, subject and when it came. Read-only (EXAMINE: nothing is marked read, moved or deleted). The page pulls
+// the verification / one-time code out of the subject line (where Walmart, Target, Amazon and the rest put it), so
+// which subjects count, and how the code is read, can change with a page update. Nothing is kept here.
+const CODE_LIST_MAX = 400;
+async function listCodesOn(c, cfg) {
+  const since = new Date(Date.now() - Math.min(30, Math.max(1, Number(cfg.days) || 3)) * 86400000);
+  const which = cfg.spam === false ? ["inbox"] : ["inbox", "spam"];
+  const items = [], failed = [];
+  let partial = false;
+  for (const w of which) {
+    let folder;
+    try { folder = await resolveFolder(c, w); }
+    catch (e) { if (e && e.noSpam) continue; failed.push({ folder: w, error: friendlyError(e) }); continue; }
+    let lock;
+    try { lock = await c.getMailboxLock(folder.path, { readOnly: true }); }
+    catch (e) { if (w === "inbox") throw e; failed.push({ folder: folder.path, error: friendlyError(e) }); continue; }
+    try {
+      let found;
+      try { found = await c.search({ since }, { uid: true }); }
+      catch (e) { if (w === "inbox") throw e; failed.push({ folder: folder.path, error: friendlyError(e) }); continue; }
+      if (found === false) { if (w === "inbox") throw new Error("SEARCH_FAILED"); failed.push({ folder: folder.path, error: "Search failed." }); continue; }
+      const all = found || [], uids = all.slice(-CODE_LIST_MAX);
+      if (all.length > uids.length) partial = true;
+      if (uids.length) {
+        try {
+          for await (const m of c.fetch(uids, { uid: true, envelope: true, internalDate: true }, { uid: true })) {
+            const from = ((m.envelope && m.envelope.from) || [])[0] || {};
+            const when = m.internalDate || (m.envelope && m.envelope.date);
+            const at = when ? new Date(when).getTime() : 0;
+            items.push({ uid: m.uid, folder: folder.spam ? "spam" : "inbox",
+              name: String(from.name || "").slice(0, 200), address: String(from.address || "").slice(0, 320),
+              subject: String((m.envelope && m.envelope.subject) || "").slice(0, 300),
+              at: Number.isFinite(at) ? at : 0 });
+          }
+        } catch (e) { if (w === "inbox") throw e; failed.push({ folder: folder.path, error: friendlyError(e) }); continue; }
+      }
+    } finally { lock.release(); }
+  }
+  return { ok: true, items, partial, failed };
+}
+async function listCodes(cfg) {
+  const c = await open(cfg);
+  try { await c.connect(); return await listCodesOn(c, cfg); }
+  catch (e) { return { ok: false, error: await explain(e, cfg), items: [], partial: false, failed: [] }; }
+  finally { try { await c.logout(); } catch { try { c.close(); } catch {} } }
+}
+module.exports.listCodes = listCodes;
+module.exports._codes = { listCodesOn, CODE_LIST_MAX };
+
 // ================= A canceled order's emails =================
 // Moves every email naming one of the given order numbers (its confirmation, the cancellation, shipping
 // notes, forwards) to Trash: from the main folder (All Mail on Gmail) and Spam. The server's search finds
