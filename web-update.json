@@ -1,10 +1,10 @@
 {
-  "version": "1.9.185",
-  "url": "index-1.9.185.html",
-  "sha256": "b033cb2a0e79bbb1fcb5fd1d12137e4b686720b775e2f66c1af21efc4f89dde4",
-  "signature": "JbsjlA5y4IMxR8x+5nBH2Ni85ng9kd2HObR/tl75kScA1dQXNNV7WoTFcjiPZToNWLKa8QEwM5mr56JRS4DIDw==",
+  "version": "1.9.186",
+  "url": "index-1.9.186.html",
+  "sha256": "b30c71f15b5da2f710bb46d2fc4c44e8f8d1fbf27846853fb9dcb10207234235",
+  "signature": "Am2K5J96hPASTRzjtXslfAiE1UkzCXM6Xsd0S1pxGeTxRmjlI5+SWgkbPClCby5+Z+m5qjcEk4ZUjKofsmUKAA==",
   "minAppVersion": "0",
-  "notes": "Import inboxes now syncs for you. After you import an account export under Settings, Email import, FAFO starts a full sync of your inboxes on its own, so there's no need to press Sync all afterward. The single Sync all button at the top of Your inboxes is still there whenever you want to run it again.",
+  "notes": "New Codes tab: FAFO reads the verification and sign-in codes from your inboxes (Inbox and Spam, the last few days) and lists them in one place — the code, who sent it and which inbox it came to. Filter by inbox or sender, search, and click a code to copy it. Reading your email stays on your computer, so the Codes tab works in the desktop app.",
   "installerUrl": "",
-  "publishedAt": "2026-12-28T17:29:25.596Z"
+  "publishedAt": "2026-12-29T04:40:34.461Z"
 }
