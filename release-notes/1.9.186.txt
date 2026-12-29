@@ -1,0 +1,1 @@
+New Codes tab: FAFO reads the verification and sign-in codes from your inboxes (Inbox and Spam, the last few days) and lists them in one place — the code, who sent it and which inbox it came to. Filter by inbox or sender, search, and click a code to copy it. Reading your email stays on your computer, so the Codes tab works in the desktop app.
