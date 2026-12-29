@@ -213,6 +213,26 @@ The release feed for installed copies of Orbit. It is not the full source tree.
   (.json) and Hayha (.Hayha)" from 2026-12-12 until then, "AYCD (.json) and Hayha" from 2026-11-18 to 2026-12-12). A store
   typed "Costco Wholesale" keeps its AYCD list and Shikari CSV. With no Costco AYCD file, FAFO's Import couldn't load a Costco batch until page 1.9.170,
   which reads the Stellar and Hayha files and Costco's logins lines (below), as the README says. Page 1.9.169 says so (below).
+  Since 2026-12-29 (the owner, with a Valor profile file and its accounts: "learn these. Add these to Valor bot Orbit Request";
+  a question chose Costco submissions; shown a mockup of the #orbit-requests post, "Build it") **Costco's slots also go out as a
+  Valor profile file**, `<buyer>-costco-profile-valor.json`, right after the Stellar file (Hayha → logins → Stellar → Valor): the
+  worker makes it from the same Costco slots CSV for every app since 1.9.53 (`costcoValor`, beside `costcoStellar`;
+  `valorFromCsv(text, sent)`, beside `stellarFromCsv`), exactly as Export profiles → Valor writes a group (`toValor`, page
+  1.9.131; an object keyed by a v4 UUID per profile, the key and its `id`, `JSON.stringify(out, null, 2)`): `name, email,
+  phoneNumber` (`valorPhone`, a US/Canadian one 512-555-0100 else as typed), `billingSameAsShipping, oneCheckout, quickTask`,
+  `card{holder, number` (`valorNumber`, fours, an Amex 4-6-5)`, expiration` (`valorExp`, MM/YY)`, cvv, type}`, `shipping,
+  billing, id, totalSpent`, each address `firstName, lastName, addressLine1, addressLine2, city, countryName` (written out)`,
+  countryCode, state` (written out)`, zipCode`. The card type is by the number alone (`VALOR_TYPE`, `valorBrand`:
+  visa/mastercard/amex/discover, else "unknown", "" with no number — `toValor` reads it from the number, not the list), as the
+  owner's Valor file showed (every card "visa"). The name on card, Only one checkout and billing-is-shipping come from the
+  page's own AYCD list when it sent one (`app`, 1.9.87+), else the billing name, false, and whether billing equals shipping;
+  the worker always has an AYCD entry per profiles file (`aycdFromCsv` for older apps), so the Valor file goes with every Costco
+  batch, as the Stellar file does. It's counted in the batch's `bytes` as posted and in Discord's 10 a message as a file of its
+  own. The `forBots` line names "Hayha (.Hayha), Stellar (.json) and Valor (.json)". Worker only — no new page or desktop
+  download, and every app version gets it. Never put the owner's Valor file or its accounts, which have a real person's
+  details, in this repo. `export-formats.test.mjs` runs the worker's `valorFromCsv` on the page's own slots CSV and AYCD list
+  and wants the page's `toValor` byte for byte (ids swapped in), and without an AYCD list too; `e2e.mjs` checks the Valor file,
+  its order, text, the line and the bytes, and that it's one of Discord's 10 a message.
   Since 2026-12-12 (the owner, with a screenshot of Submit's window and its Your name box: "with any submission, the name should
   be the same as the discord name"; shown mockups of the channel's message and of Submit's window, "yes build the discord name
   change") **every submission goes by the buyer's Discord name**: `sentBy(username, name, last4)` gives the license's Discord
